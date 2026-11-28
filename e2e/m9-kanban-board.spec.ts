@@ -127,6 +127,7 @@ test.describe('M9.1 desktop kanban board', () => {
     await prepareDesktopBoard(page);
 
     await expect(page.getByRole('button', { name: 'Board', pressed: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0);
     const todo = page.getByRole('region', { name: 'To-Do' });
     const doing = page.getByRole('region', { name: 'Doing' });
     const blocked = page.getByRole('region', { name: 'Blocked' });
@@ -209,11 +210,13 @@ test.describe('M9.1 desktop kanban board', () => {
 
     await page.getByRole('button', { name: 'List', pressed: false }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
     await expect(page.locator('[data-kanban-scroll]')).toHaveCount(0);
     await page.getByRole('heading', { level: 1, name: 'To-Do' }).click();
     await page.keyboard.press('b');
     await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Board', pressed: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0);
 
     expect(consoleErrors).toEqual([]);
   });
@@ -230,6 +233,7 @@ test.describe('M9.1 desktop kanban board', () => {
 
     await expect(page.getByRole('button', { name: 'Board' })).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
     await expect(page.locator('[data-kanban-scroll]')).toHaveCount(0);
     const overflow = await page.evaluate(() => {
       const win = globalThis as unknown as {

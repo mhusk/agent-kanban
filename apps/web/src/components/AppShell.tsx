@@ -351,35 +351,37 @@ function AppShellLayout({ user }: AppShellProps) {
           onCards={setEditCards}
         />
 
-        <nav
-          aria-label="Primary"
-          className="fixed right-0 bottom-0 left-0 z-20 border-t border-slate-200 bg-white/95 pr-[var(--safe-area-right)] pb-[var(--safe-area-bottom)] pl-[var(--safe-area-left)] backdrop-blur"
-        >
-          <ul className="mx-auto grid w-full max-w-xl grid-cols-5">
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <li key={tab.to} className="min-w-0">
-                  <NavLink
-                    to={tab.to}
-                    end={tab.to === '/'}
-                    className={({ isActive }) =>
-                      [
-                        'flex min-h-14 w-full min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[11px] leading-tight font-semibold transition',
-                        isActive
-                          ? 'border-t-2 border-sky-600 text-sky-700'
-                          : 'border-t-2 border-transparent text-slate-600 hover:text-slate-900',
-                      ].join(' ')
-                    }
-                  >
-                    <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                    <span className="max-w-full">{tab.label}</span>
-                  </NavLink>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
+        {view === 'list' ? (
+          <nav
+            aria-label="Primary"
+            className="fixed right-0 bottom-0 left-0 z-20 border-t border-slate-200 bg-white/95 pr-[var(--safe-area-right)] pb-[var(--safe-area-bottom)] pl-[var(--safe-area-left)] backdrop-blur"
+          >
+            <ul className="mx-auto grid w-full max-w-xl grid-cols-5">
+              {TABS.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <li key={tab.to} className="min-w-0">
+                    <NavLink
+                      to={tab.to}
+                      end={tab.to === '/'}
+                      className={({ isActive }) =>
+                        [
+                          'flex min-h-14 w-full min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[11px] leading-tight font-semibold transition',
+                          isActive
+                            ? 'border-t-2 border-sky-600 text-sky-700'
+                            : 'border-t-2 border-transparent text-slate-600 hover:text-slate-900',
+                        ].join(' ')
+                      }
+                    >
+                      <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      <span className="max-w-full">{tab.label}</span>
+                    </NavLink>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        ) : null}
       </div>
     </ShortcutChromeProvider>
   );
