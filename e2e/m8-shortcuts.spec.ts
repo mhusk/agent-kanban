@@ -130,16 +130,8 @@ test.describe('M8.1 keyboard shortcuts', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInAsAlex(page);
     expect(await hasHorizontalOverflow(page)).toBe(false);
+    await expect(page.getByRole('link', { name: ALPHA })).toBeVisible();
     await page.getByRole('heading', { level: 1, name: 'To-Do' }).click();
-    const debug = await page.evaluate(() => {
-      const active = document.activeElement;
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }));
-      return {
-        active: active ? `${active.tagName}:${active.getAttribute('aria-label') ?? active.textContent?.slice(0, 40)}` : 'none',
-        shortcut: (window as Window & { __shortcut?: string }).__shortcut ?? 'missing',
-      };
-    });
-    console.log('SHORTCUT DEBUG', JSON.stringify(debug));
 
     await page.keyboard.press('j');
     await expect(row(page, ALPHA)).toHaveAttribute('data-list-cursor', 'true');
@@ -160,7 +152,11 @@ test.describe('M8.1 keyboard shortcuts', () => {
     await page.keyboard.press('j');
     await page.keyboard.press('c');
     await expect(page.getByRole('link', { name: BRAVO })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page
+      .getByRole('status')
+      .filter({ hasText: `Archived "${BRAVO}"` })
+      .getByRole('button', { name: 'Undo' })
+      .click();
     await expect(page.getByRole('link', { name: BRAVO })).toBeVisible();
 
     await page.keyboard.press('j');
@@ -187,6 +183,7 @@ test.describe('M8.1 keyboard shortcuts', () => {
     await page.keyboard.press('g');
     await page.keyboard.press('t');
     await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
+    await expect(page.getByRole('link', { name: ALPHA })).toBeVisible();
 
     await page.keyboard.press('n');
     await expect(page.getByRole('heading', { name: 'New card' })).toBeVisible();
@@ -199,7 +196,7 @@ test.describe('M8.1 keyboard shortcuts', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { level: 1, name: ALPHA })).toBeVisible();
 
-    const title = page.getByLabel('Title');
+    const title = page.getByRole('textbox', { name: 'Title', exact: true });
     await title.click();
     await page.keyboard.press('n');
     await expect(page.getByRole('heading', { name: 'New card' })).toHaveCount(0);

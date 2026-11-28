@@ -90,6 +90,7 @@ export function useGlobalShortcuts(options: {
               { updates: plan.updates },
               createIdempotencyKey('shortcut-archive'),
             );
+            busyRef.current = false;
             await refresh();
             showToast({
               message: plan.message,
@@ -111,6 +112,7 @@ export function useGlobalShortcuts(options: {
               { updates: plan.updates },
               createIdempotencyKey('shortcut-pin'),
             );
+            busyRef.current = false;
             await refresh();
             showToast({
               message: plan.message,
@@ -132,6 +134,7 @@ export function useGlobalShortcuts(options: {
               { updates: plan.updates },
               createIdempotencyKey('shortcut-assign'),
             );
+            busyRef.current = false;
             await refresh();
             showToast({ message: plan.message });
             return;
@@ -143,6 +146,7 @@ export function useGlobalShortcuts(options: {
               { updates: plan.updates },
               createIdempotencyKey('shortcut-rescore'),
             );
+            busyRef.current = false;
             await refresh();
             showToast({ message: plan.message });
             return;
@@ -154,6 +158,7 @@ export function useGlobalShortcuts(options: {
               createIdempotencyKey('shortcut-complete'),
             );
             const undoUpdates = completeUndoUpdates(cards, result.recurringResetCardIds);
+            busyRef.current = false;
             await refresh();
             showToast({
               message: completeMessage(cards, result.recurringResetCardIds),

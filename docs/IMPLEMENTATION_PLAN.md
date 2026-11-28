@@ -95,7 +95,7 @@ These decisions resolve all implementation details beyond `docs/PRD.md`:
 - [x] **M7.2** — PWA Multi-Select (desktop hover/`Shift+Click`, mobile `Select` mode) & sticky Bulk Action Bar across all board views
 
 ### Milestone 8: Trello-Inspired Desktop Shortcuts, Quick-Edit Popovers & `Cmd+K` Command Palette (v1.1)
-- [ ] **M8.1** — Keyboard shortcut engine, list focus cursor (`j`/`k`/`x`/`Enter`/`Esc`), Trello-inspired hotkeys, `g`+tab navigation & Undo toast
+- [x] **M8.1** — Keyboard shortcut engine, list focus cursor (`j`/`k`/`x`/`Enter`/`Esc`), Trello-inspired hotkeys, `g`+tab navigation & Undo toast
 - [ ] **M8.2** — Inline quick-edit popovers (Status, Members, Tags, Due, Snooze), `Cmd+K` Command Palette & `?` Shortcuts Cheatsheet
 
 ### Milestone 9: Desktop Horizontally Scrollable Kanban Board (v1.1)
@@ -1153,7 +1153,7 @@ pnpm hygiene:check
 
 ## Milestone 8: Trello-Inspired Desktop Shortcuts, Quick-Edit Popovers & `Cmd+K` Command Palette (v1.1)
 
-### - [ ] Step M8.1: Keyboard shortcut engine, list cursor (`j`/`k`/`x`/`Enter`/`Esc`), Trello hotkeys, `g`+tab nav & Undo toast
+### - [x] Step M8.1: Keyboard shortcut engine, list cursor (`j`/`k`/`x`/`Enter`/`Esc`), Trello hotkeys, `g`+tab nav & Undo toast
 
 **Goal:** Enable rapid mouse-free navigation and instant card triage on desktop while keeping typing inside inputs/modals completely safe.
 

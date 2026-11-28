@@ -107,8 +107,6 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
       }
       const result = decideShortcut(intent, chordRef.current, Date.now());
       chordRef.current = result.chord;
-      const debugWindow = window as Window & { __shortcut?: string };
-      debugWindow.__shortcut = `${event.key}|${event.target instanceof Element ? event.target.tagName : 'none'}|${result.decision.type}|${listSourceRef.current?.current.orderedIds.length ?? 'nolist'}`;
       if (result.decision.type === 'ignore') {
         return;
       }
