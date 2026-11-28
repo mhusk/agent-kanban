@@ -34,10 +34,18 @@ export interface ChordState {
 export type ListShortcutAction =
   'cursor-down' | 'cursor-up' | 'toggle-selection' | 'open-card' | 'escape';
 
+export type QuickEditKind = 'status' | 'members' | 'tags' | 'due' | 'snooze';
+
 export type GlobalShortcutAction =
   | 'new-card'
   | 'focus-search'
   | 'toggle-cheatsheet'
+  | 'command-palette'
+  | 'edit-status'
+  | 'edit-members'
+  | 'edit-tags'
+  | 'edit-due'
+  | 'edit-snooze'
   | 'archive'
   | 'assign-me'
   | 'pin'
@@ -51,32 +59,52 @@ export type ShortcutDecision =
   | { type: 'list'; action: ListShortcutAction }
   | { type: 'global'; action: GlobalShortcutAction };
 
+export type ShortcutGroup = 'Navigation' | 'Selection' | 'Card actions';
+
 export interface ShortcutDefinition {
   id: string;
   keys: string;
   label: string;
+  group: ShortcutGroup;
 }
 
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
+  'Navigation',
+  'Selection',
+  'Card actions',
+];
+
 export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
-  { id: 'cursor-down', keys: 'j or ↓', label: 'Next card' },
-  { id: 'cursor-up', keys: 'k or ↑', label: 'Previous card' },
-  { id: 'open-card', keys: 'Enter or o', label: 'Open card' },
-  { id: 'go-todo', keys: 'g then t', label: 'Go to To-Do' },
-  { id: 'go-active', keys: 'g then a', label: 'Go to Active' },
-  { id: 'go-schedule', keys: 'g then r', label: 'Go to Schedule' },
-  { id: 'go-done', keys: 'g then d', label: 'Go to Done' },
-  { id: 'go-settings', keys: 'g then s', label: 'Go to Settings' },
-  { id: 'search', keys: '/', label: 'Search cards' },
-  { id: 'new-card', keys: 'n', label: 'New card' },
-  { id: 'submit-new-card', keys: 'Cmd/Ctrl+Enter', label: 'Submit new card' },
-  { id: 'escape', keys: 'Esc', label: 'Close, then clear selection, then clear focus' },
-  { id: 'select', keys: 'x', label: 'Toggle selection' },
-  { id: 'archive', keys: 'c', label: 'Archive or unarchive' },
-  { id: 'assign', keys: 'Space', label: 'Assign to me' },
-  { id: 'pin', keys: 'p', label: 'Pin or unpin' },
-  { id: 'rescore', keys: 'r', label: 'Request rescore' },
-  { id: 'complete', keys: 'v or Shift+Enter', label: 'Complete' },
-  { id: 'cheatsheet', keys: '?', label: 'Toggle shortcuts' },
+  { id: 'cursor-down', keys: 'j or ↓', label: 'Next card', group: 'Navigation' },
+  { id: 'cursor-up', keys: 'k or ↑', label: 'Previous card', group: 'Navigation' },
+  { id: 'open-card', keys: 'Enter or o', label: 'Open card', group: 'Navigation' },
+  { id: 'go-todo', keys: 'g then t', label: 'Go to To-Do', group: 'Navigation' },
+  { id: 'go-active', keys: 'g then a', label: 'Go to Active', group: 'Navigation' },
+  { id: 'go-schedule', keys: 'g then r', label: 'Go to Schedule', group: 'Navigation' },
+  { id: 'go-done', keys: 'g then d', label: 'Go to Done', group: 'Navigation' },
+  { id: 'go-settings', keys: 'g then s', label: 'Go to Settings', group: 'Navigation' },
+  { id: 'search', keys: '/', label: 'Search cards', group: 'Navigation' },
+  { id: 'new-card', keys: 'n', label: 'New card', group: 'Navigation' },
+  { id: 'submit-new-card', keys: 'Cmd/Ctrl+Enter', label: 'Submit new card', group: 'Navigation' },
+  { id: 'command-palette', keys: 'Cmd/Ctrl+K', label: 'Command palette', group: 'Navigation' },
+  {
+    id: 'escape',
+    keys: 'Esc',
+    label: 'Close, then clear selection, then clear focus',
+    group: 'Navigation',
+  },
+  { id: 'cheatsheet', keys: '?', label: 'Shortcuts help', group: 'Navigation' },
+  { id: 'select', keys: 'x', label: 'Toggle selection', group: 'Selection' },
+  { id: 'archive', keys: 'c', label: 'Archive or unarchive', group: 'Card actions' },
+  { id: 'assign', keys: 'Space', label: 'Assign to me', group: 'Card actions' },
+  { id: 'pin', keys: 'p', label: 'Pin or unpin', group: 'Card actions' },
+  { id: 'rescore', keys: 'r', label: 'Request rescore', group: 'Card actions' },
+  { id: 'complete', keys: 'v or Shift+Enter', label: 'Complete', group: 'Card actions' },
+  { id: 'status', keys: 's', label: 'Status', group: 'Card actions' },
+  { id: 'members', keys: 'm', label: 'Members', group: 'Card actions' },
+  { id: 'tags', keys: 'l', label: 'Tags', group: 'Card actions' },
+  { id: 'due', keys: 'd', label: 'Due date', group: 'Card actions' },
+  { id: 'snooze', keys: 'h', label: 'Snooze', group: 'Card actions' },
 ];
 
 interface ClosestTarget {
@@ -103,6 +131,17 @@ function asClosestTarget(target: EventTarget | null): ClosestTarget | null {
     return null;
   }
   return target as ClosestTarget;
+}
+
+export const ACTIVATION_TARGET_SELECTOR =
+  'a, button, summary, [role="button"], [role="link"], [role="checkbox"]';
+
+export function isActivationTarget(target: EventTarget | null): boolean {
+  const element = asClosestTarget(target);
+  if (!element) {
+    return false;
+  }
+  return element.closest(ACTIVATION_TARGET_SELECTOR) !== null;
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
@@ -150,8 +189,25 @@ export function isCheatsheetToggle(intent: KeyIntent): boolean {
   );
 }
 
+export function isCommandPaletteToggle(intent: KeyIntent): boolean {
+  return (
+    intent.key.toLowerCase() === 'k' &&
+    (intent.metaKey || intent.ctrlKey) &&
+    !intent.altKey &&
+    !intent.shiftKey &&
+    !intent.repeat
+  );
+}
+
 export function shouldDispatchShortcut(intent: KeyIntent, target: EventTarget | null): boolean {
   if (isEditableTarget(target)) {
+    return isCommandPaletteToggle(intent);
+  }
+  if (
+    isActivationTarget(target) &&
+    !isCommandPaletteToggle(intent) &&
+    !(intent.key === 'Escape' && !intent.metaKey && !intent.ctrlKey && !intent.altKey)
+  ) {
     return false;
   }
   if (isInsideOpenDialog(target) && !isDialogShortcutExempt(intent)) {
@@ -222,6 +278,16 @@ function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
       return { type: 'global', action: 'rescore' };
     case 'v':
       return { type: 'global', action: 'complete' };
+    case 's':
+      return { type: 'global', action: 'edit-status' };
+    case 'm':
+      return { type: 'global', action: 'edit-members' };
+    case 'l':
+      return { type: 'global', action: 'edit-tags' };
+    case 'd':
+      return { type: 'global', action: 'edit-due' };
+    case 'h':
+      return { type: 'global', action: 'edit-snooze' };
     default:
       return { type: 'ignore' };
   }
@@ -233,6 +299,9 @@ export function decideShortcut(
   now: number,
 ): { decision: ShortcutDecision; chord: ChordState | null } {
   const chord = activeChord(pending, now);
+  if (isCommandPaletteToggle(intent)) {
+    return { decision: { type: 'global', action: 'command-palette' }, chord: null };
+  }
   if (intent.repeat && !isCursorIntent(intent)) {
     return { decision: { type: 'ignore' }, chord };
   }

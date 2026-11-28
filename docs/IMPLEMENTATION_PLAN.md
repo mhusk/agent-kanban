@@ -96,7 +96,7 @@ These decisions resolve all implementation details beyond `docs/PRD.md`:
 
 ### Milestone 8: Trello-Inspired Desktop Shortcuts, Quick-Edit Popovers & `Cmd+K` Command Palette (v1.1)
 - [x] **M8.1** — Keyboard shortcut engine, list focus cursor (`j`/`k`/`x`/`Enter`/`Esc`), Trello-inspired hotkeys, `g`+tab navigation & Undo toast
-- [ ] **M8.2** — Inline quick-edit popovers (Status, Members, Tags, Due, Snooze), `Cmd+K` Command Palette & `?` Shortcuts Cheatsheet
+- [x] **M8.2** — Inline quick-edit popovers (Status, Members, Tags, Due, Snooze), `Cmd+K` Command Palette & `?` Shortcuts Cheatsheet
 
 ### Milestone 9: Desktop Horizontally Scrollable Kanban Board (v1.1)
 - [ ] **M9.1** — Desktop `Board | List` mode (`>= 1024px` default Board), horizontally scrollable status + optional `Snoozed` columns, inline column Quick-Add & Card Detail slide-over drawer
@@ -1179,7 +1179,7 @@ pnpm hygiene:check
 
 ---
 
-### - [ ] Step M8.2: Inline quick-edit popovers (Status, Members, Tags, Due, Snooze), `Cmd+K` Command Palette & `?` Cheatsheet
+### - [x] Step M8.2: Inline quick-edit popovers (Status, Members, Tags, Due, Snooze), `Cmd+K` Command Palette & `?` Cheatsheet
 
 **Goal:** Deliver full Trello/Linear-speed inline editing (`s`, `m`, `l`, `d`, `h`) without opening Card Detail or clicking Save, plus a `Cmd+K` command palette and `?` help modal.
 

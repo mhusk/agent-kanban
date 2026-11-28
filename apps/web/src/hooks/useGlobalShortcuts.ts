@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Card } from '@agent-kanban/shared';
 import { useNavigate } from 'react-router-dom';
@@ -20,14 +20,26 @@ import {
   rescorePlan,
   resolveActionCards,
   type GlobalShortcutAction,
+  type QuickEditKind,
   type ShortcutDecision,
 } from '../lib/shortcuts.js';
+import { quickEditKindFromAction } from '../lib/quickEdit.js';
 import { invalidateCardsAndTags } from './useFilteredCards.js';
 import { useListKeyboardNav, type PopoverControls } from './useListKeyboardNav.js';
 
+export type InstantCardAction = 'archive' | 'pin' | 'rescore' | 'complete';
+
 type CardShortcutAction = Exclude<
   GlobalShortcutAction,
-  'new-card' | 'focus-search' | 'toggle-cheatsheet'
+  | 'new-card'
+  | 'focus-search'
+  | 'toggle-cheatsheet'
+  | 'command-palette'
+  | 'edit-status'
+  | 'edit-members'
+  | 'edit-tags'
+  | 'edit-due'
+  | 'edit-snooze'
 >;
 
 function errorMessage(error: unknown): string {
@@ -46,6 +58,9 @@ export function useGlobalShortcuts(options: {
   userId: string;
   openQuickAdd: () => void;
   toggleCheatsheet: () => void;
+  togglePalette: () => void;
+  openQuickEdit: (kind: QuickEditKind, cards: readonly Card[]) => void;
+  instantActionRef: MutableRefObject<(action: InstantCardAction) => void>;
 }): void {
   const navigate = useNavigate();
   const { getAccessToken } = useAppAuth();
@@ -189,6 +204,10 @@ export function useGlobalShortcuts(options: {
       }
     };
 
+    optionsRef.current.instantActionRef.current = (action) => {
+      void runCardAction(action);
+    };
+
     const handleDecision = (decision: ShortcutDecision) => {
       switch (decision.type) {
         case 'ignore':
@@ -198,7 +217,7 @@ export function useGlobalShortcuts(options: {
         case 'navigate':
           navigate(decision.path);
           return;
-        case 'global':
+        case 'global': {
           if (decision.action === 'new-card') {
             optionsRef.current.openQuickAdd();
             return;
@@ -211,8 +230,29 @@ export function useGlobalShortcuts(options: {
             optionsRef.current.toggleCheatsheet();
             return;
           }
-          void runCardAction(decision.action);
+          if (decision.action === 'command-palette') {
+            optionsRef.current.togglePalette();
+            return;
+          }
+          const quickEdit = quickEditKindFromAction(decision.action);
+          if (quickEdit) {
+            const cards = currentCards();
+            if (cards.length > 0) {
+              optionsRef.current.openQuickEdit(quickEdit, cards);
+            }
+            return;
+          }
+          if (
+            decision.action === 'archive' ||
+            decision.action === 'assign-me' ||
+            decision.action === 'pin' ||
+            decision.action === 'rescore' ||
+            decision.action === 'complete'
+          ) {
+            void runCardAction(decision.action);
+          }
           return;
+        }
         default: {
           const neverDecision: never = decision;
           return neverDecision;

@@ -26,6 +26,7 @@ import {
   updateSubscription,
 } from '../lib/api.js';
 import { Select } from '../components/Select.js';
+import { useOpenCheatsheet } from '../components/ShortcutChrome.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { useAppAuth } from '../lib/auth.js';
 import { formatActorLabel } from '../lib/format.js';
@@ -90,6 +91,7 @@ function getWebhookSecretHelpText(authType: WebhookAuthType): string {
 }
 
 export function SettingsPage({ user }: { user: User }) {
+  const openCheatsheet = useOpenCheatsheet();
   const { getAccessToken, signOut } = useAppAuth();
   const queryClient = useQueryClient();
 
@@ -435,9 +437,18 @@ export function SettingsPage({ user }: { user: User }) {
 
   return (
     <section className="space-y-5">
-      <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
-        Settings
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
+          Settings
+        </h1>
+        <button
+          type="button"
+          onClick={openCheatsheet}
+          className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100"
+        >
+          Keyboard shortcuts
+        </button>
+      </div>
 
       {/* Profile & Sign Out */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">

@@ -60,14 +60,19 @@ export function QuickAddModal({ open, onClose, currentUser, users }: QuickAddMod
       return;
     }
 
-    if (open) {
+    if (!open) {
+      if (dialog.open) {
+        dialog.close();
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
       if (!dialog.open) {
         dialog.showModal();
       }
       titleInputRef.current?.focus();
-    } else if (dialog.open) {
-      dialog.close();
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open]);
 
   // Fallback light-dismiss for browsers without native `closedby="any"` (e.g., Safari)

@@ -34,8 +34,12 @@ export interface ListRegistration {
 export interface PopoverControls {
   quickAddOpen: boolean;
   cheatsheetOpen: boolean;
+  paletteOpen: boolean;
+  quickEditOpen: boolean;
   closeQuickAdd: () => void;
   closeCheatsheet: () => void;
+  closePalette: () => void;
+  closeQuickEdit: () => void;
 }
 
 interface ListCursorContextValue {
@@ -74,8 +78,12 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
   const popoverRef = useRef<PopoverControls>({
     quickAddOpen: false,
     cheatsheetOpen: false,
+    paletteOpen: false,
+    quickEditOpen: false,
     closeQuickAdd: () => undefined,
     closeCheatsheet: () => undefined,
+    closePalette: () => undefined,
+    closeQuickEdit: () => undefined,
   });
   const globalHandlerRef = useRef<(decision: ShortcutDecision) => void>(() => undefined);
   focusedIdRef.current = focusedCardId;
@@ -149,15 +157,22 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
           return;
         }
         case 'escape': {
+          const controls = popoverRef.current;
           const step = nextEscapeStep({
-            popoverOpen: popoverRef.current.quickAddOpen || popoverRef.current.cheatsheetOpen,
+            popoverOpen:
+              controls.quickAddOpen ||
+              controls.cheatsheetOpen ||
+              controls.paletteOpen ||
+              controls.quickEditOpen,
             selectedCount: list?.selectedIds.length ?? 0,
             focusedCardId: focusedIdRef.current,
           });
           switch (step) {
             case 'close-popover':
-              popoverRef.current.closeQuickAdd();
-              popoverRef.current.closeCheatsheet();
+              controls.closeQuickAdd();
+              controls.closeCheatsheet();
+              controls.closePalette();
+              controls.closeQuickEdit();
               return;
             case 'clear-selection':
               list?.clearSelection();

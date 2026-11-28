@@ -11,6 +11,8 @@ import {
   completeUndoUpdates,
   decideShortcut,
   focusSearchInput,
+  ACTIVATION_TARGET_SELECTOR,
+  isActivationTarget,
   isCheatsheetToggle,
   isEditableTarget,
   moveListCursor,
@@ -79,7 +81,17 @@ describe('shortcut guards', () => {
     expect(shouldDispatchShortcut(key({ key: 'k', metaKey: true }), openDialog)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: 'k', ctrlKey: true }), roleDialog)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: 'c' }), closedDialog)).toBe(true);
+    const button = target([ACTIVATION_TARGET_SELECTOR]);
+    expect(isActivationTarget(button)).toBe(true);
+    expect(isActivationTarget(plain)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: 'Enter' }), button)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: 'c' }), button)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: 'Escape' }), button)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: 'k', metaKey: true }), button)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: 'j' }), plain)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: 's' }), input)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: 'k', metaKey: true }), input)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: 'k', ctrlKey: true }), input)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: '?' }), input)).toBe(false);
     expect(shouldDispatchShortcut(key({ key: '/', shiftKey: true }), input)).toBe(false);
     expect(shouldDispatchShortcut(key({ key: '?' }), plain)).toBe(true);
@@ -191,8 +203,44 @@ describe('decideShortcut', () => {
     });
   });
 
-  it('ignores modified and repeated non-cursor keys', () => {
+  it('maps quick-edit keys and the command palette', () => {
+    expect(decideShortcut(key({ key: 's' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'edit-status',
+    });
+    expect(decideShortcut(key({ key: 'm' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'edit-members',
+    });
+    expect(decideShortcut(key({ key: 'l' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'edit-tags',
+    });
+    expect(decideShortcut(key({ key: 'd' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'edit-due',
+    });
+    expect(decideShortcut(key({ key: 'h' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'edit-snooze',
+    });
     expect(decideShortcut(key({ key: 'k', metaKey: true }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'command-palette',
+    });
+    expect(decideShortcut(key({ key: 'k', ctrlKey: true }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'command-palette',
+    });
+    expect(
+      decideShortcut(key({ key: 'k', metaKey: true, shiftKey: true }), null, now).decision,
+    ).toEqual({
+      type: 'ignore',
+    });
+  });
+
+  it('ignores modified and repeated non-cursor keys', () => {
+    expect(decideShortcut(key({ key: 'c', metaKey: true }), null, now).decision).toEqual({
       type: 'ignore',
     });
     expect(decideShortcut(key({ key: 'c', repeat: true }), null, now).decision).toEqual({
