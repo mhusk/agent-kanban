@@ -103,7 +103,7 @@ These decisions resolve all implementation details beyond `docs/PRD.md`:
 - [x] **M9.2** — Cross-column Drag-and-Drop (multi-select, recurring-safe `Done` & `Snoozed` drops) + 2D Kanban keyboard navigation (`ArrowLeft`/`ArrowRight`, `[` / `]`)
 
 ### Milestone 10: v1.1 Docs, Full Regression & Live Walkthrough (v1.1)
-- [ ] **M10.1** — Full v1.1 E2E regression (`pnpm ci:verify`) & repository docs update (`README.md`, `docs/PRD.md`, `docs/DEPLOYMENT_SETUP.md`)
+- [x] **M10.1** — Full v1.1 E2E regression (`pnpm ci:verify`) & repository docs update (`README.md`, `docs/PRD.md`, `docs/DEPLOYMENT_SETUP.md`)
 - [ ] **M10.2 `[HUMAN]`** — Human-guided v1.1 live feature walkthrough & bug-fix pass
 
 ---
@@ -1278,7 +1278,7 @@ pnpm hygiene:check
 
 ## Milestone 10: v1.1 Docs, Full Regression & Live Walkthrough (v1.1)
 
-### - [ ] Step M10.1: Full v1.1 E2E regression (`pnpm ci:verify`) & repository docs update
+### - [x] Step M10.1: Full v1.1 E2E regression (`pnpm ci:verify`) & repository docs update
 
 **Goal:** Update all repository documentation with verified v1.1 features, APIs, MCP tools, indexes, and keyboard shortcuts, and pass the entire CI suite cleanly.
 

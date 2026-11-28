@@ -195,3 +195,26 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 1. Trigger **Actions → Deploy → Run workflow** on `main` and confirm both `Verify before deploy` and `Deploy to Firebase` pass.
 2. Open `https://<FIREBASE_PROJECT_ID>.web.app`, sign in with an allowlisted household email, and confirm your profile loads from `/api/me`.
 3. *(Recommended)* Verify an unallowlisted email receives `403` and sees the **"Household access required"** screen.
+
+---
+
+## 7. Firestore indexes and v1.1 rollout
+
+`firebase deploy --only firestore:rules,firestore:indexes,storage,functions,hosting` publishes `firebase/firestore.indexes.json` with the rest of the app. The committed composites are:
+
+| Collection | Fields |
+| :--- | :--- |
+| `cards` | `visibleToUserIds` CONTAINS, `archived` ASC, `status` ASC, `priorityScore` DESC, `due` ASC, `createdAt` ASC |
+| `cards` | `visibleToUserIds` CONTAINS, `archived` ASC, `updatedAt` DESC |
+| `cards` | `status` ASC, `archived` ASC, `enteredStatusAt` ASC |
+| `cards` | `archived` ASC, `due` ASC |
+| `cards` | `archived` ASC, `deferUntil` ASC |
+| `activity` | `visibleToUserIds` CONTAINS, `createdAt` DESC |
+| `activity` | `cardId` ASC, `createdAt` DESC |
+| `events` | `visibleToUserIds` CONTAINS, `createdAt` ASC |
+| `subscriptions` | `ownerUserId` ASC, `active` ASC |
+| `webhookDeliveries` | `status` ASC, `nextAttemptAt` ASC |
+
+v1.1 uses the `deferUntil` index. `scanDueCards` queries non-archived cards whose `deferUntil` has elapsed, clears it, and emits `card.unsnoozed`. Until that index shows **Enabled** in Firebase Console → Firestore → Indexes, the query fails with `FAILED_PRECONDITION`.
+
+Current `main` also ships the rest of v1.1 in the same Functions and Hosting deploy: shared tags (`GET /api/tags`, `POST /api/tags/rename`), Schedule (`GET /api/cards/recurring`), pin and rescore (`POST /api/cards/:id/rescore`), bulk complete (`POST /api/cards/bulk/complete`), and the desktop board. No separate production index build time is recorded in this guide. After deploy, confirm the `deferUntil` index is **Enabled** and that a `scanDueCards` log has no missing-index or IAM error before treating wake-up as live.

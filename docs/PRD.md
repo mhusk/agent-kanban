@@ -150,7 +150,7 @@ agent-kanban/
 ### Firestore Data Model
 
 - `users/{userId}`: `workosUserId`, `email`, `displayName`, `handle` (for `@mentions`), `role` (`admin` | `member`), `createdAt`
-- `cards/{cardId}`: `title`, `description`, `status` (`todo`|`doing`|`blocked`|`done`), `tags[]`, `assignedUserIds[]`, `awareUserIds[]`, `visibleToUserIds[]`, `priorityScore` (0–100 | null), `priorityReason`, `due`, `dueFirm`, `dueHasTime`, `recurrence` (`{ type, rule, timezone }` | null), `links[]`, `checklists[]`, `archived`, `enteredStatusAt`, `lastTouchedAt`, `createdBy`, `updatedAt`, `searchTokens[]`, `trelloUrl`, `trelloShortLink`, `dueSoonNotifiedAt`, `overdueNotifiedAt`
+- `cards/{cardId}`: `title`, `description`, `status` (`todo`|`doing`|`blocked`|`done`), `tags[]`, `assignedUserIds[]`, `awareUserIds[]`, `visibleToUserIds[]`, `priorityScore` (0–100 | null), `priorityReason`, `due`, `dueFirm`, `dueHasTime`, `recurrence` (`cron` or `interval_after_completion`, optional `timezone`, `autoDefer`, `leadDays` | null), `pinned`, `deferUntil`, `lastCompletedAt`, `links[]`, `checklists[]`, `archived`, `enteredStatusAt`, `lastTouchedAt`, `createdBy`, `updatedAt`, `searchTokens[]`, `trelloUrl`, `trelloShortLink`, `dueSoonNotifiedAt`, `overdueNotifiedAt`
 - `cards/{cardId}/comments/{commentId}`: `actorType`, `actorId`, `agentName`, `platform`, `text`, `mentions[]`, `createdAt`
 - `cards/{cardId}/attachments/{attachmentId}`: `storagePath`, `fileName`, `contentType`, `size`, `uploadedBy`, `createdAt`
 - `activity/{activityId}`: `cardId`, `visibleToUserIds[]`, `actorType`, `actorId`, `agentName`, `platform`, `action`, `diff`, `note`, `createdAt`
@@ -158,9 +158,13 @@ agent-kanban/
 - `subscriptions/{subscriptionId}`: `ownerUserId`, `connectionId`, `webhookUrl`, `authType` (`bearer`|`hmac`|`standard_webhooks`), `encryptedSecret`, `filters` (`eventTypes`, `tags`, `statuses`, `assignedUserIds`, `mentionedUserIds`), `active`, `lastDelivery`
 - `events/{eventId}`: `type`, `cardId`, `visibleToUserIds[]`, `actor`, `note`, `payload`, `createdAt`, `deliveries`
 
+### Firestore indexes
+
+Composite indexes live in `firebase/firestore.indexes.json` and deploy with `firestore:indexes`. v1.1 adds `cards` (`archived ASC`, `deferUntil ASC`) for the snooze wake-up query. The earlier composites stay: visible-card list and priority ordering, visible cards by `updatedAt`, status plus `enteredStatusAt`, archived cards by `due`, activity, events, subscriptions, and webhook delivery retries. A missing `deferUntil` index makes `scanDueCards` fail with `FAILED_PRECONDITION` until the index is **Enabled**.
+
 ### Scheduled Jobs (Cloud Functions)
 
-- **Every 15 minutes:** Check for `card.due_soon` and `card.overdue` transitions (idempotent flags on card so events don't duplicate).
+- **Every 15 minutes:** Wake elapsed snoozes first (`archived == false`, `deferUntil <= now`): clear `deferUntil` and emit `card.unsnoozed` once per snooze cycle. Then check `card.due_soon` and `card.overdue` (idempotent flags on the card so events don't duplicate). Skip `card.due_soon` while `deferUntil` is still in the future.
 - **Daily:** Auto-archive non-recurring `done` cards older than 30 days; clean up `events` older than 30 days; daily Firestore export backup.
 
 ---
@@ -215,3 +219,7 @@ Building on the v1 foundation (`M0`–`M4`), v1.1 removes daily friction for hum
   - Provide a desktop-only **Board | List** switcher in the header (hotkey `b`, persisted in `localStorage`), defaulting to **Board** at `>= 1024px` while mobile (`< 1024px`) stays strictly on the single-column tabs with the toggle hidden.
   - Render 4 fixed status columns (**To-Do** with a crisp visual divider after Pinned + Top 5 and collapsible rest, **Doing**, **Blocked**, and **Done** with an archived toggle) plus an optional toggleable **Snoozed** column in a full-width `overflow-x-auto` layout (`w-80` independently scrollable columns).
   - Support cross-column drag-and-drop (multi-select aware; dropping onto `Done` runs recurring-safe `complete`/`bulk/complete`; dragging out of `Snoozed` wakes the card; dropping onto `Snoozed` opens Snooze presets; no fake within-column reordering), inline `+ Add a card` column composers (defaulting "Share with household" ON + active tag filter, plus `"More options…"` -> `QuickAddModal`), a slide-over Card Detail drawer preserving board scroll/filters, and 2D keyboard navigation (`ArrowLeft`/`ArrowRight` across columns, `[` / `]` or `Shift+ArrowLeft`/`Shift+ArrowRight` to move cards across columns).
+
+### v1.1 rollout
+
+A production deploy of current `main` publishes Firestore rules and indexes, Storage rules, Cloud Functions, and Hosting together. The PWA and API then include shared tags, Schedule, snooze and recurring auto-defer, pin and rescore, bulk complete, and the desktop board. Wake-up is not live until the `cards` (`archived ASC`, `deferUntil ASC`) index shows **Enabled** and `scanDueCards` runs without a missing-index error. Confirm that in production before relying on `card.unsnoozed`. This document does not record a production index build time.

@@ -124,12 +124,11 @@ async function dragLinkToColumn(page: Page, title: string, columnName: string): 
 }
 
 async function revealColumn(page: Page, columnId: string): Promise<void> {
-  await page.locator(`[data-kanban-column="${columnId}"]`).evaluate((element) => {
-    const scroller = element.closest('[data-kanban-scroll]');
-    if (scroller instanceof HTMLElement) {
-      scroller.scrollLeft = element.offsetLeft;
-    }
-  });
+  const column = page.locator(`[data-kanban-column="${columnId}"]`);
+  const offsetLeft = await column.evaluate((element) => element.offsetLeft);
+  await page.locator('[data-kanban-scroll]').evaluate((node, left) => {
+    node.scrollLeft = left;
+  }, offsetLeft);
 }
 
 test.describe('M9.2 kanban drag and keyboard', () => {

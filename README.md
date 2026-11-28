@@ -6,6 +6,20 @@ Built cleanly for public self-hosting on Firebase (Cloud Functions v2, Firestore
 
 ---
 
+## v1.1
+
+v1.1 adds human triage on top of the v1 card, agent, and webhook contract. The shared handlers are the same for REST and MCP.
+
+- **Shared tags.** Writes normalize tags to trimmed lowercase. `TagPicker` autocompletes them in Quick-Add, Card Detail, bulk tagging, and quick popovers. **Settings** can rename, merge, or delete a tag across visible cards.
+- **Snooze and recurring auto-defer.** `deferUntil` hides a card from the default To-Do until that time. Completing a recurring card can set `deferUntil` from `leadDays` or the cadence default (`autoDefer` defaults on). The 15-minute scanner clears an elapsed `deferUntil` and emits `card.unsnoozed`.
+- **Schedule.** The Schedule tab (`/schedule`) has **Upcoming** (due now, next 7 days, next 30 days, later) and **All Recurring** (cadence, `lastCompletedAt`, next due, wake-up).
+- **Pin and rescore.** `pinned` stays at the top of To-Do through agent priority writes and clears on complete or archive. **Request AI Rescore** clears `priorityScore` and `priorityReason` and emits `card.rescore_requested`. Agents do not emit that event.
+- **Multi-select.** Desktop hover, `Shift+Click`, and `x`, plus mobile **Select**, feed one sticky bulk bar. `PATCH /api/cards/bulk` can change assignees, `deferUntil`, `pinned`, and request rescore. Recurring cards cannot be set to `done` that way; use `POST /api/cards/bulk/complete`. One human bulk update emits `cards.bulk_updated` per visibility set instead of one event per card.
+- **Desktop shortcuts and command palette.** List and board share `j`/`k`, quick actions, and `Cmd+K` / `Ctrl+K`. The cheatsheet is `?`.
+- **Desktop board.** At `>= 1024px` the home view defaults to a horizontal board (To-Do, Doing, Blocked, Done, and optional Snoozed). `b` switches Board and List and is stored in `localStorage`. Phones stay on the single-column list. Drag between columns is multi-select aware. A drop on Done completes (recurring cards reset and defer). A drop on Snoozed opens the snooze presets. A drag out of Snoozed clears `deferUntil`. Cards are not reordered inside a column.
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -58,7 +72,7 @@ Open **`http://127.0.0.1:5050`** and sign in with the **Emulator User Switcher**
 
 ### Full Verification Suite
 
-Run the entire CI verification pipeline locally (hygiene scanner, ESLint, Prettier, TypeScript typechecks, Vitest unit tests, Firestore/Storage Security Rules tests, API emulator integration tests, and Playwright mobile E2E tests):
+Run the entire CI verification pipeline locally (hygiene scanner, ESLint, Prettier, TypeScript typechecks, Vitest unit tests, Firestore/Storage Security Rules tests, API emulator integration tests, and Playwright E2E tests):
 
 ```bash
 pnpm ci:verify
@@ -109,7 +123,17 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
 - **Discovery Metadata:** `https://<your-domain>/.well-known/oauth-protected-resource` (RFC 9728)
 - **Authentication:** WorkOS OAuth 2.1 Bearer JWT or personal API key (`Authorization: Bearer <token>`), plus optional `X-Agent-Name` header for activity attribution.
   - **Static API key setup (e.g., Grok `Connect Apps → Add MCP Server`):** Point to `https://<your-domain>/mcp` and set custom HTTP headers `Authorization: Bearer <API_KEY>` (and optional `X-Agent-Name: Chief of Staff`) so clients don't attempt OAuth Dynamic Client Registration against WorkOS.
-- Includes 21 shared-handler tools: `list_cards`, `list_tags`, `get_card`, `get_card_by_trello`, `search_cards`, `smart_query_cards`, `get_workspace_snapshot`, `create_card`, `update_card`, `bulk_update_cards`, `bulk_update_priorities`, `change_card_status`, `complete_card`, `archive_card`, `get_activity`, `add_comment`, `manage_checklist`, `toggle_checklist_item`, `manage_link`, `list_events`, and `manage_subscriptions`.
+- Includes 24 shared-handler tools: `list_cards`, `list_recurring_cards`, `list_tags`, `get_card`, `get_card_by_trello`, `search_cards`, `smart_query_cards`, `get_workspace_snapshot`, `create_card`, `update_card`, `bulk_update_cards`, `bulk_update_priorities`, `bulk_complete_cards`, `change_card_status`, `complete_card`, `request_card_rescore`, `archive_card`, `get_activity`, `add_comment`, `manage_checklist`, `toggle_checklist_item`, `manage_link`, `list_events`, and `manage_subscriptions`.
+
+v1.1 REST routes and the MCP tools that call the same handlers:
+
+| REST                            | MCP                    | What it does                                                                                                         |
+| :------------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/tags`                 | `list_tags`            | Visibility-scoped tags, sorted by open-card count, then total count. Also returned on `GET /api/workspace/snapshot`. |
+| `POST /api/tags/rename`         | —                      | Rename, merge, or delete a tag on visible cards. The Settings Tag Manager calls this route.                          |
+| `GET /api/cards/recurring`      | `list_recurring_cards` | Non-archived recurring cards plus currently deferred non-recurring cards. Optional `horizonDays` (default 60).       |
+| `POST /api/cards/:id/rescore`   | `request_card_rescore` | Clear score and reason. Human callers emit `card.rescore_requested`.                                                 |
+| `POST /api/cards/bulk/complete` | `bulk_complete_cards`  | Complete many cards. Recurring cards reset in place and auto-defer.                                                  |
 
 ### 2. Custom Agents via REST API Key
 
@@ -129,6 +153,16 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
 
 Create filtered subscriptions via `POST /api/subscriptions` (or **Settings → Webhook Subscriptions** / MCP `manage_subscriptions`) filtering by `eventTypes`, `tags`, `statuses`, `assignedUserIds`, and `mentionedUserIds`.
 
+Event types include the v1 set (`card.created`, `card.updated`, `card.status_changed`, `card.commented`, `card.completed`, `card.due_soon`, `card.overdue`) plus:
+
+| Event                    | When a human or the scheduler emits it                              |
+| :----------------------- | :------------------------------------------------------------------ |
+| `card.unsnoozed`         | `scanDueCards` clears an elapsed `deferUntil`.                      |
+| `card.rescore_requested` | A human asks for a new `priorityScore`.                             |
+| `cards.bulk_updated`     | A human bulk update, one event per distinct `visibleToUserIds` set. |
+
+Agent writes still do not emit these events.
+
 - **`standard_webhooks` deliveries** (compatible with Grok Automations / Svix `whsec_...` secrets) strip the optional `whsec_` prefix, Base64-decode the key, and include:
   - `webhook-id`: `msg_<eventId>`
   - `webhook-timestamp`: Unix seconds
@@ -140,6 +174,38 @@ Create filtered subscriptions via `POST /api/subscriptions` (or **Settings → W
   - `X-Agent-Kanban-Signature`: `t=<unixSeconds>,v1=<hex(hmac_sha256(secret, `${t}.${rawBody}`))>`
 - **`bearer` deliveries** include `Authorization: Bearer <secret>` (works with GrokBot routine triggers using bearer tokens).
 - Each subscription mirrors its latest delivery outcome (`lastDelivery`) in **Settings → Webhook Subscriptions** (with a manual **Refresh** button), and failed deliveries (`non-2xx` or 5s timeout) automatically retry at `1m`, `5m`, `15m`, and `60m` (up to 5 attempts) preserving the exact same `eventId`.
+
+### 4. Desktop keyboard shortcuts
+
+Shortcuts are ignored while typing in a field, except `Cmd+K` / `Ctrl+K`. `b`, `←` / `→`, and `[` / `]` act on the desktop board (`>= 1024px`). On the board, `j` / `k` move inside the current column. `h` is still snooze and `l` is still tags.
+
+| Keys                                 | Action                                        |
+| :----------------------------------- | :-------------------------------------------- |
+| `j` or `↓`                           | Next card                                     |
+| `k` or `↑`                           | Previous card                                 |
+| `←` / `→`                            | Previous / next column                        |
+| `[` or `Shift+←`                     | Move card left                                |
+| `]` or `Shift+→`                     | Move card right                               |
+| `b`                                  | Board or List                                 |
+| `Enter` or `o`                       | Open card                                     |
+| `g` then `t` / `a` / `r` / `d` / `s` | Go to To-Do, Active, Schedule, Done, Settings |
+| `/`                                  | Search cards                                  |
+| `n`                                  | New card                                      |
+| `Cmd/Ctrl+Enter`                     | Submit new card                               |
+| `Cmd/Ctrl+K`                         | Command palette                               |
+| `Esc`                                | Close, then clear selection, then clear focus |
+| `?`                                  | Shortcuts help                                |
+| `x`                                  | Toggle selection                              |
+| `c`                                  | Archive or unarchive                          |
+| `Space`                              | Assign to me                                  |
+| `p`                                  | Pin or unpin                                  |
+| `r`                                  | Request rescore                               |
+| `v` or `Shift+Enter`                 | Complete                                      |
+| `s`                                  | Status                                        |
+| `m`                                  | Members                                       |
+| `l`                                  | Tags                                          |
+| `d`                                  | Due date                                      |
+| `h`                                  | Snooze                                        |
 
 ---
 
