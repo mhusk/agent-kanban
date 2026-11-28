@@ -11,8 +11,11 @@ import {
 } from 'react';
 import type { Card } from '@agent-kanban/shared';
 import { useNavigate, type Location } from 'react-router-dom';
+import type { KanbanNavigation } from '../lib/kanbanBoard.js';
+import { moveKanbanFocus } from '../lib/kanbanBoard.js';
 import {
   decideShortcut,
+  isBoardColumnAction,
   isCheatsheetToggle,
   keyIntentFromEvent,
   moveListCursor,
@@ -20,6 +23,7 @@ import {
   shouldDispatchShortcut,
   type ChordState,
   type GlobalShortcutAction,
+  type ListShortcutAction,
   type ShortcutDecision,
 } from '../lib/shortcuts.js';
 
@@ -47,6 +51,7 @@ export interface PopoverControls {
 interface ListCursorContextValue {
   focusedCardId: string | null;
   hoverCard: (cardId: string) => void;
+  focusCard: (cardId: string) => void;
   attachList: (source: MutableRefObject<ListRegistration>) => void;
   detachList: (source: MutableRefObject<ListRegistration>) => void;
   attachDetail: (source: MutableRefObject<Card | null>) => void;
@@ -57,6 +62,7 @@ interface ListCursorContextValue {
   detailSourceRef: MutableRefObject<MutableRefObject<Card | null> | null>;
   focusedIdRef: MutableRefObject<string | null>;
   openCardStateRef: MutableRefObject<{ backgroundLocation: Location } | null>;
+  kanbanRef: MutableRefObject<MutableRefObject<KanbanNavigation> | null>;
 }
 
 const ListCursorContext = createContext<ListCursorContextValue | null>(null);
@@ -67,7 +73,7 @@ function scrollCardIntoView(cardId: string): void {
   }
   document
     .querySelector(`[data-card-row="${CSS.escape(cardId)}"]`)
-    ?.scrollIntoView({ block: 'nearest' });
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 export function ListCursorProvider({ children }: { children: ReactNode }) {
@@ -91,6 +97,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
     closeDrawer: () => undefined,
   });
   const openCardStateRef = useRef<{ backgroundLocation: Location } | null>(null);
+  const kanbanRef = useRef<MutableRefObject<KanbanNavigation> | null>(null);
   const globalHandlerRef = useRef<(decision: ShortcutDecision) => void>(() => undefined);
   focusedIdRef.current = focusedCardId;
 
@@ -124,6 +131,13 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
       if (result.decision.type === 'ignore') {
         return;
       }
+      if (
+        result.decision.type === 'list' &&
+        isBoardColumnAction(result.decision.action) &&
+        kanbanRef.current === null
+      ) {
+        return;
+      }
       event.preventDefault();
       if (result.decision.type === 'start-chord') {
         return;
@@ -135,19 +149,45 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
       globalHandlerRef.current(result.decision);
     };
 
-    const runListAction = (
-      action: 'cursor-down' | 'cursor-up' | 'toggle-selection' | 'open-card' | 'escape',
-    ) => {
+    const focusKanban = (direction: 'left' | 'right' | 'up' | 'down') => {
+      const columns = kanbanRef.current?.current.columns;
+      if (!columns) {
+        return;
+      }
+      const nextId = moveKanbanFocus({
+        columns,
+        focusedCardId: focusedIdRef.current,
+        direction,
+      });
+      if (nextId && nextId !== focusedIdRef.current) {
+        pendingScrollRef.current = nextId;
+        setFocusedCardId(nextId);
+      }
+    };
+
+    const runListAction = (action: ListShortcutAction) => {
       const list = listSourceRef.current?.current ?? null;
       switch (action) {
         case 'cursor-down':
         case 'cursor-up': {
+          if (kanbanRef.current) {
+            focusKanban(action === 'cursor-down' ? 'down' : 'up');
+            return;
+          }
           const direction = action === 'cursor-down' ? 'next' : 'previous';
           const nextId = moveListCursor(list?.orderedIds ?? [], focusedIdRef.current, direction);
           pendingScrollRef.current = nextId;
           setFocusedCardId(nextId);
           return;
         }
+        case 'cursor-left':
+        case 'cursor-right':
+          focusKanban(action === 'cursor-left' ? 'left' : 'right');
+          return;
+        case 'move-left':
+        case 'move-right':
+          kanbanRef.current?.current.moveCards(action === 'move-left' ? 'left' : 'right');
+          return;
         case 'toggle-selection': {
           const cardId = focusedIdRef.current;
           if (cardId) {
@@ -215,6 +255,10 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
     pendingScrollRef.current = null;
     setFocusedCardId(cardId);
   }, []);
+  const focusCard = useCallback((cardId: string) => {
+    pendingScrollRef.current = cardId;
+    setFocusedCardId(cardId);
+  }, []);
   const attachList = useCallback((source: MutableRefObject<ListRegistration>) => {
     listSourceRef.current = source;
   }, []);
@@ -238,6 +282,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
     () => ({
       focusedCardId,
       hoverCard,
+      focusCard,
       attachList,
       detachList,
       attachDetail,
@@ -248,8 +293,9 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
       detailSourceRef,
       focusedIdRef,
       openCardStateRef,
+      kanbanRef,
     }),
-    [attachDetail, attachList, detachDetail, detachList, focusedCardId, hoverCard],
+    [attachDetail, attachList, detachDetail, detachList, focusCard, focusedCardId, hoverCard],
   );
 
   return <ListCursorContext.Provider value={value}>{children}</ListCursorContext.Provider>;

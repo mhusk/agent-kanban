@@ -1,26 +1,40 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isCardDeferred, type Card, type CardStatus, type User } from '@agent-kanban/shared';
 import { useLocation } from 'react-router-dom';
 import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
 import { CardRow, cardRowSelection } from '../components/CardRow.js';
 import { FilterBar } from '../components/FilterBar.js';
+import { KanbanBoardDnd } from '../components/KanbanBoardDnd.js';
 import { ColumnCardComposer, KanbanColumn } from '../components/KanbanColumn.js';
 import { QuickAddModal } from '../components/QuickAddModal.js';
+import { useOpenQuickEdit } from '../components/ShortcutChrome.js';
+import { useToast } from '../components/ToastProvider.js';
 import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
 import { invalidateCardsAndTags, type PersonFilterValue } from '../hooks/useFilteredCards.js';
+import { useKanbanKeyboardNav } from '../hooks/useKanbanKeyboardNav.js';
 import { useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
 import {
+  bulkCompleteCards,
+  bulkUpdateCards,
   createCard,
   createIdempotencyKey,
   fetchCards,
   fetchHouseholdUsers,
+  isApiError,
   searchCards,
   updateCardDeferUntil,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
 import { readBackgroundLocation } from '../lib/boardNavigation.js';
+import {
+  adjacentStatusColumn,
+  columnDropUpdates,
+  type KanbanColumnId,
+  type KanbanColumnSlice,
+} from '../lib/kanbanBoard.js';
 import { formatSnoozeChips } from '../lib/scheduleUi.js';
+import { completeMessage, completeUndoUpdates, resolveActionCards } from '../lib/shortcuts.js';
 import { cardMatchesSelectedTag, collectAvailableTags } from '../lib/tagPicker.js';
 
 const TOP_TODO_LIMIT = 5;
@@ -81,6 +95,9 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const linkState = { backgroundLocation: background ?? location };
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
+  const showToast = useToast();
+  const openQuickEdit = useOpenQuickEdit();
+  const moveBusyRef = useRef(false);
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -209,11 +226,23 @@ export function KanbanBoardPage({ user }: { user: User }) {
     ...(showSnoozed ? filtered.snoozed : []),
   ];
   const orderedIds = visibleCards.map((card) => card.id);
+  const kanbanColumns = useMemo<KanbanColumnSlice[]>(() => {
+    const columns: KanbanColumnSlice[] = [
+      { id: 'todo', cardIds: visibleTodo.map((card) => card.id) },
+      { id: 'doing', cardIds: filtered.doing.map((card) => card.id) },
+      { id: 'blocked', cardIds: filtered.blocked.map((card) => card.id) },
+      { id: 'done', cardIds: filtered.done.map((card) => card.id) },
+    ];
+    if (showSnoozed) {
+      columns.push({ id: 'snoozed', cardIds: filtered.snoozed.map((card) => card.id) });
+    }
+    return columns;
+  }, [filtered.blocked, filtered.doing, filtered.done, filtered.snoozed, showSnoozed, visibleTodo]);
   const selection = useCardSelection(
     orderedIds,
     cardSelectionContextKey(['board', searchText, selectedTag, personFilter, showSnoozed]),
   );
-  useRegisterListCursor({
+  const { focusedCardId } = useRegisterListCursor({
     orderedIds,
     cards: visibleCards,
     selectedIds: selection.selectedIds,
@@ -277,6 +306,86 @@ export function KanbanBoardPage({ user }: { user: User }) {
     />
   );
 
+  const applyDrop = async (
+    dropped: readonly Card[],
+    target: KanbanColumnId,
+    origin: KanbanColumnId,
+  ) => {
+    if (moveBusyRef.current || dropped.length === 0 || target === origin) {
+      return;
+    }
+    if (target === 'snoozed') {
+      window.setTimeout(() => {
+        openQuickEdit('snooze', dropped);
+      }, 50);
+      return;
+    }
+    moveBusyRef.current = true;
+    try {
+      if (target === 'done') {
+        const result = await bulkCompleteCards(
+          getAccessToken,
+          { cardIds: dropped.map((card) => card.id) },
+          createIdempotencyKey('kanban-complete'),
+        );
+        const undoUpdates = completeUndoUpdates(dropped, result.recurringResetCardIds);
+        moveBusyRef.current = false;
+        await invalidateCardsAndTags(queryClient);
+        showToast({
+          message: completeMessage(dropped, result.recurringResetCardIds),
+          ...(undoUpdates.length > 0
+            ? {
+                undo: async () => {
+                  await bulkUpdateCards(
+                    getAccessToken,
+                    { updates: undoUpdates },
+                    createIdempotencyKey('kanban-complete-undo'),
+                  );
+                  await invalidateCardsAndTags(queryClient);
+                },
+              }
+            : {}),
+        });
+        return;
+      }
+      const updates = columnDropUpdates(dropped, target, new Date());
+      if (updates.length === 0) {
+        return;
+      }
+      await bulkUpdateCards(getAccessToken, { updates }, createIdempotencyKey('kanban-move'));
+      moveBusyRef.current = false;
+      await invalidateCardsAndTags(queryClient);
+    } catch (error) {
+      showToast({
+        message:
+          isApiError(error) || error instanceof Error ? error.message : 'Unable to move the cards.',
+      });
+    } finally {
+      moveBusyRef.current = false;
+    }
+  };
+
+  const moveCards = (direction: 'left' | 'right') => {
+    const cards = resolveActionCards({
+      listCards: visibleCards,
+      selectedIds: selection.selectedIds,
+      focusedCardId,
+      detailCard: null,
+    });
+    const anchor = cards.find((card) => card.id === focusedCardId) ?? cards[0];
+    if (!anchor) {
+      return;
+    }
+    const target = adjacentStatusColumn(anchor.status, direction);
+    if (!target) {
+      return;
+    }
+    const origin: KanbanColumnId = isCardDeferred(anchor, new Date()) ? 'snoozed' : anchor.status;
+    void applyDrop(cards, target, origin);
+  };
+
+  useKanbanKeyboardNav({ columns: kanbanColumns, moveCards });
+
   return (
     <section className="space-y-3">
       <div className="sticky top-[calc(3.5rem+var(--safe-area-top))] z-10 -mx-4 space-y-2 bg-slate-50/95 px-4 py-2 backdrop-blur">
@@ -326,92 +435,105 @@ export function KanbanBoardPage({ user }: { user: User }) {
         </p>
       ) : null}
 
-      <div data-kanban-scroll className="flex h-[calc(100dvh-14rem)] gap-4 overflow-x-auto pb-4">
-        <KanbanColumn
-          title="To-Do"
-          cards={filtered.todo}
-          usersById={usersById}
-          selectionFor={selectionFor}
-          linkState={linkState}
-          composer={composerFor('todo', 'To-Do')}
-          body={
-            <TodoColumnBody
-              above={todoSplit.above}
-              remaining={todoSplit.remaining}
-              expanded={showRemainingTodos}
-              onToggleExpanded={() => setShowRemainingTodos((current) => !current)}
-              usersById={usersById}
-              selectionFor={selectionFor}
-              linkState={linkState}
-            />
-          }
-        />
-        <KanbanColumn
-          title="Doing"
-          cards={filtered.doing}
-          usersById={usersById}
-          selectionFor={selectionFor}
-          linkState={linkState}
-          composer={composerFor('doing', 'Doing')}
-        />
-        <KanbanColumn
-          title="Blocked"
-          cards={filtered.blocked}
-          usersById={usersById}
-          selectionFor={selectionFor}
-          linkState={linkState}
-          composer={composerFor('blocked', 'Blocked')}
-        />
-        <KanbanColumn
-          title="Done"
-          cards={filtered.done}
-          usersById={usersById}
-          selectionFor={selectionFor}
-          linkState={linkState}
-          headerExtra={
-            <label className="flex items-center gap-1 text-xs font-medium text-slate-700">
-              <input
-                type="checkbox"
-                checked={includeArchivedDone}
-                onChange={(event) => setIncludeArchivedDone(event.target.checked)}
-              />
-              Include archived
-            </label>
-          }
-        />
-        {showSnoozed ? (
+      <KanbanBoardDnd
+        cards={visibleCards}
+        selectedIds={selection.selectedIds}
+        onDrop={(dropped, target, origin) => {
+          void applyDrop(dropped, target, origin);
+        }}
+      >
+        <div data-kanban-scroll className="flex h-[calc(100dvh-14rem)] gap-4 overflow-x-auto pb-4">
           <KanbanColumn
-            title="Snoozed"
-            cards={filtered.snoozed}
+            columnId="todo"
+            title="To-Do"
+            cards={filtered.todo}
             usersById={usersById}
             selectionFor={selectionFor}
             linkState={linkState}
-            renderExtra={(card) => {
-              if (card.deferUntil === null) {
-                return null;
-              }
-              const chips = formatSnoozeChips(card.deferUntil, timeZone, now);
-              return (
-                <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
-                  <span>
-                    {chips.wakesLabel}
-                    <span className="mx-1">·</span>
-                    {chips.snoozedLabel}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={wakingId === card.id}
-                    onClick={() => void wake(card)}
-                    className="min-h-11 rounded-lg px-2 font-semibold text-slate-900 underline disabled:opacity-60"
-                  >
-                    {wakingId === card.id ? 'Waking…' : 'Wake now'}
-                  </button>
-                </div>
-              );
-            }}
+            composer={composerFor('todo', 'To-Do')}
+            body={
+              <TodoColumnBody
+                above={todoSplit.above}
+                remaining={todoSplit.remaining}
+                expanded={showRemainingTodos}
+                onToggleExpanded={() => setShowRemainingTodos((current) => !current)}
+                usersById={usersById}
+                selectionFor={selectionFor}
+                linkState={linkState}
+              />
+            }
           />
-        ) : null}
-      </div>
+          <KanbanColumn
+            columnId="doing"
+            title="Doing"
+            cards={filtered.doing}
+            usersById={usersById}
+            selectionFor={selectionFor}
+            linkState={linkState}
+            composer={composerFor('doing', 'Doing')}
+          />
+          <KanbanColumn
+            columnId="blocked"
+            title="Blocked"
+            cards={filtered.blocked}
+            usersById={usersById}
+            selectionFor={selectionFor}
+            linkState={linkState}
+            composer={composerFor('blocked', 'Blocked')}
+          />
+          <KanbanColumn
+            columnId="done"
+            title="Done"
+            cards={filtered.done}
+            usersById={usersById}
+            selectionFor={selectionFor}
+            linkState={linkState}
+            headerExtra={
+              <label className="flex items-center gap-1 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={includeArchivedDone}
+                  onChange={(event) => setIncludeArchivedDone(event.target.checked)}
+                />
+                Include archived
+              </label>
+            }
+          />
+          {showSnoozed ? (
+            <KanbanColumn
+              columnId="snoozed"
+              title="Snoozed"
+              cards={filtered.snoozed}
+              usersById={usersById}
+              selectionFor={selectionFor}
+              linkState={linkState}
+              renderExtra={(card) => {
+                if (card.deferUntil === null) {
+                  return null;
+                }
+                const chips = formatSnoozeChips(card.deferUntil, timeZone, now);
+                return (
+                  <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
+                    <span>
+                      {chips.wakesLabel}
+                      <span className="mx-1">·</span>
+                      {chips.snoozedLabel}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={wakingId === card.id}
+                      onClick={() => void wake(card)}
+                      className="min-h-11 rounded-lg px-2 font-semibold text-slate-900 underline disabled:opacity-60"
+                    >
+                      {wakingId === card.id ? 'Waking…' : 'Wake now'}
+                    </button>
+                  </div>
+                );
+              }}
+            />
+          ) : null}
+        </div>
+      </KanbanBoardDnd>
 
       <BulkActionBar
         selectedCards={selectedCards}

@@ -1,8 +1,11 @@
 import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Card, User } from '@agent-kanban/shared';
+import type { KanbanColumnId } from '../lib/kanbanBoard.js';
+import { useKanbanDropColumn } from './KanbanBoardDnd.js';
 import { CardRow, type CardRowSelection } from './CardRow.js';
 
 export function KanbanColumn({
+  columnId,
   title,
   cards,
   usersById,
@@ -13,6 +16,7 @@ export function KanbanColumn({
   body,
   renderExtra,
 }: {
+  columnId: KanbanColumnId;
   title: string;
   cards: readonly Card[];
   usersById: ReadonlyMap<string, User>;
@@ -23,11 +27,17 @@ export function KanbanColumn({
   body?: ReactNode;
   renderExtra?: (card: Card) => ReactNode;
 }) {
+  const dropColumn = useKanbanDropColumn();
   const headingId = `kanban-column-${title.replace(/\s+/g, '-').toLowerCase()}`;
   return (
     <section
       aria-labelledby={headingId}
-      className="flex h-full w-80 shrink-0 flex-col rounded-2xl border border-slate-200 bg-slate-100"
+      data-kanban-column={columnId}
+      data-drop-active={dropColumn === columnId ? 'true' : 'false'}
+      className={[
+        'flex h-full w-80 shrink-0 flex-col rounded-2xl border bg-slate-100',
+        dropColumn === columnId ? 'border-sky-500 ring-2 ring-sky-500' : 'border-slate-200',
+      ].join(' ')}
     >
       <header className="flex shrink-0 items-center justify-between gap-2 px-3 py-3">
         <h2 id={headingId} className="text-sm font-semibold text-slate-900">

@@ -1,25 +1,42 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import type { Card } from '@agent-kanban/shared';
+import type { QuickEditKind } from '../lib/shortcuts.js';
 
-const ShortcutChromeContext = createContext<(() => void) | null>(null);
+interface ShortcutChrome {
+  openCheatsheet: () => void;
+  openQuickEdit: (kind: QuickEditKind, cards: readonly Card[]) => void;
+}
+
+const ShortcutChromeContext = createContext<ShortcutChrome | null>(null);
 
 export function ShortcutChromeProvider({
   openCheatsheet,
+  openQuickEdit,
   children,
 }: {
   openCheatsheet: () => void;
+  openQuickEdit: (kind: QuickEditKind, cards: readonly Card[]) => void;
   children: ReactNode;
 }) {
   return (
-    <ShortcutChromeContext.Provider value={openCheatsheet}>
+    <ShortcutChromeContext.Provider value={{ openCheatsheet, openQuickEdit }}>
       {children}
     </ShortcutChromeContext.Provider>
   );
 }
 
-export function useOpenCheatsheet(): () => void {
-  const openCheatsheet = useContext(ShortcutChromeContext);
-  if (!openCheatsheet) {
-    throw new Error('useOpenCheatsheet must be used within ShortcutChromeProvider');
+function useShortcutChrome(): ShortcutChrome {
+  const chrome = useContext(ShortcutChromeContext);
+  if (!chrome) {
+    throw new Error('Shortcut chrome must be used within ShortcutChromeProvider');
   }
-  return openCheatsheet;
+  return chrome;
+}
+
+export function useOpenCheatsheet(): () => void {
+  return useShortcutChrome().openCheatsheet;
+}
+
+export function useOpenQuickEdit(): (kind: QuickEditKind, cards: readonly Card[]) => void {
+  return useShortcutChrome().openQuickEdit;
 }

@@ -7,10 +7,14 @@ import type { QuickEditKind } from '../lib/shortcuts.js';
 
 export type PaletteInstantAction = 'complete' | 'archive' | 'pin' | 'rescore';
 
+export type BoardPaletteAction =
+  'toggle-view' | 'column-left' | 'column-right' | 'move-left' | 'move-right';
+
 interface PaletteCommand {
   id: string;
   label: string;
   section: 'Navigate' | 'Actions';
+  keys?: string;
   run: () => void;
 }
 
@@ -29,6 +33,7 @@ export function CommandPalette({
   onQuickAdd,
   onQuickEdit,
   onInstant,
+  onBoard,
 }: {
   open: boolean;
   onClose: () => void;
@@ -36,6 +41,7 @@ export function CommandPalette({
   onQuickAdd: () => void;
   onQuickEdit: (kind: QuickEditKind) => void;
   onInstant: (action: PaletteInstantAction) => void;
+  onBoard: (action: BoardPaletteAction) => void;
 }) {
   const { getAccessToken } = useAppAuth();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -90,6 +96,43 @@ export function CommandPalette({
       section: 'Navigate' as const,
       run: () => onNavigate(command.path),
     }));
+    const board: PaletteCommand[] = [
+      {
+        id: 'board-list',
+        label: 'Board or List',
+        section: 'Navigate',
+        keys: 'b',
+        run: () => onBoard('toggle-view'),
+      },
+      {
+        id: 'column-left',
+        label: 'Previous column',
+        section: 'Navigate',
+        keys: '←',
+        run: () => onBoard('column-left'),
+      },
+      {
+        id: 'column-right',
+        label: 'Next column',
+        section: 'Navigate',
+        keys: '→',
+        run: () => onBoard('column-right'),
+      },
+      {
+        id: 'move-left',
+        label: 'Move card left',
+        section: 'Actions',
+        keys: '[',
+        run: () => onBoard('move-left'),
+      },
+      {
+        id: 'move-right',
+        label: 'Move card right',
+        section: 'Actions',
+        keys: ']',
+        run: () => onBoard('move-right'),
+      },
+    ];
     const actions: PaletteCommand[] = [
       { id: 'quick-add', label: 'New card', section: 'Navigate', run: onQuickAdd },
       { id: 'status', label: 'Status', section: 'Actions', run: () => onQuickEdit('status') },
@@ -102,8 +145,10 @@ export function CommandPalette({
       { id: 'pin', label: 'Pin', section: 'Actions', run: () => onInstant('pin') },
       { id: 'rescore', label: 'Rescore', section: 'Actions', run: () => onInstant('rescore') },
     ];
-    return [...navigate, ...actions].filter((command) => commandMatches(command.label, query));
-  }, [onInstant, onNavigate, onQuickAdd, onQuickEdit, query]);
+    return [...navigate, ...board, ...actions].filter((command) =>
+      commandMatches(command.label, query),
+    );
+  }, [onBoard, onInstant, onNavigate, onQuickAdd, onQuickEdit, query]);
 
   const cards = debounced.length > 0 ? (searchQuery.data ?? []) : [];
   const itemCount = commands.length + cards.length;
@@ -197,7 +242,7 @@ export function CommandPalette({
               >
                 <span>{command.label}</span>
                 <span className={index === safeIndex ? 'text-slate-300' : 'text-slate-500'}>
-                  {command.section}
+                  {command.keys ?? command.section}
                 </span>
               </button>
             </li>

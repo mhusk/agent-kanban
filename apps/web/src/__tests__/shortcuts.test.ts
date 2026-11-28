@@ -251,6 +251,45 @@ describe('decideShortcut', () => {
       action: 'cursor-down',
     });
   });
+
+  it('moves board focus and cards without taking h or l', () => {
+    expect(decideShortcut(key({ key: 'ArrowLeft' }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'cursor-left',
+    });
+    expect(decideShortcut(key({ key: 'ArrowRight' }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'cursor-right',
+    });
+    expect(decideShortcut(key({ key: 'ArrowRight', repeat: true }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'cursor-right',
+    });
+    expect(decideShortcut(key({ key: '[' }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'move-left',
+    });
+    expect(decideShortcut(key({ key: ']' }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'move-right',
+    });
+    expect(decideShortcut(key({ key: 'ArrowLeft', shiftKey: true }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'move-left',
+    });
+    expect(decideShortcut(key({ key: 'ArrowRight', shiftKey: true }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'move-right',
+    });
+    expect(decideShortcut(key({ key: 'h' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'edit-snooze',
+    });
+    expect(decideShortcut(key({ key: 'l' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'edit-tags',
+    });
+  });
 });
 
 describe('list cursor helpers', () => {

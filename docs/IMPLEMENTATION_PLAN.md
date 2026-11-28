@@ -100,7 +100,7 @@ These decisions resolve all implementation details beyond `docs/PRD.md`:
 
 ### Milestone 9: Desktop Horizontally Scrollable Kanban Board (v1.1)
 - [x] **M9.1** — Desktop `Board | List` mode (`>= 1024px` default Board), horizontally scrollable status + optional `Snoozed` columns, inline column Quick-Add & Card Detail slide-over drawer
-- [ ] **M9.2** — Cross-column Drag-and-Drop (multi-select, recurring-safe `Done` & `Snoozed` drops) + 2D Kanban keyboard navigation (`ArrowLeft`/`ArrowRight`, `[` / `]`)
+- [x] **M9.2** — Cross-column Drag-and-Drop (multi-select, recurring-safe `Done` & `Snoozed` drops) + 2D Kanban keyboard navigation (`ArrowLeft`/`ArrowRight`, `[` / `]`)
 
 ### Milestone 10: v1.1 Docs, Full Regression & Live Walkthrough (v1.1)
 - [ ] **M10.1** — Full v1.1 E2E regression (`pnpm ci:verify`) & repository docs update (`README.md`, `docs/PRD.md`, `docs/DEPLOYMENT_SETUP.md`)
@@ -1245,7 +1245,7 @@ pnpm hygiene:check
 
 ---
 
-### - [ ] Step M9.2: Cross-column Drag-and-Drop & 2D Kanban Keyboard Navigation
+### - [x] Step M9.2: Cross-column Drag-and-Drop & 2D Kanban Keyboard Navigation
 
 **Goal:** Enable smooth Trello-style cross-column dragging (respecting multi-select, recurring resets, and snooze) alongside full 2D keyboard navigation and Trello shortcuts on the Kanban board.
 

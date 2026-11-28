@@ -32,7 +32,15 @@ export interface ChordState {
 }
 
 export type ListShortcutAction =
-  'cursor-down' | 'cursor-up' | 'toggle-selection' | 'open-card' | 'escape';
+  | 'cursor-down'
+  | 'cursor-up'
+  | 'cursor-left'
+  | 'cursor-right'
+  | 'move-left'
+  | 'move-right'
+  | 'toggle-selection'
+  | 'open-card'
+  | 'escape';
 
 export type QuickEditKind = 'status' | 'members' | 'tags' | 'due' | 'snooze';
 
@@ -95,6 +103,8 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   },
   { id: 'cheatsheet', keys: '?', label: 'Shortcuts help', group: 'Navigation' },
   { id: 'board-list', keys: 'b', label: 'Board or List', group: 'Navigation' },
+  { id: 'column-left', keys: '←', label: 'Previous column', group: 'Navigation' },
+  { id: 'column-right', keys: '→', label: 'Next column', group: 'Navigation' },
   { id: 'select', keys: 'x', label: 'Toggle selection', group: 'Selection' },
   { id: 'archive', keys: 'c', label: 'Archive or unarchive', group: 'Card actions' },
   { id: 'assign', keys: 'Space', label: 'Assign to me', group: 'Card actions' },
@@ -106,6 +116,13 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'tags', keys: 'l', label: 'Tags', group: 'Card actions' },
   { id: 'due', keys: 'd', label: 'Due date', group: 'Card actions' },
   { id: 'snooze', keys: 'h', label: 'Snooze', group: 'Card actions' },
+  { id: 'move-column-left', keys: '[ or Shift+←', label: 'Move card left', group: 'Card actions' },
+  {
+    id: 'move-column-right',
+    keys: '] or Shift+→',
+    label: 'Move card right',
+    group: 'Card actions',
+  },
 ];
 
 interface ClosestTarget {
@@ -227,8 +244,30 @@ function isCursorIntent(intent: KeyIntent): boolean {
     (intent.key === 'j' ||
       intent.key === 'k' ||
       intent.key === 'ArrowDown' ||
-      intent.key === 'ArrowUp')
+      intent.key === 'ArrowUp' ||
+      intent.key === 'ArrowLeft' ||
+      intent.key === 'ArrowRight')
   );
+}
+
+export function isBoardColumnAction(action: ListShortcutAction): boolean {
+  switch (action) {
+    case 'cursor-left':
+    case 'cursor-right':
+    case 'move-left':
+    case 'move-right':
+      return true;
+    case 'cursor-down':
+    case 'cursor-up':
+    case 'toggle-selection':
+    case 'open-card':
+    case 'escape':
+      return false;
+    default: {
+      const neverAction: never = action;
+      return neverAction;
+    }
+  }
 }
 
 function activeChord(chord: ChordState | null, now: number): ChordState | null {
@@ -248,6 +287,12 @@ function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
   if (intent.shiftKey && intent.key === 'Enter') {
     return { type: 'global', action: 'complete' };
   }
+  if (intent.shiftKey && intent.key === 'ArrowLeft') {
+    return { type: 'list', action: 'move-left' };
+  }
+  if (intent.shiftKey && intent.key === 'ArrowRight') {
+    return { type: 'list', action: 'move-right' };
+  }
   if (intent.shiftKey) {
     return { type: 'ignore' };
   }
@@ -258,6 +303,14 @@ function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
     case 'k':
     case 'ArrowUp':
       return { type: 'list', action: 'cursor-up' };
+    case 'ArrowLeft':
+      return { type: 'list', action: 'cursor-left' };
+    case 'ArrowRight':
+      return { type: 'list', action: 'cursor-right' };
+    case '[':
+      return { type: 'list', action: 'move-left' };
+    case ']':
+      return { type: 'list', action: 'move-right' };
     case 'x':
       return { type: 'list', action: 'toggle-selection' };
     case 'Enter':

@@ -67,6 +67,15 @@ dialog.card-detail-drawer:modal {
   display: none;
 }
 
+[data-card-row][data-dragging='true'] {
+  opacity: 0.45;
+}
+
+[data-card-row],
+[data-card-row] a {
+  -webkit-user-drag: none;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .selection-checkbox-hover {
     display: inline-flex;

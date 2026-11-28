@@ -15,6 +15,7 @@ import { fetchHouseholdUsers } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
 import { useDesktopBoardMode } from '../hooks/useDesktopBoardMode.js';
 import { readBackgroundLocation } from '../lib/boardNavigation.js';
+import { moveKanbanFocus, type KanbanNavigation } from '../lib/kanbanBoard.js';
 import { ActivePage } from '../pages/ActivePage.js';
 import { CardDetailPage } from '../pages/CardDetailPage.js';
 import { DonePage } from '../pages/DonePage.js';
@@ -31,7 +32,7 @@ import {
 import { ListCursorProvider, useListKeyboardNav } from '../hooks/useListKeyboardNav.js';
 import { resolveActionCards, type QuickEditKind } from '../lib/shortcuts.js';
 import { OfflineBanner } from './OfflineBanner.js';
-import { CommandPalette } from './CommandPalette.js';
+import { CommandPalette, type BoardPaletteAction } from './CommandPalette.js';
 import { QuickActionPopover } from './QuickActionPopover.js';
 import { QuickAddModal } from './QuickAddModal.js';
 import { ShortcutChromeProvider } from './ShortcutChrome.js';
@@ -72,7 +73,7 @@ function AppShellLayout({ user }: AppShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const cursor = useListKeyboardNav();
-  const { view, setView } = useDesktopBoardMode();
+  const { view, isDesktop, setView, toggleView } = useDesktopBoardMode();
   const backgroundLocation = readBackgroundLocation(location.state);
   const routeLocation = backgroundLocation ?? location;
   const boardViewActive = view === 'board' && routeLocation.pathname === '/';
@@ -162,7 +163,7 @@ function AppShellLayout({ user }: AppShellProps) {
     location.pathname === '/' || location.pathname === '/active' || location.pathname === '/done';
 
   return (
-    <ShortcutChromeProvider openCheatsheet={openCheatsheet}>
+    <ShortcutChromeProvider openCheatsheet={openCheatsheet} openQuickEdit={openQuickEdit}>
       <div className="flex min-h-dvh flex-col bg-slate-50 text-slate-900">
         <a
           href="#main-content"
@@ -342,6 +343,15 @@ function AppShellLayout({ user }: AppShellProps) {
             openQuickEdit(kind, cards);
           }}
           onInstant={(action) => instantActionRef.current(action)}
+          onBoard={(action) => {
+            runBoardPaletteAction(action, {
+              isDesktop,
+              toggleView,
+              focusCard: cursor.focusCard,
+              focusedCardId: cursor.focusedIdRef.current,
+              kanban: cursor.kanbanRef.current?.current ?? null,
+            });
+          }}
         />
         <QuickActionPopover
           kind={quickEdit}
@@ -385,4 +395,46 @@ function AppShellLayout({ user }: AppShellProps) {
       </div>
     </ShortcutChromeProvider>
   );
+}
+
+function runBoardPaletteAction(
+  action: BoardPaletteAction,
+  input: {
+    isDesktop: boolean;
+    toggleView: () => void;
+    focusCard: (cardId: string) => void;
+    focusedCardId: string | null;
+    kanban: KanbanNavigation | null;
+  },
+): void {
+  switch (action) {
+    case 'toggle-view':
+      if (input.isDesktop) {
+        input.toggleView();
+      }
+      return;
+    case 'column-left':
+    case 'column-right': {
+      if (!input.kanban) {
+        return;
+      }
+      const nextId = moveKanbanFocus({
+        columns: input.kanban.columns,
+        focusedCardId: input.focusedCardId,
+        direction: action === 'column-left' ? 'left' : 'right',
+      });
+      if (nextId) {
+        input.focusCard(nextId);
+      }
+      return;
+    }
+    case 'move-left':
+    case 'move-right':
+      input.kanban?.moveCards(action === 'move-left' ? 'left' : 'right');
+      return;
+    default: {
+      const neverAction: never = action;
+      return neverAction;
+    }
+  }
 }
