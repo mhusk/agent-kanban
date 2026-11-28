@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import type { Card, User } from '@agent-kanban/shared';
-import { MessageSquare } from 'lucide-react';
+import { Check, MessageSquare } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ListSelection } from '../hooks/useCardSelection.js';
 import { formatDueMeta, getChecklistProgress, getUserInitials } from '../lib/format.js';
@@ -60,22 +60,23 @@ export function CardSelectionCheckbox({
         'mt-0.5 shrink-0 items-center',
         reveal ? 'inline-flex' : 'selection-checkbox-hover',
       ].join(' ')}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle(event.shiftKey);
-      }}
     >
-      <input
-        type="checkbox"
-        checked={selected}
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={selected}
         aria-label={`Select ${title}`}
         onClick={(event) => {
-          event.preventDefault();
+          event.stopPropagation();
+          onToggle(event.shiftKey);
         }}
-        onChange={() => undefined}
-        className="h-4 w-4 rounded border-slate-300"
-      />
+        className={[
+          'inline-flex h-4 w-4 items-center justify-center rounded border',
+          selected ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-400 bg-white',
+        ].join(' ')}
+      >
+        {selected ? <Check className="h-3 w-3" strokeWidth={3} aria-hidden="true" /> : null}
+      </button>
     </span>
   );
 }
@@ -99,7 +100,20 @@ export function CardRow({ card, usersById, showArchivedBadge = false, selection 
   const checklistProgress = getChecklistProgress(card);
 
   return (
-    <li className="min-w-0">
+    <li
+      className={[
+        'group flex min-w-0 items-start gap-2.5 rounded-2xl border bg-white p-4 shadow-xs transition hover:shadow-sm',
+        selection?.selected ? 'border-sky-600' : 'border-slate-200 hover:border-slate-300',
+      ].join(' ')}
+    >
+      {selection ? (
+        <CardSelectionCheckbox
+          title={card.title}
+          selected={selection.selected}
+          reveal={selection.revealCheckbox}
+          onToggle={selection.onToggle}
+        />
+      ) : null}
       <Link
         to={`/cards/${card.id}`}
         onMouseDown={(event) => {
@@ -112,20 +126,9 @@ export function CardRow({ card, usersById, showArchivedBadge = false, selection 
           event.preventDefault();
         }}
         onClick={(event) => handleSelectionRowClick(event, selection)}
-        className={[
-          'group flex min-w-0 items-start gap-2.5 rounded-2xl border bg-white p-4 shadow-xs transition hover:shadow-sm',
-          selection?.selected ? 'border-sky-600' : 'border-slate-200 hover:border-slate-300',
-        ].join(' ')}
+        className="min-w-0 flex-1"
       >
-        {selection ? (
-          <CardSelectionCheckbox
-            title={card.title}
-            selected={selection.selected}
-            reveal={selection.revealCheckbox}
-            onToggle={selection.onToggle}
-          />
-        ) : null}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0">
           <div className="flex min-w-0 items-start justify-between gap-2.5">
             <div className="min-w-0 flex-1">
               <h3 className="text-sm font-semibold wrap-break-word text-slate-900">{card.title}</h3>

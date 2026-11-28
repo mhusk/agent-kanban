@@ -108,10 +108,25 @@ test.describe('M7.2 multi-select and bulk action bar', () => {
     expect(await hasHorizontalOverflow(page)).toBe(false);
 
     const alpha = page.getByRole('link', { name: ALPHA });
-    await alpha.hover();
-    await alpha.getByRole('checkbox', { name: `Select ${ALPHA}` }).click();
+    const alphaRow = page.getByRole('listitem').filter({ hasText: ALPHA });
+    const alphaBox = alphaRow.getByRole('checkbox', { name: `Select ${ALPHA}` });
+    await alphaRow.hover();
+    await alphaBox.click();
+    await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
+    await expect(page.getByText('1 selected')).toBeVisible();
+    await expect(alphaBox).toBeChecked();
     await page.getByRole('link', { name: CHARLIE }).click({ modifiers: ['Shift'] });
     await expect(page.getByText('3 selected')).toBeVisible();
+    await expect(alphaBox).toBeChecked();
+    await expect(
+      page.getByRole('listitem').filter({ hasText: BRAVO }).getByRole('checkbox'),
+    ).toBeChecked();
+    await expect(
+      page.getByRole('listitem').filter({ hasText: CHARLIE }).getByRole('checkbox'),
+    ).toBeChecked();
+    await expect(
+      page.getByRole('listitem').filter({ hasText: DELTA }).getByRole('checkbox'),
+    ).not.toBeChecked();
     await expect(page.getByRole('link', { name: DELTA })).toBeVisible();
     expect(await hasHorizontalOverflow(page)).toBe(false);
 
