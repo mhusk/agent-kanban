@@ -1,6 +1,8 @@
 import type { User } from '@agent-kanban/shared';
-import { CardRow } from '../components/CardRow.js';
+import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
+import { CardRow, cardRowSelection } from '../components/CardRow.js';
 import { FilterBar } from '../components/FilterBar.js';
+import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
 import { useFilteredCards } from '../hooks/useFilteredCards.js';
 
 const ACTIVE_STATUSES = ['doing', 'blocked'] as const;
@@ -31,6 +33,17 @@ export function ActivePage({ user }: { user: User }) {
 
   const doingCards = cards.filter((card) => card.status === 'doing');
   const blockedCards = cards.filter((card) => card.status === 'blocked');
+  const orderedCards = [...doingCards, ...blockedCards];
+  const orderedIds = orderedCards.map((card) => card.id);
+  const selection = useCardSelection(
+    orderedIds,
+    cardSelectionContextKey(['active', searchText, selectedTag, personFilter]),
+  );
+  const cardsById = new Map(orderedCards.map((card) => [card.id, card]));
+  const selectedCards = selection.selectedIds.flatMap((id) => {
+    const card = cardsById.get(id);
+    return card ? [card] : [];
+  });
 
   return (
     <section className="space-y-4">
@@ -38,11 +51,14 @@ export function ActivePage({ user }: { user: User }) {
         <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
           Active
         </h1>
-        {!isLoading ? (
-          <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
-            {cards.length}
-          </span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          <SelectModeButton pressed={selection.selectMode} onClick={selection.toggleSelectMode} />
+          {!isLoading ? (
+            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
+              {cards.length}
+            </span>
+          ) : null}
+        </div>
       </div>
 
       <FilterBar
@@ -95,7 +111,12 @@ export function ActivePage({ user }: { user: User }) {
             ) : (
               <ul className="space-y-2.5">
                 {doingCards.map((card) => (
-                  <CardRow key={card.id} card={card} usersById={usersById} />
+                  <CardRow
+                    key={card.id}
+                    card={card}
+                    usersById={usersById}
+                    selection={cardRowSelection(selection, card.id)}
+                  />
                 ))}
               </ul>
             )}
@@ -117,7 +138,12 @@ export function ActivePage({ user }: { user: User }) {
             ) : (
               <ul className="space-y-2.5">
                 {blockedCards.map((card) => (
-                  <CardRow key={card.id} card={card} usersById={usersById} />
+                  <CardRow
+                    key={card.id}
+                    card={card}
+                    usersById={usersById}
+                    selection={cardRowSelection(selection, card.id)}
+                  />
                 ))}
               </ul>
             )}
@@ -134,6 +160,12 @@ export function ActivePage({ user }: { user: User }) {
           ) : null}
         </div>
       )}
+      <BulkActionBar
+        selectedCards={selectedCards}
+        orderedCount={orderedIds.length}
+        onSelectAll={selection.selectAllVisible}
+        onClear={selection.clearSelection}
+      />
     </section>
   );
 }

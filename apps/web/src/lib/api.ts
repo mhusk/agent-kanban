@@ -14,6 +14,8 @@ import {
   type AgentConnection,
   type AllowedAttachmentMimeType,
   type Attachment,
+  type BulkCardUpdate,
+  type BulkCompleteCards,
   type Card,
   type CardStatus,
   type Checklist,
@@ -488,6 +490,62 @@ export async function completeCard(
   return {
     card: CardSchema.parse(data.card),
     recurringReset: Boolean(data.recurringReset),
+  };
+}
+
+export function createIdempotencyKey(scope: string): string {
+  const unique =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `${scope}-${unique}`;
+}
+
+function parseIdList(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.some((item) => typeof item !== 'string' || item.length === 0)
+  ) {
+    throw new ApiError(500, 'INVALID_BULK_RESPONSE', 'Bulk response was not valid');
+  }
+  return value;
+}
+
+export async function bulkUpdateCards(
+  getAccessToken: AccessTokenProvider,
+  payload: BulkCardUpdate,
+  idempotencyKey?: string,
+): Promise<Card[]> {
+  const data = await apiRequest<{ cards: unknown }>('/api/cards/bulk', {
+    method: 'PATCH',
+    body: payload,
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    getAccessToken,
+  });
+  return CardSchema.array().parse(data.cards);
+}
+
+export interface BulkCompleteCardsResult {
+  cards: Card[];
+  completedCardIds: string[];
+  recurringResetCardIds: string[];
+}
+
+export async function bulkCompleteCards(
+  getAccessToken: AccessTokenProvider,
+  payload: BulkCompleteCards,
+  idempotencyKey?: string,
+): Promise<BulkCompleteCardsResult> {
+  const data = await apiRequest<Record<string, unknown>>('/api/cards/bulk/complete', {
+    method: 'POST',
+    body: payload,
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    getAccessToken,
+  });
+  return {
+    cards: CardSchema.array().parse(data.cards),
+    completedCardIds: parseIdList(data.completedCardIds),
+    recurringResetCardIds: parseIdList(data.recurringResetCardIds),
   };
 }
 

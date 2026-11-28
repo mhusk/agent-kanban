@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { User } from '@agent-kanban/shared';
 import { Link } from 'react-router-dom';
-import { CardRow } from '../components/CardRow.js';
+import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
+import { CardRow, cardRowSelection } from '../components/CardRow.js';
 import { FilterBar } from '../components/FilterBar.js';
+import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
 import { useFilteredCards } from '../hooks/useFilteredCards.js';
 import { fetchRecurringSchedule } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
@@ -44,6 +46,17 @@ export function TodoPage({ user }: { user: User }) {
     sort: 'priority',
   });
 
+  const orderedIds = cards.map((card) => card.id);
+  const selection = useCardSelection(
+    orderedIds,
+    cardSelectionContextKey(['todo', searchText, selectedTag, personFilter]),
+  );
+  const cardsById = new Map(cards.map((card) => [card.id, card]));
+  const selectedCards = selection.selectedIds.flatMap((id) => {
+    const card = cardsById.get(id);
+    return card ? [card] : [];
+  });
+
   const topCards = cards.slice(0, TOP_TODO_LIMIT);
   const remainingCards = cards.slice(TOP_TODO_LIMIT);
 
@@ -53,11 +66,14 @@ export function TodoPage({ user }: { user: User }) {
         <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
           To-Do
         </h1>
-        {!isLoading ? (
-          <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
-            {cards.length}
-          </span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          <SelectModeButton pressed={selection.selectMode} onClick={selection.toggleSelectMode} />
+          {!isLoading ? (
+            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
+              {cards.length}
+            </span>
+          ) : null}
+        </div>
       </div>
 
       {snoozedCount > 0 ? (
@@ -123,7 +139,12 @@ export function TodoPage({ user }: { user: User }) {
         <div className="space-y-3">
           <ul className="space-y-2.5">
             {topCards.map((card) => (
-              <CardRow key={card.id} card={card} usersById={usersById} />
+              <CardRow
+                key={card.id}
+                card={card}
+                usersById={usersById}
+                selection={cardRowSelection(selection, card.id)}
+              />
             ))}
           </ul>
 
@@ -143,7 +164,12 @@ export function TodoPage({ user }: { user: User }) {
               {showMore ? (
                 <ul className="space-y-2.5">
                   {remainingCards.map((card) => (
-                    <CardRow key={card.id} card={card} usersById={usersById} />
+                    <CardRow
+                      key={card.id}
+                      card={card}
+                      usersById={usersById}
+                      selection={cardRowSelection(selection, card.id)}
+                    />
                   ))}
                 </ul>
               ) : null}
@@ -151,6 +177,12 @@ export function TodoPage({ user }: { user: User }) {
           ) : null}
         </div>
       )}
+      <BulkActionBar
+        selectedCards={selectedCards}
+        orderedCount={orderedIds.length}
+        onSelectAll={selection.selectAllVisible}
+        onClear={selection.clearSelection}
+      />
     </section>
   );
 }

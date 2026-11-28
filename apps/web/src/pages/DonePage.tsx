@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { User } from '@agent-kanban/shared';
-import { CardRow } from '../components/CardRow.js';
+import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
+import { CardRow, cardRowSelection } from '../components/CardRow.js';
 import { FilterBar } from '../components/FilterBar.js';
+import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
 import { useFilteredCards } from '../hooks/useFilteredCards.js';
 
 const DONE_STATUSES = ['done'] as const;
@@ -32,6 +34,17 @@ export function DonePage({ user }: { user: User }) {
     sort: 'updated',
   });
 
+  const orderedIds = cards.map((card) => card.id);
+  const selection = useCardSelection(
+    orderedIds,
+    cardSelectionContextKey(['done', searchText, selectedTag, personFilter, includeArchived]),
+  );
+  const cardsById = new Map(cards.map((card) => [card.id, card]));
+  const selectedCards = selection.selectedIds.flatMap((id) => {
+    const card = cardsById.get(id);
+    return card ? [card] : [];
+  });
+
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -44,6 +57,7 @@ export function DonePage({ user }: { user: User }) {
               {cards.length}
             </span>
           ) : null}
+          <SelectModeButton pressed={selection.selectMode} onClick={selection.toggleSelectMode} />
         </div>
 
         <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800">
@@ -114,10 +128,17 @@ export function DonePage({ user }: { user: User }) {
               card={card}
               usersById={usersById}
               showArchivedBadge={includeArchived}
+              selection={cardRowSelection(selection, card.id)}
             />
           ))}
         </ul>
       )}
+      <BulkActionBar
+        selectedCards={selectedCards}
+        orderedCount={orderedIds.length}
+        onSelectAll={selection.selectAllVisible}
+        onClear={selection.clearSelection}
+      />
     </section>
   );
 }

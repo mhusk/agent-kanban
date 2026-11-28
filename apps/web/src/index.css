@@ -36,6 +36,24 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
+/* Pointer devices reveal row checkboxes on hover; touch keeps them hidden until Select mode. */
+.selection-checkbox-hover {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .selection-checkbox-hover {
+    display: inline-flex;
+    opacity: 0;
+  }
+
+  .group:hover > .selection-checkbox-hover,
+  .group:hover .selection-checkbox-hover,
+  .selection-checkbox-hover:focus-within {
+    opacity: 1;
+  }
+}
+
 /* Visually hides content while keeping it in the accessibility tree;
    :focus-within / :active reveal skip links when keyboard-focused. */
 .visually-hidden:where(:not(:focus-within, :active)) {

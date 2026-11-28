@@ -26,6 +26,7 @@ export interface TagPickerProps {
   value: readonly string[];
   onChange: (tags: string[]) => void;
   disabled?: boolean;
+  menuPlacement?: 'down' | 'up';
 }
 
 function keepInputFocused(event: PointerEvent<HTMLElement>): void {
@@ -38,6 +39,7 @@ export function TagPicker({
   value,
   onChange,
   disabled = false,
+  menuPlacement = 'down',
 }: TagPickerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const { getAccessToken } = useAppAuth();
@@ -215,7 +217,10 @@ export function TagPicker({
             id={listboxId}
             role="listbox"
             aria-label="Tag suggestions"
-            className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+            className={[
+              'absolute right-0 left-0 z-30 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg',
+              menuPlacement === 'up' ? 'bottom-full mb-1' : 'top-full mt-1',
+            ].join(' ')}
           >
             {options.map((option, index) => (
               <li key={`${option.kind}-${option.tag}`} role="presentation">

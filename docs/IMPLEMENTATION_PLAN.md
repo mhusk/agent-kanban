@@ -92,7 +92,7 @@ These decisions resolve all implementation details beyond `docs/PRD.md`:
 
 ### Milestone 7: Multi-Select & Hardened Bulk Actions (v1.1)
 - [x] **M7.1** — Hardened bulk API & MCP: assignees/`deferUntil`/`pinned`/`rescoreRequested`, recurring-safe `POST /api/cards/bulk/complete` & visibility-grouped `cards.bulk_updated` batch events
-- [ ] **M7.2** — PWA Multi-Select (desktop hover/`Shift+Click`, mobile `Select` mode) & sticky Bulk Action Bar across all board views
+- [x] **M7.2** — PWA Multi-Select (desktop hover/`Shift+Click`, mobile `Select` mode) & sticky Bulk Action Bar across all board views
 
 ### Milestone 8: Trello-Inspired Desktop Shortcuts, Quick-Edit Popovers & `Cmd+K` Command Palette (v1.1)
 - [ ] **M8.1** — Keyboard shortcut engine, list focus cursor (`j`/`k`/`x`/`Enter`/`Esc`), Trello-inspired hotkeys, `g`+tab navigation & Undo toast
@@ -1123,7 +1123,7 @@ pnpm hygiene:check
 
 ---
 
-### - [ ] Step M7.2: PWA Multi-Select & sticky Bulk Action Bar across all board views
+### - [x] Step M7.2: PWA Multi-Select & sticky Bulk Action Bar across all board views
 
 **Goal:** Let desktop and mobile users select multiple tasks smoothly and apply bulk updates in one tap/click.
 

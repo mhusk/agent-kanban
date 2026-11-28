@@ -2,6 +2,13 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isCardDeferred, type Card } from '@agent-kanban/shared';
 import { Link } from 'react-router-dom';
+import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
+import { CardSelectionCheckbox } from '../components/CardRow.js';
+import {
+  cardSelectionContextKey,
+  useCardSelection,
+  type ListSelection,
+} from '../hooks/useCardSelection.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import {
   completeCard,
@@ -24,6 +31,34 @@ import {
 type ScheduleMode = 'upcoming' | 'all';
 
 const HORIZON_DAYS = 60;
+
+function orderedScheduleCards(schedule: RecurringSchedule, mode: ScheduleMode): Card[] {
+  if (mode === 'all') {
+    return schedule.recurring.map((entry) => entry.card);
+  }
+  const groups = groupUpcomingTimeline(
+    buildUpcomingTimeline(schedule, new Date(schedule.generatedAt)),
+  );
+  const seen = new Set<string>();
+  const cards: Card[] = [];
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (seen.has(item.card.id)) {
+        continue;
+      }
+      seen.add(item.card.id);
+      cards.push(item.card);
+    }
+  }
+  return cards;
+}
+
+function isSelectionTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(target.closest('a, button, input, textarea, select, [data-card-selection]'))
+  );
+}
 
 export function SchedulePage() {
   const { getAccessToken } = useAppAuth();
@@ -76,6 +111,14 @@ export function SchedulePage() {
   });
 
   const schedule = scheduleQuery.data;
+  const orderedCards = schedule ? orderedScheduleCards(schedule, mode) : [];
+  const orderedIds = orderedCards.map((card) => card.id);
+  const selection = useCardSelection(orderedIds, cardSelectionContextKey(['schedule', mode]));
+  const cardsById = new Map(orderedCards.map((card) => [card.id, card]));
+  const selectedCards = selection.selectedIds.flatMap((id) => {
+    const card = cardsById.get(id);
+    return card ? [card] : [];
+  });
 
   return (
     <section className="space-y-4">
@@ -83,11 +126,14 @@ export function SchedulePage() {
         <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
           Schedule
         </h1>
-        {schedule ? (
-          <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
-            {schedule.recurring.length}
-          </span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          <SelectModeButton pressed={selection.selectMode} onClick={selection.toggleSelectMode} />
+          {schedule ? (
+            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
+              {schedule.recurring.length}
+            </span>
+          ) : null}
+        </div>
       </div>
 
       <div
@@ -147,12 +193,14 @@ export function SchedulePage() {
         mode === 'upcoming' ? (
           <UpcomingTimeline
             schedule={schedule}
+            selection={selection}
             wakingCardId={wakeMutation.isPending ? (wakeMutation.variables?.id ?? null) : null}
             onWake={(card) => wakeMutation.mutate(card)}
           />
         ) : (
           <AllRecurringList
             schedule={schedule}
+            selection={selection}
             wakingCardId={wakeMutation.isPending ? (wakeMutation.variables?.id ?? null) : null}
             completingCardId={
               completeMutation.isPending ? (completeMutation.variables?.id ?? null) : null
@@ -162,6 +210,12 @@ export function SchedulePage() {
           />
         )
       ) : null}
+      <BulkActionBar
+        selectedCards={selectedCards}
+        orderedCount={orderedIds.length}
+        onSelectAll={selection.selectAllVisible}
+        onClear={selection.clearSelection}
+      />
     </section>
   );
 }
@@ -192,10 +246,12 @@ function ModeButton({
 
 function UpcomingTimeline({
   schedule,
+  selection,
   wakingCardId,
   onWake,
 }: {
   schedule: RecurringSchedule;
+  selection: ListSelection;
   wakingCardId: string | null;
   onWake: (card: Card) => void;
 }) {
@@ -224,6 +280,7 @@ function UpcomingTimeline({
                 key={item.key}
                 item={item}
                 timeZone={schedule.timezone}
+                selection={selection}
                 waking={wakingCardId === item.card.id}
                 onWake={onWake}
               />
@@ -238,11 +295,13 @@ function UpcomingTimeline({
 function TimelineRow({
   item,
   timeZone,
+  selection,
   waking,
   onWake,
 }: {
   item: UpcomingTimelineItem;
   timeZone: string;
+  selection: ListSelection;
   waking: boolean;
   onWake: (card: Card) => void;
 }) {
@@ -254,20 +313,58 @@ function TimelineRow({
         : formatScheduleInstant(item.whenIso, timeZone, item.dateOnly);
   const cadenceLabel = formatScheduleCadence(item.card.recurrence);
 
+  const selected = selection.isSelected(item.card.id);
+
   return (
-    <li className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-      <div className="flex min-w-0 items-start justify-between gap-2">
-        <Link
-          to={`/cards/${item.card.id}`}
-          className="min-w-0 flex-1 text-sm font-semibold wrap-break-word text-slate-900 hover:text-sky-800"
-        >
-          {item.card.title}
-        </Link>
-        {item.kind === 'occurrence' ? (
-          <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-            Upcoming
-          </span>
-        ) : null}
+    <li
+      className={[
+        'group min-w-0 rounded-2xl border bg-white p-4 shadow-xs',
+        selected ? 'border-sky-600' : 'border-slate-200',
+      ].join(' ')}
+      onClick={(event) => {
+        if (!selection.selectMode && !event.shiftKey) {
+          return;
+        }
+        if (isSelectionTarget(event.target)) {
+          return;
+        }
+        selection.toggleCard(item.card.id, event.shiftKey);
+      }}
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <CardSelectionCheckbox
+          title={item.card.title}
+          selected={selected}
+          reveal={selection.selectMode || selection.selectedCount > 0}
+          onToggle={(shiftKey) => selection.toggleCard(item.card.id, shiftKey)}
+        />
+        <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
+          <Link
+            to={`/cards/${item.card.id}`}
+            onMouseDown={(event) => {
+              if (!selection.selectMode && !event.shiftKey) {
+                return;
+              }
+              event.preventDefault();
+            }}
+            onClick={(event) => {
+              if (!selection.selectMode && !event.shiftKey) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              selection.toggleCard(item.card.id, event.shiftKey);
+            }}
+            className="min-w-0 flex-1 text-sm font-semibold wrap-break-word text-slate-900 hover:text-sky-800"
+          >
+            {item.card.title}
+          </Link>
+          {item.kind === 'occurrence' ? (
+            <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+              Upcoming
+            </span>
+          ) : null}
+        </div>
       </div>
       <p className="mt-1 text-xs text-slate-600">{whenLabel}</p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
@@ -301,12 +398,14 @@ function TimelineRow({
 
 function AllRecurringList({
   schedule,
+  selection,
   wakingCardId,
   completingCardId,
   onWake,
   onComplete,
 }: {
   schedule: RecurringSchedule;
+  selection: ListSelection;
   wakingCardId: string | null;
   completingCardId: string | null;
   onWake: (card: Card) => void;
@@ -330,6 +429,7 @@ function AllRecurringList({
           entry={entry}
           timeZone={schedule.timezone}
           now={now}
+          selection={selection}
           waking={wakingCardId === entry.card.id}
           completing={completingCardId === entry.card.id}
           onWake={onWake}
@@ -344,6 +444,7 @@ function RecurringMasterRow({
   entry,
   timeZone,
   now,
+  selection,
   waking,
   completing,
   onWake,
@@ -352,6 +453,7 @@ function RecurringMasterRow({
   entry: RecurringScheduleEntry;
   timeZone: string;
   now: Date;
+  selection: ListSelection;
   waking: boolean;
   completing: boolean;
   onWake: (card: Card) => void;
@@ -361,14 +463,52 @@ function RecurringMasterRow({
   const deferred = isCardDeferred(entry.card, now);
   const cadenceLabel = formatScheduleCadence(entry.card.recurrence);
 
+  const selected = selection.isSelected(entry.card.id);
+
   return (
-    <li className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-      <Link
-        to={`/cards/${entry.card.id}`}
-        className="text-sm font-semibold wrap-break-word text-slate-900 hover:text-sky-800"
-      >
-        {entry.card.title}
-      </Link>
+    <li
+      className={[
+        'group min-w-0 rounded-2xl border bg-white p-4 shadow-xs',
+        selected ? 'border-sky-600' : 'border-slate-200',
+      ].join(' ')}
+      onClick={(event) => {
+        if (!selection.selectMode && !event.shiftKey) {
+          return;
+        }
+        if (isSelectionTarget(event.target)) {
+          return;
+        }
+        selection.toggleCard(entry.card.id, event.shiftKey);
+      }}
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <CardSelectionCheckbox
+          title={entry.card.title}
+          selected={selected}
+          reveal={selection.selectMode || selection.selectedCount > 0}
+          onToggle={(shiftKey) => selection.toggleCard(entry.card.id, shiftKey)}
+        />
+        <Link
+          to={`/cards/${entry.card.id}`}
+          onMouseDown={(event) => {
+            if (!selection.selectMode && !event.shiftKey) {
+              return;
+            }
+            event.preventDefault();
+          }}
+          onClick={(event) => {
+            if (!selection.selectMode && !event.shiftKey) {
+              return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            selection.toggleCard(entry.card.id, event.shiftKey);
+          }}
+          className="min-w-0 flex-1 text-sm font-semibold wrap-break-word text-slate-900 hover:text-sky-800"
+        >
+          {entry.card.title}
+        </Link>
+      </div>
       <dl className="mt-2 space-y-1 text-xs text-slate-600">
         {cadenceLabel ? (
           <div>
