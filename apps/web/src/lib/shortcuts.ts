@@ -137,9 +137,16 @@ export function isDialogShortcutExempt(intent: KeyIntent): boolean {
   );
 }
 
+function isQuestionMark(intent: KeyIntent): boolean {
+  if (intent.key === '?') {
+    return true;
+  }
+  return intent.shiftKey && intent.key === '/';
+}
+
 export function isCheatsheetToggle(intent: KeyIntent): boolean {
   return (
-    intent.key === '?' && !intent.metaKey && !intent.ctrlKey && !intent.altKey && !intent.repeat
+    isQuestionMark(intent) && !intent.metaKey && !intent.ctrlKey && !intent.altKey && !intent.repeat
   );
 }
 
@@ -178,7 +185,7 @@ function activeChord(chord: ChordState | null, now: number): ChordState | null {
 }
 
 function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
-  if (intent.key === '?') {
+  if (isQuestionMark(intent)) {
     return { type: 'global', action: 'toggle-cheatsheet' };
   }
   if (intent.shiftKey && intent.key === 'Enter') {

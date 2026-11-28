@@ -120,6 +120,19 @@ function AppShellLayout({ user }: AppShellProps) {
             ) : null}
             <button
               type="button"
+              aria-label="Keyboard shortcuts"
+              aria-expanded={cheatsheetOpen}
+              aria-haspopup="dialog"
+              onClick={() => setCheatsheetOpen((open) => !open)}
+              className="desktop-shortcuts-button min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-100"
+            >
+              Shortcuts
+              <kbd className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600">
+                ?
+              </kbd>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 void signOut();
               }}

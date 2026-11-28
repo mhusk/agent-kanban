@@ -11,6 +11,7 @@ import {
   completeUndoUpdates,
   decideShortcut,
   focusSearchInput,
+  isCheatsheetToggle,
   isEditableTarget,
   moveListCursor,
   nextEscapeStep,
@@ -79,6 +80,10 @@ describe('shortcut guards', () => {
     expect(shouldDispatchShortcut(key({ key: 'k', ctrlKey: true }), roleDialog)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: 'c' }), closedDialog)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: 'j' }), plain)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: '?' }), input)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: '/', shiftKey: true }), input)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: '?' }), plain)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: '/', shiftKey: true }), plain)).toBe(true);
   });
 });
 
@@ -141,6 +146,14 @@ describe('decideShortcut', () => {
       type: 'global',
       action: 'toggle-cheatsheet',
     });
+    expect(decideShortcut(key({ key: '/', shiftKey: true }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'toggle-cheatsheet',
+    });
+    expect(isCheatsheetToggle(key({ key: '?' }))).toBe(true);
+    expect(isCheatsheetToggle(key({ key: '/', shiftKey: true }))).toBe(true);
+    expect(isCheatsheetToggle(key({ key: '/', shiftKey: true, metaKey: true }))).toBe(false);
+    expect(isCheatsheetToggle(key({ key: '?', repeat: true }))).toBe(false);
     expect(decideShortcut(key({ key: '/' }), null, now).decision).toEqual({
       type: 'global',
       action: 'focus-search',
