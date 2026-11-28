@@ -9,6 +9,7 @@ import {
   useCardSelection,
   type ListSelection,
 } from '../hooks/useCardSelection.js';
+import { useCardCursor, useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import {
   completeCard,
@@ -118,6 +119,13 @@ export function SchedulePage() {
   const selectedCards = selection.selectedIds.flatMap((id) => {
     const card = cardsById.get(id);
     return card ? [card] : [];
+  });
+  useRegisterListCursor({
+    orderedIds,
+    cards: orderedCards,
+    selectedIds: selection.selectedIds,
+    toggleCard: selection.toggleCard,
+    clearSelection: selection.clearSelection,
   });
 
   return (
@@ -314,12 +322,15 @@ function TimelineRow({
   const cadenceLabel = formatScheduleCadence(item.card.recurrence);
 
   const selected = selection.isSelected(item.card.id);
+  const cursor = useCardCursor(item.card.id);
 
   return (
     <li
+      {...cursor.rowProps}
       className={[
         'group min-w-0 rounded-2xl border bg-white p-4 shadow-xs',
         selected ? 'border-sky-600' : 'border-slate-200',
+        cursor.focused ? 'ring-2 ring-sky-600 ring-offset-2' : '',
       ].join(' ')}
       onClick={(event) => {
         if (!selection.selectMode && !event.shiftKey) {
@@ -464,12 +475,15 @@ function RecurringMasterRow({
   const cadenceLabel = formatScheduleCadence(entry.card.recurrence);
 
   const selected = selection.isSelected(entry.card.id);
+  const cursor = useCardCursor(entry.card.id);
 
   return (
     <li
+      {...cursor.rowProps}
       className={[
         'group min-w-0 rounded-2xl border bg-white p-4 shadow-xs',
         selected ? 'border-sky-600' : 'border-slate-200',
+        cursor.focused ? 'ring-2 ring-sky-600 ring-offset-2' : '',
       ].join(' ')}
       onClick={(event) => {
         if (!selection.selectMode && !event.shiftKey) {

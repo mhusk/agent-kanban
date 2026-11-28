@@ -4,6 +4,7 @@ import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js'
 import { CardRow, cardRowSelection } from '../components/CardRow.js';
 import { FilterBar } from '../components/FilterBar.js';
 import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
+import { useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
 import { useFilteredCards } from '../hooks/useFilteredCards.js';
 
 const DONE_STATUSES = ['done'] as const;
@@ -43,6 +44,13 @@ export function DonePage({ user }: { user: User }) {
   const selectedCards = selection.selectedIds.flatMap((id) => {
     const card = cardsById.get(id);
     return card ? [card] : [];
+  });
+  useRegisterListCursor({
+    orderedIds,
+    cards,
+    selectedIds: selection.selectedIds,
+    toggleCard: selection.toggleCard,
+    clearSelection: selection.clearSelection,
   });
 
   return (

@@ -6,6 +6,7 @@ import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js'
 import { CardRow, cardRowSelection } from '../components/CardRow.js';
 import { FilterBar } from '../components/FilterBar.js';
 import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
+import { useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
 import { useFilteredCards } from '../hooks/useFilteredCards.js';
 import { fetchRecurringSchedule } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
@@ -59,6 +60,14 @@ export function TodoPage({ user }: { user: User }) {
 
   const topCards = cards.slice(0, TOP_TODO_LIMIT);
   const remainingCards = cards.slice(TOP_TODO_LIMIT);
+  const visibleCards = showMore ? cards : topCards;
+  useRegisterListCursor({
+    orderedIds: visibleCards.map((card) => card.id),
+    cards: visibleCards,
+    selectedIds: selection.selectedIds,
+    toggleCard: selection.toggleCard,
+    clearSelection: selection.clearSelection,
+  });
 
   return (
     <section className="space-y-4">

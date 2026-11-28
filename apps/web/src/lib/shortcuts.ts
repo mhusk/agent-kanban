@@ -1,0 +1,469 @@
+import type { BulkCardUpdateItem, Card, CardStatus } from '@agent-kanban/shared';
+
+export const CHORD_WINDOW_MS = 800;
+
+export const EDITABLE_TARGET_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
+export const DIALOG_SELECTOR = 'dialog';
+export const ROLE_DIALOG_SELECTOR = '[role="dialog"]';
+export const SEARCH_INPUT_SELECTOR = 'input[aria-label="Search cards"]';
+
+export const NAV_CHORD_ROUTES = {
+  t: '/',
+  a: '/active',
+  r: '/schedule',
+  d: '/done',
+  s: '/settings',
+} as const;
+
+export type NavChordKey = keyof typeof NAV_CHORD_ROUTES;
+
+export interface KeyIntent {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  repeat: boolean;
+}
+
+export interface ChordState {
+  leader: 'g';
+  startedAt: number;
+}
+
+export type ListShortcutAction =
+  'cursor-down' | 'cursor-up' | 'toggle-selection' | 'open-card' | 'escape';
+
+export type GlobalShortcutAction =
+  | 'new-card'
+  | 'focus-search'
+  | 'toggle-cheatsheet'
+  | 'archive'
+  | 'assign-me'
+  | 'pin'
+  | 'rescore'
+  | 'complete';
+
+export type ShortcutDecision =
+  | { type: 'ignore' }
+  | { type: 'start-chord' }
+  | { type: 'navigate'; path: string }
+  | { type: 'list'; action: ListShortcutAction }
+  | { type: 'global'; action: GlobalShortcutAction };
+
+export interface ShortcutDefinition {
+  id: string;
+  keys: string;
+  label: string;
+}
+
+export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
+  { id: 'cursor-down', keys: 'j or ↓', label: 'Next card' },
+  { id: 'cursor-up', keys: 'k or ↑', label: 'Previous card' },
+  { id: 'open-card', keys: 'Enter or o', label: 'Open card' },
+  { id: 'go-todo', keys: 'g then t', label: 'Go to To-Do' },
+  { id: 'go-active', keys: 'g then a', label: 'Go to Active' },
+  { id: 'go-schedule', keys: 'g then r', label: 'Go to Schedule' },
+  { id: 'go-done', keys: 'g then d', label: 'Go to Done' },
+  { id: 'go-settings', keys: 'g then s', label: 'Go to Settings' },
+  { id: 'search', keys: '/', label: 'Search cards' },
+  { id: 'new-card', keys: 'n', label: 'New card' },
+  { id: 'submit-new-card', keys: 'Cmd/Ctrl+Enter', label: 'Submit new card' },
+  { id: 'escape', keys: 'Esc', label: 'Close, then clear selection, then clear focus' },
+  { id: 'select', keys: 'x', label: 'Toggle selection' },
+  { id: 'archive', keys: 'c', label: 'Archive or unarchive' },
+  { id: 'assign', keys: 'Space', label: 'Assign to me' },
+  { id: 'pin', keys: 'p', label: 'Pin or unpin' },
+  { id: 'rescore', keys: 'r', label: 'Request rescore' },
+  { id: 'complete', keys: 'v or Shift+Enter', label: 'Complete' },
+  { id: 'cheatsheet', keys: '?', label: 'Toggle shortcuts' },
+];
+
+interface ClosestTarget {
+  closest(selector: string): ClosestTarget | null;
+  open?: boolean;
+}
+
+export function keyIntentFromEvent(event: KeyIntent): KeyIntent {
+  return {
+    key: event.key,
+    metaKey: event.metaKey,
+    ctrlKey: event.ctrlKey,
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+    repeat: event.repeat,
+  };
+}
+
+function asClosestTarget(target: EventTarget | null): ClosestTarget | null {
+  if (target === null || typeof target !== 'object' || !('closest' in target)) {
+    return null;
+  }
+  if (typeof target.closest !== 'function') {
+    return null;
+  }
+  return target as ClosestTarget;
+}
+
+export function isEditableTarget(target: EventTarget | null): boolean {
+  const element = asClosestTarget(target);
+  if (!element) {
+    return false;
+  }
+  return element.closest(EDITABLE_TARGET_SELECTOR) !== null;
+}
+
+export function isInsideOpenDialog(target: EventTarget | null): boolean {
+  const element = asClosestTarget(target);
+  if (!element) {
+    return false;
+  }
+  const dialog = element.closest(DIALOG_SELECTOR);
+  if (dialog?.open === true) {
+    return true;
+  }
+  return element.closest(ROLE_DIALOG_SELECTOR) !== null;
+}
+
+export function isDialogShortcutExempt(intent: KeyIntent): boolean {
+  if (intent.key === 'Escape' && !intent.metaKey && !intent.ctrlKey && !intent.altKey) {
+    return true;
+  }
+  return (
+    intent.key.toLowerCase() === 'k' &&
+    (intent.metaKey || intent.ctrlKey) &&
+    !intent.altKey &&
+    !intent.shiftKey
+  );
+}
+
+export function isCheatsheetToggle(intent: KeyIntent): boolean {
+  return (
+    intent.key === '?' && !intent.metaKey && !intent.ctrlKey && !intent.altKey && !intent.repeat
+  );
+}
+
+export function shouldDispatchShortcut(intent: KeyIntent, target: EventTarget | null): boolean {
+  if (isEditableTarget(target)) {
+    return false;
+  }
+  if (isInsideOpenDialog(target) && !isDialogShortcutExempt(intent)) {
+    return false;
+  }
+  return true;
+}
+
+function hasCommandModifier(intent: KeyIntent): boolean {
+  return intent.metaKey || intent.ctrlKey || intent.altKey;
+}
+
+function isCursorIntent(intent: KeyIntent): boolean {
+  return (
+    !intent.shiftKey &&
+    (intent.key === 'j' ||
+      intent.key === 'k' ||
+      intent.key === 'ArrowDown' ||
+      intent.key === 'ArrowUp')
+  );
+}
+
+function activeChord(chord: ChordState | null, now: number): ChordState | null {
+  if (!chord) {
+    return null;
+  }
+  if (now - chord.startedAt > CHORD_WINDOW_MS) {
+    return null;
+  }
+  return chord;
+}
+
+function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
+  if (intent.key === '?') {
+    return { type: 'global', action: 'toggle-cheatsheet' };
+  }
+  if (intent.shiftKey && intent.key === 'Enter') {
+    return { type: 'global', action: 'complete' };
+  }
+  if (intent.shiftKey) {
+    return { type: 'ignore' };
+  }
+  switch (intent.key) {
+    case 'j':
+    case 'ArrowDown':
+      return { type: 'list', action: 'cursor-down' };
+    case 'k':
+    case 'ArrowUp':
+      return { type: 'list', action: 'cursor-up' };
+    case 'x':
+      return { type: 'list', action: 'toggle-selection' };
+    case 'Enter':
+    case 'o':
+      return { type: 'list', action: 'open-card' };
+    case 'Escape':
+      return { type: 'list', action: 'escape' };
+    case 'n':
+      return { type: 'global', action: 'new-card' };
+    case '/':
+      return { type: 'global', action: 'focus-search' };
+    case 'c':
+      return { type: 'global', action: 'archive' };
+    case ' ':
+      return { type: 'global', action: 'assign-me' };
+    case 'p':
+      return { type: 'global', action: 'pin' };
+    case 'r':
+      return { type: 'global', action: 'rescore' };
+    case 'v':
+      return { type: 'global', action: 'complete' };
+    default:
+      return { type: 'ignore' };
+  }
+}
+
+export function decideShortcut(
+  intent: KeyIntent,
+  pending: ChordState | null,
+  now: number,
+): { decision: ShortcutDecision; chord: ChordState | null } {
+  const chord = activeChord(pending, now);
+  if (intent.repeat && !isCursorIntent(intent)) {
+    return { decision: { type: 'ignore' }, chord };
+  }
+  if (hasCommandModifier(intent)) {
+    return { decision: { type: 'ignore' }, chord: null };
+  }
+  if (chord && !intent.shiftKey && intent.key in NAV_CHORD_ROUTES) {
+    const path = NAV_CHORD_ROUTES[intent.key as NavChordKey];
+    return { decision: { type: 'navigate', path }, chord: null };
+  }
+  if (!intent.shiftKey && intent.key === 'g') {
+    return { decision: { type: 'start-chord' }, chord: { leader: 'g', startedAt: now } };
+  }
+  return { decision: plainListOrGlobal(intent), chord: null };
+}
+
+export function moveListCursor(
+  orderedIds: readonly string[],
+  focusedCardId: string | null,
+  direction: 'next' | 'previous',
+): string | null {
+  if (orderedIds.length === 0) {
+    return null;
+  }
+  const index = focusedCardId === null ? -1 : orderedIds.indexOf(focusedCardId);
+  if (direction === 'next') {
+    if (index < 0) {
+      return orderedIds[0] ?? null;
+    }
+    return orderedIds[Math.min(orderedIds.length - 1, index + 1)] ?? null;
+  }
+  if (index < 0) {
+    return orderedIds[orderedIds.length - 1] ?? null;
+  }
+  return orderedIds[Math.max(0, index - 1)] ?? null;
+}
+
+export type EscapeStep = 'close-popover' | 'clear-selection' | 'clear-focus' | 'none';
+
+export function nextEscapeStep(input: {
+  popoverOpen: boolean;
+  selectedCount: number;
+  focusedCardId: string | null;
+}): EscapeStep {
+  if (input.popoverOpen) {
+    return 'close-popover';
+  }
+  if (input.selectedCount > 0) {
+    return 'clear-selection';
+  }
+  if (input.focusedCardId) {
+    return 'clear-focus';
+  }
+  return 'none';
+}
+
+export function resolveActionCards(input: {
+  listCards: readonly Card[] | null;
+  selectedIds: readonly string[];
+  focusedCardId: string | null;
+  detailCard: Card | null;
+}): Card[] {
+  if (input.listCards && input.selectedIds.length > 0) {
+    const selected = new Set(input.selectedIds);
+    const matches = input.listCards.filter((card) => selected.has(card.id));
+    if (matches.length > 0) {
+      return matches;
+    }
+  }
+  if (input.listCards && input.focusedCardId) {
+    const focused = input.listCards.find((card) => card.id === input.focusedCardId);
+    if (focused) {
+      return [focused];
+    }
+  }
+  if (input.detailCard) {
+    return [input.detailCard];
+  }
+  return [];
+}
+
+function countLabel(count: number, singular: string, plural: string): string {
+  return count === 1 ? singular : plural.replace('%n', String(count));
+}
+
+export function archivePlan(cards: readonly Card[]): {
+  updates: BulkCardUpdateItem[];
+  undo: BulkCardUpdateItem[];
+  message: string;
+} {
+  const updates = cards.map((card) => ({ cardId: card.id, archived: !card.archived }));
+  const undo = cards.map((card) => ({ cardId: card.id, archived: card.archived }));
+  const archiving = updates.filter((update) => update.archived).length;
+  const restoring = updates.length - archiving;
+  let message = `Updated archive for ${updates.length} cards.`;
+  if (archiving > 0 && restoring === 0) {
+    message =
+      cards.length === 1
+        ? `Archived "${cards[0]?.title ?? 'card'}".`
+        : `Archived ${cards.length} cards.`;
+  } else if (restoring > 0 && archiving === 0) {
+    message =
+      cards.length === 1
+        ? `Unarchived "${cards[0]?.title ?? 'card'}".`
+        : `Unarchived ${cards.length} cards.`;
+  }
+  return { updates, undo, message };
+}
+
+export function pinPlan(cards: readonly Card[]): {
+  updates: BulkCardUpdateItem[];
+  undo: BulkCardUpdateItem[];
+  message: string;
+} {
+  const updates = cards.map((card) => ({ cardId: card.id, pinned: !card.pinned }));
+  const undo = cards.map((card) => ({ cardId: card.id, pinned: card.pinned }));
+  const pinning = updates.filter((update) => update.pinned).length;
+  const unpinning = updates.length - pinning;
+  let message = `Updated pin for ${updates.length} cards.`;
+  if (pinning > 0 && unpinning === 0) {
+    message =
+      cards.length === 1
+        ? `Pinned "${cards[0]?.title ?? 'card'}".`
+        : `Pinned ${cards.length} cards.`;
+  } else if (unpinning > 0 && pinning === 0) {
+    message =
+      cards.length === 1
+        ? `Unpinned "${cards[0]?.title ?? 'card'}".`
+        : `Unpinned ${cards.length} cards.`;
+  }
+  return { updates, undo, message };
+}
+
+export function assignMePlan(
+  cards: readonly Card[],
+  userId: string,
+): { updates: BulkCardUpdateItem[]; message: string } {
+  const updates = cards.map((card) => ({
+    cardId: card.id,
+    assignedUserIds: card.assignedUserIds.includes(userId)
+      ? card.assignedUserIds.filter((id) => id !== userId)
+      : [...card.assignedUserIds, userId],
+  }));
+  const assigned = updates.filter((update) => update.assignedUserIds?.includes(userId)).length;
+  const removed = updates.length - assigned;
+  let message = `Updated assignment for ${updates.length} cards.`;
+  if (assigned > 0 && removed === 0) {
+    message = countLabel(
+      cards.length,
+      `Assigned you to "${cards[0]?.title ?? 'card'}".`,
+      'Assigned you to %n cards.',
+    );
+  } else if (removed > 0 && assigned === 0) {
+    message = countLabel(
+      cards.length,
+      `Removed you from "${cards[0]?.title ?? 'card'}".`,
+      'Removed you from %n cards.',
+    );
+  }
+  return { updates, message };
+}
+
+export function rescorePlan(cards: readonly Card[]): {
+  updates: BulkCardUpdateItem[];
+  message: string;
+} {
+  return {
+    updates: cards.map((card) => ({ cardId: card.id, rescoreRequested: true })),
+    message:
+      cards.length === 1
+        ? `Rescore requested for "${cards[0]?.title ?? 'card'}".`
+        : `Rescore requested for ${cards.length} cards.`,
+  };
+}
+
+export function completeUndoUpdates(
+  cards: readonly Card[],
+  recurringResetCardIds: readonly string[],
+): BulkCardUpdateItem[] {
+  const resetIds = new Set(recurringResetCardIds);
+  return cards
+    .filter((card) => card.recurrence === null && !resetIds.has(card.id) && card.status !== 'done')
+    .map((card) => ({
+      cardId: card.id,
+      status: card.status,
+      pinned: card.pinned,
+    }));
+}
+
+export function completeMessage(
+  cards: readonly Card[],
+  recurringResetCardIds: readonly string[],
+): string {
+  const resetIds = new Set(recurringResetCardIds);
+  const recurring = cards.filter((card) => card.recurrence !== null || resetIds.has(card.id));
+  const finished = cards.filter((card) => card.recurrence === null && card.status !== 'done');
+  if (recurring.length > 0 && finished.length === 0) {
+    return recurring.length === 1
+      ? `Reset "${recurring[0]?.title ?? 'card'}" for the next occurrence.`
+      : `Reset ${recurring.length} recurring cards.`;
+  }
+  if (finished.length > 0 && recurring.length === 0) {
+    return finished.length === 1
+      ? `Completed "${finished[0]?.title ?? 'card'}".`
+      : `Completed ${finished.length} cards.`;
+  }
+  if (finished.length === 0 && recurring.length === 0) {
+    return cards.length === 1
+      ? `"${cards[0]?.title ?? 'card'}" is already complete.`
+      : 'Those cards are already complete.';
+  }
+  return `Completed ${finished.length} cards. Reset ${recurring.length} recurring cards.`;
+}
+
+export function statusUndoUpdates(
+  cards: readonly Card[],
+  previousStatus: CardStatus,
+): BulkCardUpdateItem[] {
+  return cards.map((card) => ({
+    cardId: card.id,
+    status: previousStatus,
+    pinned: card.pinned,
+  }));
+}
+
+export interface FocusableSearch {
+  focus(): void;
+  select?: () => void;
+}
+
+export function focusSearchInput(doc: {
+  querySelector(selector: string): FocusableSearch | null;
+}): boolean {
+  const input = doc.querySelector(SEARCH_INPUT_SELECTOR);
+  if (!input) {
+    return false;
+  }
+  input.focus();
+  input.select?.();
+  return true;
+}

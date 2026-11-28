@@ -3,6 +3,7 @@ import type { Card, User } from '@agent-kanban/shared';
 import { Check, MessageSquare } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ListSelection } from '../hooks/useCardSelection.js';
+import { useCardCursor } from '../hooks/useListKeyboardNav.js';
 import { formatDueMeta, getChecklistProgress, getUserInitials } from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
 
@@ -98,12 +99,15 @@ function handleSelectionRowClick(
 export function CardRow({ card, usersById, showArchivedBadge = false, selection }: CardRowProps) {
   const dueMeta = formatDueMeta(card);
   const checklistProgress = getChecklistProgress(card);
+  const cursor = useCardCursor(card.id);
 
   return (
     <li
+      {...cursor.rowProps}
       className={[
         'group flex min-w-0 items-start gap-2.5 rounded-2xl border bg-white p-4 shadow-xs transition hover:shadow-sm',
         selection?.selected ? 'border-sky-600' : 'border-slate-200 hover:border-slate-300',
+        cursor.focused ? 'ring-2 ring-sky-600 ring-offset-2' : '',
       ].join(' ')}
     >
       {selection ? (

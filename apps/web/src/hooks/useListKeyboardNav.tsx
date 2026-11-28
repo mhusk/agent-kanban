@@ -1,0 +1,293 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react';
+import type { Card } from '@agent-kanban/shared';
+import { useNavigate } from 'react-router-dom';
+import {
+  decideShortcut,
+  isCheatsheetToggle,
+  keyIntentFromEvent,
+  moveListCursor,
+  nextEscapeStep,
+  shouldDispatchShortcut,
+  type ChordState,
+  type GlobalShortcutAction,
+  type ShortcutDecision,
+} from '../lib/shortcuts.js';
+
+export interface ListRegistration {
+  orderedIds: readonly string[];
+  cards: readonly Card[];
+  selectedIds: readonly string[];
+  toggleCard: (cardId: string, shiftKey: boolean) => void;
+  clearSelection: () => void;
+}
+
+export interface PopoverControls {
+  quickAddOpen: boolean;
+  cheatsheetOpen: boolean;
+  closeQuickAdd: () => void;
+  closeCheatsheet: () => void;
+}
+
+interface ListCursorContextValue {
+  focusedCardId: string | null;
+  hoverCard: (cardId: string) => void;
+  attachList: (source: MutableRefObject<ListRegistration>) => void;
+  detachList: (source: MutableRefObject<ListRegistration>) => void;
+  attachDetail: (source: MutableRefObject<Card | null>) => void;
+  detachDetail: (source: MutableRefObject<Card | null>) => void;
+  popoverRef: MutableRefObject<PopoverControls>;
+  globalHandlerRef: MutableRefObject<(decision: ShortcutDecision) => void>;
+  listSourceRef: MutableRefObject<MutableRefObject<ListRegistration> | null>;
+  detailSourceRef: MutableRefObject<MutableRefObject<Card | null> | null>;
+  focusedIdRef: MutableRefObject<string | null>;
+}
+
+const ListCursorContext = createContext<ListCursorContextValue | null>(null);
+
+function scrollCardIntoView(cardId: string): void {
+  if (typeof document === 'undefined' || typeof CSS === 'undefined') {
+    return;
+  }
+  document
+    .querySelector(`[data-card-row="${CSS.escape(cardId)}"]`)
+    ?.scrollIntoView({ block: 'nearest' });
+}
+
+export function ListCursorProvider({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+  const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
+  const focusedIdRef = useRef<string | null>(null);
+  const pendingScrollRef = useRef<string | null>(null);
+  const listSourceRef = useRef<MutableRefObject<ListRegistration> | null>(null);
+  const detailSourceRef = useRef<MutableRefObject<Card | null> | null>(null);
+  const chordRef = useRef<ChordState | null>(null);
+  const popoverRef = useRef<PopoverControls>({
+    quickAddOpen: false,
+    cheatsheetOpen: false,
+    closeQuickAdd: () => undefined,
+    closeCheatsheet: () => undefined,
+  });
+  const globalHandlerRef = useRef<(decision: ShortcutDecision) => void>(() => undefined);
+  focusedIdRef.current = focusedCardId;
+
+  useEffect(() => {
+    const id = pendingScrollRef.current;
+    if (!id || id !== focusedCardId) {
+      return;
+    }
+    pendingScrollRef.current = null;
+    scrollCardIntoView(id);
+  }, [focusedCardId]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === 'Process' || event.defaultPrevented) {
+        return;
+      }
+      const intent = keyIntentFromEvent(event);
+      const popover = popoverRef.current;
+      if (isCheatsheetToggle(intent) && popover.cheatsheetOpen) {
+        event.preventDefault();
+        chordRef.current = null;
+        popover.closeCheatsheet();
+        return;
+      }
+      if (!shouldDispatchShortcut(intent, event.target)) {
+        return;
+      }
+      const result = decideShortcut(intent, chordRef.current, Date.now());
+      chordRef.current = result.chord;
+      const debugWindow = window as Window & { __shortcut?: string };
+      debugWindow.__shortcut = `${event.key}|${event.target instanceof Element ? event.target.tagName : 'none'}|${result.decision.type}|${listSourceRef.current?.current.orderedIds.length ?? 'nolist'}`;
+      if (result.decision.type === 'ignore') {
+        return;
+      }
+      event.preventDefault();
+      if (result.decision.type === 'start-chord') {
+        return;
+      }
+      if (result.decision.type === 'list') {
+        runListAction(result.decision.action);
+        return;
+      }
+      globalHandlerRef.current(result.decision);
+    };
+
+    const runListAction = (
+      action: 'cursor-down' | 'cursor-up' | 'toggle-selection' | 'open-card' | 'escape',
+    ) => {
+      const list = listSourceRef.current?.current ?? null;
+      switch (action) {
+        case 'cursor-down':
+        case 'cursor-up': {
+          const direction = action === 'cursor-down' ? 'next' : 'previous';
+          const nextId = moveListCursor(list?.orderedIds ?? [], focusedIdRef.current, direction);
+          pendingScrollRef.current = nextId;
+          setFocusedCardId(nextId);
+          return;
+        }
+        case 'toggle-selection': {
+          const cardId = focusedIdRef.current;
+          if (cardId) {
+            list?.toggleCard(cardId, false);
+          }
+          return;
+        }
+        case 'open-card': {
+          const cardId = focusedIdRef.current;
+          if (cardId) {
+            navigate(`/cards/${cardId}`);
+          }
+          return;
+        }
+        case 'escape': {
+          const step = nextEscapeStep({
+            popoverOpen: popoverRef.current.quickAddOpen || popoverRef.current.cheatsheetOpen,
+            selectedCount: list?.selectedIds.length ?? 0,
+            focusedCardId: focusedIdRef.current,
+          });
+          switch (step) {
+            case 'close-popover':
+              popoverRef.current.closeQuickAdd();
+              popoverRef.current.closeCheatsheet();
+              return;
+            case 'clear-selection':
+              list?.clearSelection();
+              return;
+            case 'clear-focus':
+              pendingScrollRef.current = null;
+              setFocusedCardId(null);
+              return;
+            case 'none':
+              return;
+            default: {
+              const neverStep: never = step;
+              return neverStep;
+            }
+          }
+        }
+        default: {
+          const neverAction: never = action;
+          return neverAction;
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [navigate]);
+
+  const hoverCard = useCallback((cardId: string) => {
+    pendingScrollRef.current = null;
+    setFocusedCardId(cardId);
+  }, []);
+  const attachList = useCallback((source: MutableRefObject<ListRegistration>) => {
+    listSourceRef.current = source;
+  }, []);
+  const detachList = useCallback((source: MutableRefObject<ListRegistration>) => {
+    if (listSourceRef.current === source) {
+      listSourceRef.current = null;
+      pendingScrollRef.current = null;
+      setFocusedCardId(null);
+    }
+  }, []);
+  const attachDetail = useCallback((source: MutableRefObject<Card | null>) => {
+    detailSourceRef.current = source;
+  }, []);
+  const detachDetail = useCallback((source: MutableRefObject<Card | null>) => {
+    if (detailSourceRef.current === source) {
+      detailSourceRef.current = null;
+    }
+  }, []);
+
+  const value = useMemo<ListCursorContextValue>(
+    () => ({
+      focusedCardId,
+      hoverCard,
+      attachList,
+      detachList,
+      attachDetail,
+      detachDetail,
+      popoverRef,
+      globalHandlerRef,
+      listSourceRef,
+      detailSourceRef,
+      focusedIdRef,
+    }),
+    [attachDetail, attachList, detachDetail, detachList, focusedCardId, hoverCard],
+  );
+
+  return <ListCursorContext.Provider value={value}>{children}</ListCursorContext.Provider>;
+}
+
+export function useListKeyboardNav(): ListCursorContextValue {
+  const value = useContext(ListCursorContext);
+  if (!value) {
+    throw new Error('useListKeyboardNav must be used within ListCursorProvider');
+  }
+  return value;
+}
+
+export function useRegisterListCursor(registration: ListRegistration): {
+  focusedCardId: string | null;
+} {
+  const api = useListKeyboardNav();
+  const sourceRef = useRef(registration);
+  sourceRef.current = registration;
+
+  useEffect(() => {
+    api.attachList(sourceRef);
+    return () => {
+      api.detachList(sourceRef);
+    };
+  }, [api.attachList, api.detachList]);
+
+  return { focusedCardId: api.focusedCardId };
+}
+
+export function useRegisterDetailCard(card: Card | null): void {
+  const api = useListKeyboardNav();
+  const sourceRef = useRef<Card | null>(card);
+  sourceRef.current = card;
+
+  useEffect(() => {
+    api.attachDetail(sourceRef);
+    return () => {
+      api.detachDetail(sourceRef);
+    };
+  }, [api.attachDetail, api.detachDetail]);
+}
+
+export function useCardCursor(cardId: string): {
+  focused: boolean;
+  rowProps: {
+    'data-card-row': string;
+    'data-list-cursor'?: 'true';
+    onMouseEnter: () => void;
+  };
+} {
+  const { focusedCardId, hoverCard } = useListKeyboardNav();
+  const focused = focusedCardId === cardId;
+  return {
+    focused,
+    rowProps: {
+      'data-card-row': cardId,
+      ...(focused ? { 'data-list-cursor': 'true' as const } : {}),
+      onMouseEnter: () => hoverCard(cardId),
+    },
+  };
+}
+
+export type { GlobalShortcutAction };

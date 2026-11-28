@@ -14,6 +14,7 @@ import { MentionTextarea } from '../components/MentionTextarea.js';
 import { Select } from '../components/Select.js';
 import { TagPicker } from '../components/TagPicker.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
+import { useRegisterDetailCard } from '../hooks/useListKeyboardNav.js';
 import {
   addCardLink,
   addChecklistItem,
@@ -591,6 +592,8 @@ export function CardDetailPage({ user }: { user: User }) {
     },
     onError: handleMutationError,
   });
+
+  useRegisterDetailCard(card ?? null);
 
   if (cardQuery.isPending) {
     return (

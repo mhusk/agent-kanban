@@ -200,7 +200,20 @@ export function QuickAddModal({ open, onClose, currentUser, users }: QuickAddMod
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.altKey) {
+              return;
+            }
+            if (!event.metaKey && !event.ctrlKey) {
+              return;
+            }
+            event.preventDefault();
+            event.currentTarget.requestSubmit();
+          }}
+          className="mt-4 space-y-4"
+        >
           {formError ? (
             <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-800">
               {formError}

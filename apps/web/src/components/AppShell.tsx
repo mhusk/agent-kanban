@@ -19,8 +19,12 @@ import { DonePage } from '../pages/DonePage.js';
 import { SchedulePage } from '../pages/SchedulePage.js';
 import { SettingsPage } from '../pages/SettingsPage.js';
 import { TodoPage } from '../pages/TodoPage.js';
+import { useGlobalShortcuts, useSyncShortcutPopovers } from '../hooks/useGlobalShortcuts.js';
+import { ListCursorProvider } from '../hooks/useListKeyboardNav.js';
 import { OfflineBanner } from './OfflineBanner.js';
 import { QuickAddModal } from './QuickAddModal.js';
+import { ShortcutsCheatsheet } from './ShortcutsCheatsheet.js';
+import { ToastProvider } from './ToastProvider.js';
 
 interface TabConfig {
   to: string;
@@ -42,9 +46,32 @@ export interface AppShellProps {
 }
 
 export function AppShell({ user }: AppShellProps) {
+  return (
+    <ToastProvider>
+      <ListCursorProvider>
+        <AppShellLayout user={user} />
+      </ListCursorProvider>
+    </ToastProvider>
+  );
+}
+
+function AppShellLayout({ user }: AppShellProps) {
   const { mode, signOut, getAccessToken } = useAppAuth();
   const location = useLocation();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
+
+  useSyncShortcutPopovers({
+    quickAddOpen,
+    cheatsheetOpen,
+    closeQuickAdd: () => setQuickAddOpen(false),
+    closeCheatsheet: () => setCheatsheetOpen(false),
+  });
+  useGlobalShortcuts({
+    userId: user.id,
+    openQuickAdd: () => setQuickAddOpen(true),
+    toggleCheatsheet: () => setCheatsheetOpen((open) => !open),
+  });
 
   const usersQuery = useQuery({
     queryKey: ['users'],
@@ -139,6 +166,7 @@ export function AppShell({ user }: AppShellProps) {
         currentUser={user}
         users={usersQuery.data ?? [user]}
       />
+      <ShortcutsCheatsheet open={cheatsheetOpen} onClose={() => setCheatsheetOpen(false)} />
 
       <nav
         aria-label="Primary"
