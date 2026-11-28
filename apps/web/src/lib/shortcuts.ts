@@ -94,6 +94,7 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     group: 'Navigation',
   },
   { id: 'cheatsheet', keys: '?', label: 'Shortcuts help', group: 'Navigation' },
+  { id: 'board-list', keys: 'b', label: 'Board or List', group: 'Navigation' },
   { id: 'select', keys: 'x', label: 'Toggle selection', group: 'Selection' },
   { id: 'archive', keys: 'c', label: 'Archive or unarchive', group: 'Card actions' },
   { id: 'assign', keys: 'Space', label: 'Assign to me', group: 'Card actions' },

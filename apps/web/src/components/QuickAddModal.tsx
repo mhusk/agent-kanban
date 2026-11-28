@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { User } from '@agent-kanban/shared';
+import type { CardStatus, User } from '@agent-kanban/shared';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { createCard, isApiError } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
@@ -11,6 +11,26 @@ export interface QuickAddModalProps {
   onClose: () => void;
   currentUser: User;
   users: readonly User[];
+  initialTitle?: string;
+  initialStatus?: CardStatus;
+  initialTags?: readonly string[];
+}
+
+function statusLabel(status: CardStatus): string {
+  switch (status) {
+    case 'todo':
+      return 'To-Do';
+    case 'doing':
+      return 'Doing';
+    case 'blocked':
+      return 'Blocked';
+    case 'done':
+      return 'Done';
+    default: {
+      const neverStatus: never = status;
+      return neverStatus;
+    }
+  }
 }
 
 function toUtcIsoFromDueInput(rawValue: string, hasTime: boolean): string | null {
@@ -28,22 +48,35 @@ function toUtcIsoFromDueInput(rawValue: string, hasTime: boolean): string | null
   return parsed.toISOString();
 }
 
-export function QuickAddModal({ open, onClose, currentUser, users }: QuickAddModalProps) {
+export function QuickAddModal({
+  open,
+  onClose,
+  currentUser,
+  users,
+  initialTitle,
+  initialStatus,
+  initialTags,
+}: QuickAddModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
 
-  const [title, setTitle] = useState('');
+  const [status, setStatus] = useState<CardStatus>(initialStatus ?? 'todo');
+  const [title, setTitle] = useState(initialTitle ?? '');
   const [description, setDescription] = useState('');
-  const [tags, setTags] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>(initialTags ? [...initialTags] : []);
   const [dueInput, setDueInput] = useState('');
   const [dueFirm, setDueFirm] = useState(false);
   const [dueHasTime, setDueHasTime] = useState(false);
   const [shareWithHousehold, setShareWithHousehold] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const initialsRef = useRef({ initialTitle, initialStatus, initialTags });
+  initialsRef.current = { initialTitle, initialStatus, initialTags };
+
   const resetForm = () => {
+    setStatus('todo');
     setTitle('');
     setDescription('');
     setTags([]);
@@ -53,6 +86,22 @@ export function QuickAddModal({ open, onClose, currentUser, users }: QuickAddMod
     setShareWithHousehold(true);
     setFormError(null);
   };
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const initials = initialsRef.current;
+    setStatus(initials.initialStatus ?? 'todo');
+    setTitle(initials.initialTitle ?? '');
+    setTags(initials.initialTags ? [...initials.initialTags] : []);
+    setDescription('');
+    setDueInput('');
+    setDueFirm(false);
+    setDueHasTime(false);
+    setShareWithHousehold(true);
+    setFormError(null);
+  }, [open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -133,6 +182,7 @@ export function QuickAddModal({ open, onClose, currentUser, users }: QuickAddMod
         {
           title: trimmedTitle,
           description: description.trim(),
+          status,
           tags,
           assignedUserIds: [currentUser.id],
           awareUserIds,
@@ -192,9 +242,14 @@ export function QuickAddModal({ open, onClose, currentUser, users }: QuickAddMod
     >
       <div className="p-5">
         <div className="flex items-center justify-between gap-3">
-          <h1 id="quick-add-title" className="text-lg font-semibold text-slate-900">
-            New card
-          </h1>
+          <div>
+            <h1 id="quick-add-title" className="text-lg font-semibold text-slate-900">
+              New card
+            </h1>
+            {initialStatus ? (
+              <p className="text-xs font-medium text-slate-500">Status: {statusLabel(status)}</p>
+            ) : null}
+          </div>
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}

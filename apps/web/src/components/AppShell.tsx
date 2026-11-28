@@ -13,12 +13,16 @@ import {
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { fetchHouseholdUsers } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import { useDesktopBoardMode } from '../hooks/useDesktopBoardMode.js';
+import { readBackgroundLocation } from '../lib/boardNavigation.js';
 import { ActivePage } from '../pages/ActivePage.js';
 import { CardDetailPage } from '../pages/CardDetailPage.js';
 import { DonePage } from '../pages/DonePage.js';
+import { KanbanBoardPage } from '../pages/KanbanBoardPage.js';
 import { SchedulePage } from '../pages/SchedulePage.js';
 import { SettingsPage } from '../pages/SettingsPage.js';
 import { TodoPage } from '../pages/TodoPage.js';
+import { CardDetailDrawer } from './CardDetailDrawer.js';
 import {
   useGlobalShortcuts,
   useSyncShortcutPopovers,
@@ -68,6 +72,14 @@ function AppShellLayout({ user }: AppShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const cursor = useListKeyboardNav();
+  const { view, setView } = useDesktopBoardMode();
+  const backgroundLocation = readBackgroundLocation(location.state);
+  const routeLocation = backgroundLocation ?? location;
+  const boardViewActive = view === 'board' && routeLocation.pathname === '/';
+  const drawerOpen = backgroundLocation !== null && location.pathname.startsWith('/cards/');
+  cursor.openCardStateRef.current = boardViewActive
+    ? { backgroundLocation: backgroundLocation ?? location }
+    : null;
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -96,6 +108,14 @@ function AppShellLayout({ user }: AppShellProps) {
     closeCheatsheet: () => setCheatsheetOpen(false),
     closePalette: () => setPaletteOpen(false),
     closeQuickEdit,
+    drawerOpen,
+    closeDrawer: () => {
+      if (window.history.length > 1) {
+        navigate(-1);
+        return;
+      }
+      navigate('/');
+    },
   });
   useGlobalShortcuts({
     userId: user.id,
@@ -152,7 +172,11 @@ function AppShellLayout({ user }: AppShellProps) {
         </a>
 
         <header className="sticky top-0 z-20 border-b border-slate-200 bg-white pt-[var(--safe-area-top)] pr-[var(--safe-area-right)] pl-[var(--safe-area-left)]">
-          <div className="mx-auto flex w-full max-w-xl items-center justify-between gap-3 px-4 py-3">
+          <div
+            className={`mx-auto flex w-full items-center justify-between gap-3 px-4 py-3 ${
+              boardViewActive ? 'max-w-none' : 'max-w-xl'
+            }`}
+          >
             <div className="flex min-w-0 items-center gap-2.5">
               <img src="/icon.svg" alt="" width={28} height={28} className="h-7 w-7 rounded-lg" />
               <div className="min-w-0">
@@ -164,6 +188,60 @@ function AppShellLayout({ user }: AppShellProps) {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              <div
+                role="group"
+                aria-label="Desktop view"
+                className="hidden lg:inline-flex rounded-xl border border-slate-300 p-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={view === 'board'}
+                  onClick={() => setView('board')}
+                  className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${
+                    view === 'board'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Board
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={view === 'list'}
+                  onClick={() => setView('list')}
+                  className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${
+                    view === 'list'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  List
+                </button>
+              </div>
+              {view === 'board' ? (
+                <nav aria-label="Board" className="hidden items-center gap-1 lg:flex">
+                  <NavLink
+                    to="/schedule"
+                    className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Schedule
+                  </NavLink>
+                  <NavLink
+                    to="/settings"
+                    className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Settings
+                  </NavLink>
+                  <button
+                    type="button"
+                    aria-label="Shortcuts help"
+                    onClick={() => setCheatsheetOpen(true)}
+                    className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold text-slate-800 hover:bg-slate-100"
+                  >
+                    ?
+                  </button>
+                </nav>
+              ) : null}
               {mode === 'emulator' ? (
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
                   Emulator
@@ -197,9 +275,18 @@ function AppShellLayout({ user }: AppShellProps) {
 
         <OfflineBanner />
 
-        <main className="mx-auto w-full max-w-xl flex-1 px-4 pt-6 pb-[calc(6rem+var(--safe-area-bottom))]">
-          <Routes>
-            <Route path="/" element={<TodoPage user={user} />} />
+        <main
+          className={`mx-auto w-full flex-1 px-4 pt-6 pb-[calc(6rem+var(--safe-area-bottom))] ${
+            boardViewActive ? 'max-w-none' : 'max-w-xl'
+          }`}
+        >
+          <Routes location={routeLocation}>
+            <Route
+              path="/"
+              element={
+                view === 'board' ? <KanbanBoardPage user={user} /> : <TodoPage user={user} />
+              }
+            />
             <Route path="/active" element={<ActivePage user={user} />} />
             <Route path="/schedule" element={<SchedulePage />} />
             <Route path="/done" element={<DonePage user={user} />} />
@@ -207,6 +294,11 @@ function AppShellLayout({ user }: AppShellProps) {
             <Route path="/cards/:id" element={<CardDetailPage user={user} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          {drawerOpen ? (
+            <Routes>
+              <Route path="/cards/:id" element={<CardDetailDrawer user={user} />} />
+            </Routes>
+          ) : null}
 
           <p className="mt-8 border-t border-slate-200 pt-4 text-center text-xs text-slate-500">
             Signed in as {user.displayName} ({user.email})

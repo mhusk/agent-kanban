@@ -99,7 +99,7 @@ These decisions resolve all implementation details beyond `docs/PRD.md`:
 - [x] **M8.2** — Inline quick-edit popovers (Status, Members, Tags, Due, Snooze), `Cmd+K` Command Palette & `?` Shortcuts Cheatsheet
 
 ### Milestone 9: Desktop Horizontally Scrollable Kanban Board (v1.1)
-- [ ] **M9.1** — Desktop `Board | List` mode (`>= 1024px` default Board), horizontally scrollable status + optional `Snoozed` columns, inline column Quick-Add & Card Detail slide-over drawer
+- [x] **M9.1** — Desktop `Board | List` mode (`>= 1024px` default Board), horizontally scrollable status + optional `Snoozed` columns, inline column Quick-Add & Card Detail slide-over drawer
 - [ ] **M9.2** — Cross-column Drag-and-Drop (multi-select, recurring-safe `Done` & `Snoozed` drops) + 2D Kanban keyboard navigation (`ArrowLeft`/`ArrowRight`, `[` / `]`)
 
 ### Milestone 10: v1.1 Docs, Full Regression & Live Walkthrough (v1.1)
@@ -1209,7 +1209,7 @@ pnpm hygiene:check
 
 ## Milestone 9: Desktop Horizontally Scrollable Kanban Board (v1.1)
 
-### - [ ] Step M9.1: Desktop `Board | List` mode, horizontally scrollable Kanban columns, inline column Quick-Add & Card Detail slide-over drawer
+### - [x] Step M9.1: Desktop `Board | List` mode, horizontally scrollable Kanban columns, inline column Quick-Add & Card Detail slide-over drawer
 
 **Goal:** Give desktop (`>= 1024px`) users a full-width horizontally scrollable Trello-style Kanban board while keeping mobile (`< 1024px`) strictly on the single-column PWA tabs.
 

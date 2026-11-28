@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { Card } from '@agent-kanban/shared';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, type Location } from 'react-router-dom';
 import {
   decideShortcut,
   isCheatsheetToggle,
@@ -40,6 +40,8 @@ export interface PopoverControls {
   closeCheatsheet: () => void;
   closePalette: () => void;
   closeQuickEdit: () => void;
+  drawerOpen: boolean;
+  closeDrawer: () => void;
 }
 
 interface ListCursorContextValue {
@@ -54,6 +56,7 @@ interface ListCursorContextValue {
   listSourceRef: MutableRefObject<MutableRefObject<ListRegistration> | null>;
   detailSourceRef: MutableRefObject<MutableRefObject<Card | null> | null>;
   focusedIdRef: MutableRefObject<string | null>;
+  openCardStateRef: MutableRefObject<{ backgroundLocation: Location } | null>;
 }
 
 const ListCursorContext = createContext<ListCursorContextValue | null>(null);
@@ -84,7 +87,10 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
     closeCheatsheet: () => undefined,
     closePalette: () => undefined,
     closeQuickEdit: () => undefined,
+    drawerOpen: false,
+    closeDrawer: () => undefined,
   });
+  const openCardStateRef = useRef<{ backgroundLocation: Location } | null>(null);
   const globalHandlerRef = useRef<(decision: ShortcutDecision) => void>(() => undefined);
   focusedIdRef.current = focusedCardId;
 
@@ -152,7 +158,8 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
         case 'open-card': {
           const cardId = focusedIdRef.current;
           if (cardId) {
-            navigate(`/cards/${cardId}`);
+            const state = openCardStateRef.current;
+            navigate(`/cards/${cardId}`, state ? { state } : undefined);
           }
           return;
         }
@@ -163,7 +170,8 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
               controls.quickAddOpen ||
               controls.cheatsheetOpen ||
               controls.paletteOpen ||
-              controls.quickEditOpen,
+              controls.quickEditOpen ||
+              controls.drawerOpen,
             selectedCount: list?.selectedIds.length ?? 0,
             focusedCardId: focusedIdRef.current,
           });
@@ -173,6 +181,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
               controls.closeCheatsheet();
               controls.closePalette();
               controls.closeQuickEdit();
+              controls.closeDrawer();
               return;
             case 'clear-selection':
               list?.clearSelection();
@@ -238,6 +247,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
       listSourceRef,
       detailSourceRef,
       focusedIdRef,
+      openCardStateRef,
     }),
     [attachDetail, attachList, detachDetail, detachList, focusedCardId, hoverCard],
   );

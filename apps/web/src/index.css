@@ -36,6 +36,21 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
+dialog.card-detail-drawer {
+  max-width: none;
+  border: 0;
+  padding: 0;
+  background: #f8fafc;
+}
+
+dialog.card-detail-drawer:modal {
+  width: min(36rem, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+}
+
 /* Desktop browsers get the shortcuts button. Phones keep the header to Sign out. */
 .desktop-shortcuts-button {
   display: none;

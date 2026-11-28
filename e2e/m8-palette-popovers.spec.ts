@@ -85,6 +85,9 @@ test.describe('M8.2 quick-edit popovers and command palette', () => {
     });
 
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.addInitScript(() => {
+      localStorage.setItem('agent-kanban:desktop-view', 'list');
+    });
     await page.goto('/');
     await page.getByRole('button', { name: /Sign in as Alex \(@alex\)/i }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();

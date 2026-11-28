@@ -73,6 +73,9 @@ async function createCardViaApi(token: string, body: Record<string, unknown>): P
 }
 
 async function signInAsAlex(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem('agent-kanban:desktop-view', 'list');
+  });
   await page.goto('/');
   await page.getByRole('button', { name: /Sign in as Alex \(@alex\)/i }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();

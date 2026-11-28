@@ -30,6 +30,9 @@ test.describe('M0.6 PWA shell, Hosting rewrites & Dev User Switcher', () => {
   test('signs in as Alex, signs out, signs in as Sam, and shows 403 for unallowlisted accounts', async ({
     page,
   }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('agent-kanban:desktop-view', 'list');
+    });
     await page.goto('/');
 
     // Unauthenticated sign-in screen with Dev User Switcher
