@@ -11,9 +11,9 @@ The Details description works like a Trello description. You see formatted text.
 ## Assumptions & Open Decisions
 
 - Confirmed: the field is formatted while typing. The saved value is markdown. A pasted Trello description renders as formatted text.
-- Confirmed: this lives on the description in the Details section. The formatting toolbar appears when that field is clicked and has focus. Title stays a plain input.
+- Confirmed: this lives on the description in the Details section. The formatting toolbar appears when that field is clicked and has focus. Title is edited at the top of the card, as defined in [`docs/features/card-detail-inline-edit.md`](card-detail-inline-edit.md).
 - Confirmed: first version covers bold, italic, strikethrough, headings, bullets, numbered lists, links, inline code, and fenced code. Raw HTML is shown as text. Markdown images do not load remote URLs; the alt text shows as text. A leading `[ ]` or `[x]` stays text inside a bullet and does not become a checklist.
-- Confirmed: phones do not get a toolbar or shortcut hints. The formatted field still renders there, and typing shortcuts such as `*` then Space still apply, because they add no chrome. Viewport cutoff for the toolbar is `768px` and up.
+- Confirmed: phones do not get a formatting toolbar or formatting shortcut hints. The formatted field still renders there, and typing shortcuts such as `*` then Space still apply, because they add no chrome. Viewport cutoff for the toolbar is `768px` and up. The save hint is defined by the inline-edit plan and shows while the editor is open.
 - Confirmed: search matches the words inside the markdown. `**filter**` matches a search for `filter`.
 - New card keeps its plain textarea. Markdown typed or pasted there is stored as-is and renders after the card is opened.
 - Comments stay plain text.
@@ -22,7 +22,7 @@ The Details description works like a Trello description. You see formatted text.
 - Desktop toolbar, shown only while the description is focused: Bold, Italic, Strikethrough, Heading, Bulleted list, Numbered list, Link, Code. Buttons use accessible names. Link asks for an `http` or `https` URL. Any other scheme is dropped.
 - Keyboard while the description is focused: Command/Control+B bold, Command/Control+I italic, Command/Control+Shift+S strikethrough, Command/Control+K link. Command/Control+K is handled by the editor so a later command palette does not take it. The editor is a `contenteditable`, which the M8 shortcut rules already ignore.
 - Line-start typing, then Space: `*`, `-`, or `+` becomes a bullet; `1.` becomes a numbered list; `#` through `###` become headings. The same marks typed mid-sentence stay characters. `**text**`, `*text*`, `_text_`, `~~text~~`, and `` `text` `` format as you close them.
-- A click on the formatted description enters edit mode. A click on a link in the resting view follows the link. Blurring the field returns to the resting view and leaves the Details form dirty until Save. Toolbar clicks keep focus in the editor.
+- A click on the formatted description enters edit mode. A click on a link in the resting view follows the link. Saving and discarding follow [`docs/features/card-detail-inline-edit.md`](card-detail-inline-edit.md): Command/Control+Return saves and returns to the display, and Escape or a click outside discards. The save hint from that plan stays visible while editing at every width. Toolbar clicks keep focus in the editor, so they are not a click outside.
 - Empty description shows the placeholder `Add a description…`.
 - Editor library: TipTap (`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-link`, `@tiptap/markdown`). Paste of plain text is parsed as markdown. StarterKit input rules and Mod-key bindings cover the shortcuts above. Link is limited to `http` and `https`.
 

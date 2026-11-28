@@ -115,7 +115,8 @@ Not milestone steps. The plan for each idea lives in `docs/features/`. This file
 - [`docs/features/trello-json-card-import.md`](features/trello-json-card-import.md) — paste one Trello card Export JSON into New card. Copies title, description, tags, due date, Trello link, checklists, and status from the list name.
 - [`docs/features/readable-schedule-cadence.md`](features/readable-schedule-cadence.md) — specified. The Schedule tab shows the same cadence sentences as the card editor. The API `cadence` field stays the raw rule.
 - [`docs/features/blocked-follow-up.md`](features/blocked-follow-up.md) — draft. A blocked card can store one follow-up datetime. When it arrives, `scanDueCards` moves the card to To-Do and emits `card.follow_up_due`.
-- [`docs/features/markdown-description.md`](features/markdown-description.md) — draft. Card Detail description renders markdown. Pasted markdown formats in place. Command+B bolds, and `*` then Space starts a bullet. The toolbar shows when the field is focused at 768px and up. Phones render the same markdown with no toolbar. The stored value stays a string.
+- [`docs/features/markdown-description.md`](features/markdown-description.md) — draft. Card Detail description renders markdown. Pasted markdown formats in place. Command+B bolds, and `*` then Space starts a bullet. The toolbar shows when the field is focused at 768px and up. Phones render the same markdown with no toolbar. The stored value stays a string. Save and discard follow the inline-edit plan.
+- [`docs/features/card-detail-inline-edit.md`](features/card-detail-inline-edit.md) — draft. Card Detail title and description show as text until clicked. Command+Return (Control+Return on other keyboards) saves and returns to that text. Escape or a click outside discards. Tags, people, due date, and repeat each save from their own section. The comment box posts with the same shortcut.
 
 ---
 
