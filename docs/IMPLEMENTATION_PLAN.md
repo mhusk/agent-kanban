@@ -114,6 +114,7 @@ Not milestone steps. The plan for each idea lives in `docs/features/`. This file
 
 - [`docs/features/trello-json-card-import.md`](features/trello-json-card-import.md) — paste one Trello card Export JSON into New card. Copies title, description, tags, due date, Trello link, checklists, and status from the list name.
 - [`docs/features/readable-schedule-cadence.md`](features/readable-schedule-cadence.md) — specified. The Schedule tab shows the same cadence sentences as the card editor. The API `cadence` field stays the raw rule.
+- [`docs/features/blocked-follow-up.md`](features/blocked-follow-up.md) — draft. A blocked card can store one follow-up datetime. When it arrives, `scanDueCards` moves the card to To-Do and emits `card.follow_up_due`.
 
 ---
 
