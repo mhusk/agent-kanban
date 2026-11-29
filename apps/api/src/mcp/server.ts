@@ -253,10 +253,13 @@ export function createMcpServer(
   server.registerTool(
     'get_card_by_trello',
     {
-      description: 'Resolve a legacy Trello card URL or shortLink among visible cards.',
+      description:
+        'Resolve a legacy Trello card URL or shortLink among visible cards (accepts `url` or `trelloUrl`, `shortLink` or `trelloShortLink`).',
       inputSchema: {
         url: z.string().optional(),
         shortLink: z.string().optional(),
+        trelloUrl: z.string().optional(),
+        trelloShortLink: z.string().optional(),
       },
     },
     async (args) => invokeTool(() => getCardByTrelloHandler(agentAuth(), args)),
@@ -266,9 +269,11 @@ export function createMcpServer(
   server.registerTool(
     'search_cards',
     {
-      description: 'Full-text token search across card titles, descriptions, and checklist items.',
+      description:
+        'Full-text token search across card titles, descriptions, and checklist items (accepts `q` or `query`).',
       inputSchema: {
-        q: z.string().trim().min(1),
+        q: z.string().trim().min(1).optional(),
+        query: z.string().trim().min(1).optional(),
         archived: z.enum(['true', 'false', 'all']).optional(),
       },
     },

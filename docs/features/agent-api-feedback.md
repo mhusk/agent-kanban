@@ -131,8 +131,8 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] `get_card_by_trello` accepts `trelloUrl` and `trelloShortLink` in addition to `url` and `shortLink`.
-- [ ] `search_cards` accepts `q` and `query`, and the published schema lists both.
+- [x] `get_card_by_trello` accepts `trelloUrl` and `trelloShortLink` in addition to `url` and `shortLink`.
+- [x] `search_cards` accepts `q` and `query`, and the published schema lists both.
 
 **Validation Gate 8:**
 

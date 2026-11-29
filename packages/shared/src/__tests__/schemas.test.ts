@@ -28,6 +28,7 @@ import {
   RecurrenceSchema,
   RenameTagInputSchema,
   RescoreCardInputSchema,
+  SearchCardsQuerySchema,
   SubscriptionFiltersSchema,
   normalizeTag,
   normalizeTags,
@@ -220,6 +221,15 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
       }).links,
     ).toEqual([{ url: 'https://example.test/doc', label: 'Ref' }]);
     expect(UpdateCardInputSchema.safeParse({ prioriyScore: 50 }).success).toBe(false);
+
+    expect(SearchCardsQuerySchema.parse({ q: 'hvac' })).toEqual({ q: 'hvac', archived: 'false' });
+    expect(SearchCardsQuerySchema.parse({ query: 'hvac' })).toEqual({
+      q: 'hvac',
+      archived: 'false',
+    });
+    expect(SearchCardsQuerySchema.parse({ q: 'hvac', query: 'hvac' }).q).toBe('hvac');
+    expect(SearchCardsQuerySchema.safeParse({ q: 'hvac', query: 'plumbing' }).success).toBe(false);
+    expect(SearchCardsQuerySchema.safeParse({}).success).toBe(false);
 
     const statusChange = ChangeCardStatusInputSchema.parse({
       status: 'doing',

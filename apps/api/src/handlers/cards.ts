@@ -407,18 +407,47 @@ const ListRecurringCardsQuerySchema = z.object({
   horizonDays: z.coerce.number().int().min(1).max(366).optional().default(60),
 });
 
-const TrelloLookupQuerySchema = z.object({
-  url: z
-    .string()
-    .trim()
-    .transform((v) => (v.length > 0 ? v : undefined))
-    .optional(),
-  shortLink: z
-    .string()
-    .trim()
-    .transform((v) => (v.length > 0 ? v : undefined))
-    .optional(),
-});
+const optionalNonEmptyString = z
+  .string()
+  .trim()
+  .transform((v) => (v.length > 0 ? v : undefined))
+  .optional();
+
+const TrelloLookupQuerySchema = z
+  .object({
+    url: optionalNonEmptyString,
+    shortLink: optionalNonEmptyString,
+    trelloUrl: optionalNonEmptyString,
+    trelloShortLink: optionalNonEmptyString,
+  })
+  .superRefine((val, ctx) => {
+    if (
+      val.url !== undefined &&
+      val.trelloUrl !== undefined &&
+      normalizeUrlForComparison(val.url) !== normalizeUrlForComparison(val.trelloUrl)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: '"url" and "trelloUrl" cannot have different values',
+        path: ['trelloUrl'],
+      });
+    }
+    if (
+      val.shortLink !== undefined &&
+      val.trelloShortLink !== undefined &&
+      val.shortLink !== val.trelloShortLink
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: '"shortLink" and "trelloShortLink" cannot have different values',
+        path: ['trelloShortLink'],
+      });
+    }
+  })
+  .transform((val) => ({
+    url: val.url ?? val.trelloUrl,
+    shortLink: val.shortLink ?? val.trelloShortLink,
+  }));
 
 const ActivityPaginationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(50),
@@ -796,7 +825,7 @@ export async function getCardByTrelloHandler(
     throw new AppError(
       400,
       'VALIDATION_ERROR',
-      'Either "url" or "shortLink" query parameter is required',
+      'One of "url", "trelloUrl", "shortLink", or "trelloShortLink" is required',
     );
   }
 

@@ -647,6 +647,60 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       'UNKNOWN_USER',
     );
 
+    // Phase 8: tool schemas publish aliases and handlers resolve trelloUrl/trelloShortLink and query
+    const listedTools = await samClient.listTools();
+    const searchTool = listedTools.tools.find((t) => t.name === 'search_cards');
+    const searchProps = Object.keys(
+      (searchTool?.inputSchema as { properties?: Record<string, unknown> })?.properties ?? {},
+    );
+    expect(searchProps).toEqual(expect.arrayContaining(['q', 'query', 'archived']));
+    const searchRequired = (searchTool?.inputSchema as { required?: string[] })?.required ?? [];
+    expect(searchRequired).not.toContain('q');
+
+    const trelloTool = listedTools.tools.find((t) => t.name === 'get_card_by_trello');
+    const trelloProps = Object.keys(
+      (trelloTool?.inputSchema as { properties?: Record<string, unknown> })?.properties ?? {},
+    );
+    expect(trelloProps).toEqual(
+      expect.arrayContaining(['url', 'shortLink', 'trelloUrl', 'trelloShortLink']),
+    );
+
+    const byShortLink = parseToolText<{ card: Card }>(
+      await samClient.callTool({
+        name: 'get_card_by_trello',
+        arguments: { shortLink: 'UnIqT01' },
+      }),
+    ).card;
+    const byTrelloShortLink = parseToolText<{ card: Card }>(
+      await samClient.callTool({
+        name: 'get_card_by_trello',
+        arguments: { trelloShortLink: 'UnIqT01' },
+      }),
+    ).card;
+    const byTrelloUrl = parseToolText<{ card: Card }>(
+      await samClient.callTool({
+        name: 'get_card_by_trello',
+        arguments: { trelloUrl: 'https://trello.com/c/UnIqT01/any-slug' },
+      }),
+    ).card;
+    expect(byTrelloShortLink.id).toBe(byShortLink.id);
+    expect(byTrelloUrl.id).toBe(byShortLink.id);
+
+    const searchByQ = parseToolText<{ cards: Card[] }>(
+      await samClient.callTool({
+        name: 'search_cards',
+        arguments: { q: 'Blood Pressure' },
+      }),
+    ).cards;
+    const searchByQuery = parseToolText<{ cards: Card[] }>(
+      await samClient.callTool({
+        name: 'search_cards',
+        arguments: { query: 'Blood Pressure' },
+      }),
+    ).cards;
+    expect(searchByQuery.map((c) => c.id)).toEqual(searchByQ.map((c) => c.id));
+    expect(searchByQuery.length).toBeGreaterThanOrEqual(1);
+
     await samClient.close();
   });
 });

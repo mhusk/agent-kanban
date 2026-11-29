@@ -238,10 +238,32 @@ export const CardMutationMetaInputSchema = z.object({
 });
 export type CardMutationMetaInput = z.infer<typeof CardMutationMetaInputSchema>;
 
-export const SearchCardsQuerySchema = z.object({
-  q: z.string().trim().min(1).max(500),
-  archived: z.enum(['true', 'false', 'all']).optional().default('false'),
-});
+export const SearchCardsQuerySchema = z
+  .object({
+    q: z.string().trim().min(1).max(500).optional(),
+    query: z.string().trim().min(1).max(500).optional(),
+    archived: z.enum(['true', 'false', 'all']).optional().default('false'),
+  })
+  .superRefine((val, ctx) => {
+    if (val.q === undefined && val.query === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Either "q" or "query" search parameter is required',
+        path: ['q'],
+      });
+    }
+    if (val.q !== undefined && val.query !== undefined && val.q !== val.query) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: '"q" and "query" cannot have different values',
+        path: ['query'],
+      });
+    }
+  })
+  .transform((val) => ({
+    q: (val.q ?? val.query)!,
+    archived: val.archived,
+  }));
 export type SearchCardsQuery = z.infer<typeof SearchCardsQuerySchema>;
 
 export const CreateCardInputSchema = z.object({
