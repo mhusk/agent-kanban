@@ -350,7 +350,8 @@ export function createMcpServer(
   server.registerTool(
     'create_card',
     {
-      description: 'Create a new card.',
+      description:
+        'Create a new card. When importing or referencing a Trello item, first search with `search_cards` and check `get_card_by_trello`; if a matching card exists, update or link it instead of creating a duplicate (duplicate `trelloShortLink` creates are rejected with the existing cardId).',
       inputSchema: {
         title: z.string().trim().min(1).max(300),
         description: z.string().max(20000).optional(),

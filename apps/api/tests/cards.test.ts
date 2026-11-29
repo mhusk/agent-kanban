@@ -424,6 +424,47 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
     );
     expect(byShortLink.status).toBe(200);
     expect(byShortLink.data.card.id).toBe(card.id);
+
+    // Duplicate trelloShortLink or equivalent trelloUrl is rejected with 409 naming existingCardId
+    const dupByShortLink = await apiRequest<{
+      error: { code: string; message: string; details?: { existingCardId?: string } };
+    }>('/api/cards', {
+      method: 'POST',
+      token: samToken,
+      body: {
+        title: 'Duplicate by shortLink',
+        trelloShortLink: 'TrElLo99',
+      },
+    });
+    expect(dupByShortLink.status).toBe(409);
+    expect(dupByShortLink.data.error.code).toBe('DUPLICATE_TRELLO_CARD');
+    expect(dupByShortLink.data.error.message).toContain(card.id);
+    expect(dupByShortLink.data.error.details?.existingCardId).toBe(card.id);
+
+    const dupByUrl = await apiRequest<{
+      error: { code: string; message: string; details?: { existingCardId?: string } };
+    }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Duplicate by URL',
+        trelloUrl: 'https://trello.com/c/TrElLo99/different-slug',
+      },
+    });
+    expect(dupByUrl.status).toBe(409);
+    expect(dupByUrl.data.error.code).toBe('DUPLICATE_TRELLO_CARD');
+    expect(dupByUrl.data.error.details?.existingCardId).toBe(card.id);
+
+    // Visibility isolation: Sam can create a card with Priv1234 (Alex's private card) without leaking Alex's ID
+    const samPrivateSameLink = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: samToken,
+      body: {
+        title: 'Sam independent card for Priv1234',
+        trelloShortLink: 'Priv1234',
+      },
+    });
+    expect(samPrivateSameLink.status).toBe(201);
   });
 
   it('logs accurate activity diffs/notes across status, archive/unarchive, and paginates card & global activity', async () => {

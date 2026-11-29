@@ -498,6 +498,43 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(fullCard.description).toBe(longDesc);
     expect('searchTokens' in fullCard).toBe(false);
 
+    // Phase 4: duplicate trelloShortLink via MCP create_card fails and names existingCardId without adding a second card
+    const existingTrelloCard = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Unique Trello card',
+        trelloShortLink: 'UnIqT01',
+        assignedUserIds: ['user-sam'],
+      },
+    });
+    expect((existingTrelloCard as { isError?: boolean }).isError).not.toBe(true);
+    const existingId = parseToolText<{ id: string }>(existingTrelloCard).id;
+
+    const dupCreate = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Duplicate Trello card',
+        trelloUrl: 'https://trello.com/c/UnIqT01/duplicate-slug',
+        assignedUserIds: ['user-sam'],
+      },
+    });
+    expect((dupCreate as { isError?: boolean }).isError).toBe(true);
+    const dupErr = parseToolText<{
+      error: { code: string; message: string; details?: { existingCardId?: string } };
+    }>(dupCreate);
+    expect(dupErr.error.code).toBe('DUPLICATE_TRELLO_CARD');
+    expect(dupErr.error.message).toContain(existingId);
+    expect(dupErr.error.details?.existingCardId).toBe(existingId);
+
+    const searchAfterDup = await samClient.callTool({
+      name: 'search_cards',
+      arguments: { q: 'Trello card' },
+    });
+    const searchHits = parseToolText<{ cards: Card[] }>(searchAfterDup).cards.filter(
+      (c) => c.trelloShortLink === 'UnIqT01',
+    );
+    expect(searchHits).toHaveLength(1);
+
     await samClient.close();
   });
 });

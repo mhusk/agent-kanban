@@ -76,9 +76,9 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] Before insert, look up `trelloShortLink`. If a card already has it, reject the create and return that card's id.
-- [ ] Document the agent order: search Agent-Kanban, call `get_card_by_trello`, then update or link. Do not add a second card.
-- [ ] Do not delete or merge the air-sensor pair already on the board. That is a data cleanup for Michael.
+- [x] Before insert, look up `trelloShortLink`. If a card already has it, reject the create and return that card's id.
+- [x] Document the agent order: search Agent-Kanban, call `get_card_by_trello`, then update or link. Do not add a second card.
+- [x] Do not delete or merge the air-sensor pair already on the board. That is a data cleanup for Michael.
 
 **Validation Gate 4:**
 

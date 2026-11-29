@@ -107,6 +107,17 @@ export function extractTrelloShortLink(url: string | null | undefined): string |
   return match?.[1] ?? null;
 }
 
+export function resolveNormalizedTrelloShortLink(
+  trelloUrl: string | null | undefined,
+  trelloShortLink: string | null | undefined,
+): string | null {
+  const fromShortLink = trelloShortLink?.trim();
+  if (fromShortLink) {
+    return extractTrelloShortLink(fromShortLink) ?? fromShortLink;
+  }
+  return extractTrelloShortLink(trelloUrl);
+}
+
 function normalizeUrlForComparison(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
@@ -460,7 +471,40 @@ export async function createCardHandler(
       }));
 
       const trelloUrl = input.trelloUrl ?? null;
-      const trelloShortLink = input.trelloShortLink ?? extractTrelloShortLink(trelloUrl);
+      const trelloShortLink = resolveNormalizedTrelloShortLink(trelloUrl, input.trelloShortLink);
+
+      if (trelloShortLink !== null) {
+        const visibleSnap = await tx.get(
+          db.collection('cards').where('visibleToUserIds', 'array-contains', auth.ownerUserId),
+        );
+        const duplicateMatches = visibleSnap.docs
+          .map((doc) => parseStoredCard(doc.id, doc.data()))
+          .filter((candidate) => {
+            const candidateShortLink =
+              candidate.trelloShortLink ?? extractTrelloShortLink(candidate.trelloUrl);
+            return candidateShortLink === trelloShortLink;
+          });
+        if (duplicateMatches.length > 0) {
+          duplicateMatches.sort((a, b) => {
+            if (a.archived !== b.archived) {
+              return a.archived ? 1 : -1;
+            }
+            return compareUpdatedDesc(a, b);
+          });
+          const existing = duplicateMatches[0]!;
+          throw new AppError(
+            409,
+            'DUPLICATE_TRELLO_CARD',
+            `A card already exists for Trello shortLink "${trelloShortLink}" (existing cardId: ${existing.id})`,
+            {
+              existingCardId: existing.id,
+              trelloShortLink,
+              cardUrl: buildCardUrl(existing.id, options.publicOrigin),
+            },
+          );
+        }
+      }
+
       const searchTokens = buildSearchTokens({
         title: input.title,
         description: input.description,
