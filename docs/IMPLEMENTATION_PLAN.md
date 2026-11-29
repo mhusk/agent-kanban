@@ -12,7 +12,6 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 | Feature | Status | Summary |
 | :--- | :--- | :--- |
-| [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`blocked-follow-up.md`](features/blocked-follow-up.md) | Draft | Optional `followUpAt` datetime on blocked cards; `scanDueCards` returns the card to To-Do and emits `card.follow_up_due` when due. |
 | [`card-detail-inline-edit.md`](features/card-detail-inline-edit.md) | Draft | Click-to-edit Card Detail title and description (`Cmd/Ctrl+Return` saves, `Esc`/click-outside discards), per-section metadata saves, and keyboard comment submit. |
 | [`markdown-description.md`](features/markdown-description.md) | Draft | Render markdown in Card Detail description with paste formatting, `Cmd/Ctrl+B`, `* ` bullets, and a desktop focus toolbar while storing raw markdown. |
@@ -20,6 +19,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`comment-at-agent.md`](features/comment-at-agent.md) | Draft | Address user-owned agent connections via `@handle` in card comments with matching `card.commented` webhook filters. |
 | [`ios-home-screen-push.md`](features/ios-home-screen-push.md) | Draft | Home Screen web push notifications and unread-count icon badge for due, overdue, unsnooze, and `@mention` alerts. |
 | [`card-drag-reordering.md`](features/card-drag-reordering.md) | Draft | Animated desktop Kanban drag-and-drop (`@dnd-kit` lifted hover preview and live card-parting), persisted manual `sortOrder` in To-Do, Doing, and Blocked, and `Shift+↑/↓` keyboard reordering. |
+| [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 
 ---
 
