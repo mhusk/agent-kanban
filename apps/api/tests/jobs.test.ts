@@ -1,3 +1,4 @@
+import http from 'node:http';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -446,5 +447,87 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
     });
     expect(noBackupSummary.archivedCount).toBe(0);
     expect(noBackupSummary.backupOutputUri).toBeNull();
+  });
+
+  it('emits one card.check_back_due webhook when checkBackAt arrives without changing card status', async () => {
+    const received: Array<{ type: string; cardId: string; payload: Record<string, unknown> }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          type: string;
+          cardId: string;
+          payload: Record<string, unknown>;
+        };
+        received.push(parsed);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed to bind local check-back webhook server');
+    }
+
+    try {
+      const subRes = await apiRequest('/api/subscriptions', {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          webhookUrl: `http://127.0.0.1:${addr.port}/check-back`,
+          authType: 'bearer',
+          secret: 'check-back-secret-test-value-1234',
+          filters: { eventTypes: ['card.check_back_due'] },
+        },
+      });
+      expect(subRes.status).toBe(201);
+
+      const blockedRes = await apiRequest<{ card: Card }>('/api/cards', {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Order replacement fridge seal',
+          status: 'blocked',
+          waitingOn: 'Appliance parts vendor',
+          checkBackAt: '2026-11-19T14:00:00.000Z',
+        },
+      });
+      expect(blockedRes.status).toBe(201);
+      const blockedId = blockedRes.data.card.id;
+
+      const scanNow = new Date('2026-11-20T15:00:00.000Z');
+      const firstRun = await runDueScanner(scanNow, 'America/Detroit', { db });
+      expect(firstRun.checkBackDueEmitted).toBe(1);
+
+      const secondRun = await runDueScanner(scanNow, 'America/Detroit', { db });
+      expect(secondRun.checkBackDueEmitted).toBe(0);
+
+      const deadline = Date.now() + 5000;
+      while (received.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 250));
+      expect(received).toHaveLength(1);
+      expect(received[0]!.type).toBe('card.check_back_due');
+      expect(received[0]!.cardId).toBe(blockedId);
+      expect(received[0]!.payload.waitingOn).toBe('Appliance parts vendor');
+      expect(received[0]!.payload.checkBackAt).toBe('2026-11-19T14:00:00.000Z');
+      expect(received[0]!.payload.timezone).toBe('America/Detroit');
+
+      const afterCard = await apiRequest<{ card: Card }>(`/api/cards/${blockedId}`, {
+        token: alexToken,
+      });
+      expect(afterCard.data.card.status).toBe('blocked');
+      expect(afterCard.data.card.waitingOn).toBe('Appliance parts vendor');
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
   });
 });

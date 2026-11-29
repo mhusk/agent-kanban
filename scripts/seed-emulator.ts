@@ -85,6 +85,9 @@ export function buildSeedCards(now: Date = new Date()): Card[] {
       pinned: false,
       deferUntil: null,
       lastCompletedAt: null,
+      waitingOn: null,
+      checkBackAt: null,
+      checkBackNotifiedAt: null,
     },
     {
       id: 'card-seed-2',
@@ -131,6 +134,9 @@ export function buildSeedCards(now: Date = new Date()): Card[] {
       pinned: false,
       deferUntil: null,
       lastCompletedAt: null,
+      waitingOn: null,
+      checkBackAt: null,
+      checkBackNotifiedAt: null,
     },
     {
       id: 'card-seed-3',
@@ -164,6 +170,9 @@ export function buildSeedCards(now: Date = new Date()): Card[] {
       pinned: false,
       deferUntil: null,
       lastCompletedAt: null,
+      waitingOn: null,
+      checkBackAt: null,
+      checkBackNotifiedAt: null,
     },
     {
       id: 'card-seed-4',
@@ -204,6 +213,9 @@ export function buildSeedCards(now: Date = new Date()): Card[] {
       pinned: false,
       deferUntil: null,
       lastCompletedAt: null,
+      waitingOn: null,
+      checkBackAt: null,
+      checkBackNotifiedAt: null,
     },
     {
       id: 'card-seed-5',
@@ -237,6 +249,9 @@ export function buildSeedCards(now: Date = new Date()): Card[] {
       pinned: false,
       deferUntil: null,
       lastCompletedAt: null,
+      waitingOn: null,
+      checkBackAt: null,
+      checkBackNotifiedAt: null,
     },
     {
       id: 'card-seed-6',
@@ -270,6 +285,9 @@ export function buildSeedCards(now: Date = new Date()): Card[] {
       pinned: false,
       deferUntil: null,
       lastCompletedAt: null,
+      waitingOn: null,
+      checkBackAt: null,
+      checkBackNotifiedAt: null,
     },
   ];
 

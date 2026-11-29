@@ -231,6 +231,16 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(SearchCardsQuerySchema.safeParse({ q: 'hvac', query: 'plumbing' }).success).toBe(false);
     expect(SearchCardsQuerySchema.safeParse({}).success).toBe(false);
 
+    const waitingCreated = CreateCardInputSchema.parse({
+      title: 'Waiting on clinic',
+      status: 'blocked',
+      waitingOn: '  Clinic callback  ',
+      checkBackAt: '2026-12-01',
+    });
+    expect(waitingCreated.waitingOn).toBe('Clinic callback');
+    expect(waitingCreated.checkBackAt).toBe('2026-12-01');
+    expect(UpdateCardInputSchema.parse({ waitingOn: '   ' }).waitingOn).toBeNull();
+
     const statusChange = ChangeCardStatusInputSchema.parse({
       status: 'doing',
       ifUpdatedAt: NOW,
@@ -805,6 +815,7 @@ describe('Agent connection, Subscription & Event schemas', () => {
       'card.due_soon',
       'card.overdue',
       'card.unsnoozed',
+      'card.check_back_due',
       'card.rescore_requested',
       'cards.bulk_updated',
     ]) {

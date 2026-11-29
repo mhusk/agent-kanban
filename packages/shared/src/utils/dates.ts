@@ -156,6 +156,38 @@ export function extractDueCalendarDate(due: string, dueHasTime: boolean, tz: str
 }
 
 /**
+ * Resolves a check-back input into a UTC ISO timestamp. Date-only `YYYY-MM-DD`
+ * values resolve to 09:00:00 local time in `tz`.
+ */
+export function resolveCheckBackAtIso(raw: string | null, tz: string): string | null {
+  assertValidTimezone(tz);
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (isIsoDateOnly(trimmed)) {
+    const [yearStr, monthStr, dayStr] = trimmed.split('-');
+    const localMorning = DateTime.fromObject(
+      {
+        year: Number(yearStr),
+        month: Number(monthStr),
+        day: Number(dayStr),
+        hour: 9,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+      },
+      { zone: tz },
+    );
+    if (!localMorning.isValid) {
+      throw new Error(`Unable to resolve checkBackAt date in timezone ${tz}: ${raw}`);
+    }
+    return localMorning.toUTC().toISO();
+  }
+  return trimmed;
+}
+
+/**
  * A card is deferred while `deferUntil` is set and strictly after `now`.
  * An elapsed or exact wake-up instant is not deferred.
  */

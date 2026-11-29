@@ -330,6 +330,10 @@ function formatUpdatedFieldDiff(
       return `Priority reason: ${from ? `"${String(from)}"` : 'None'} → ${to ? `"${String(to)}"` : 'None'}`;
     case 'recurrence':
       return `Recurrence: ${formatRecurrenceValue(from)} → ${formatRecurrenceValue(to)}`;
+    case 'waitingOn':
+      return `Waiting on: ${from ? `"${String(from)}"` : 'None'} → ${to ? `"${String(to)}"` : 'None'}`;
+    case 'checkBackAt':
+      return `Check back: ${formatDueValue(from)} → ${formatDueValue(to)}`;
     case 'archived':
       return `Archived: ${formatBoolValue(from)} → ${formatBoolValue(to)}`;
     default:

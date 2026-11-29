@@ -16,6 +16,7 @@ import {
   SmartQueryTypeSchema,
   SubscriptionFiltersSchema,
   UpdateLinkAttachmentInputSchema,
+  WaitingOnInputSchema,
   WebhookAuthTypeSchema,
 } from '@agent-kanban/shared';
 import { z } from 'zod';
@@ -395,6 +396,8 @@ export function createMcpServer(
         recurrence: RecurrenceSchema.nullable().optional(),
         pinned: z.boolean().optional(),
         deferUntil: IsoDateTimeSchema.nullable().optional(),
+        waitingOn: WaitingOnInputSchema.optional(),
+        checkBackAt: CardDueSchema.nullable().optional(),
         links: z
           .array(z.object({ url: z.string().url(), label: z.string().optional() }))
           .optional(),
@@ -411,6 +414,7 @@ export function createMcpServer(
         const res = await createCardHandler(agentAuth(agentName), body, {
           idempotencyKey,
           publicOrigin: options.publicOrigin,
+          householdTimezone: options.householdTimezone,
         });
         return { ...res.body, replayed: res.replayed };
       }),
@@ -439,6 +443,8 @@ export function createMcpServer(
           recurrence: RecurrenceSchema.nullable().optional(),
           pinned: z.boolean().optional(),
           deferUntil: IsoDateTimeSchema.nullable().optional(),
+          waitingOn: WaitingOnInputSchema.optional(),
+          checkBackAt: CardDueSchema.nullable().optional(),
           archived: z.boolean().optional(),
           links: z.array(UpdateLinkAttachmentInputSchema).optional(),
           trelloUrl: z.string().url().nullable().optional(),
@@ -450,7 +456,11 @@ export function createMcpServer(
         .strict(),
     },
     async ({ cardId, agentName, ...body }) =>
-      invokeTool(() => updateCardHandler(agentAuth(agentName), cardId, body)),
+      invokeTool(() =>
+        updateCardHandler(agentAuth(agentName), cardId, body, {
+          householdTimezone: options.householdTimezone,
+        }),
+      ),
   );
 
   // 10. change_card_status

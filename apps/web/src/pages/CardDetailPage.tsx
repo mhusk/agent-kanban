@@ -258,6 +258,8 @@ export function CardDetailPage({ user }: { user: User }) {
   const [dueInput, setDueInput] = useState('');
   const [dueFirm, setDueFirm] = useState(false);
   const [dueHasTime, setDueHasTime] = useState(false);
+  const [waitingOnInput, setWaitingOnInput] = useState('');
+  const [checkBackInput, setCheckBackInput] = useState('');
   const [recurrenceForm, setRecurrenceForm] = useState<RecurrenceFormState>(() =>
     createDefaultRecurrenceFormState(new Date().getDay()),
   );
@@ -285,6 +287,8 @@ export function CardDetailPage({ user }: { user: User }) {
     setDueHasTime(card.dueHasTime);
     setDueFirm(card.dueFirm);
     setDueInput(toDueInputValue(card.due, card.dueHasTime));
+    setWaitingOnInput(card.waitingOn ?? '');
+    setCheckBackInput(toDueInputValue(card.checkBackAt, true));
     setRecurrenceForm(recurrenceToFormState(card.recurrence, new Date().getDay()));
   }, [card]);
 
@@ -435,6 +439,7 @@ export function CardDetailPage({ user }: { user: User }) {
       }
 
       const due = fromDueInputValue(dueInput, dueHasTime);
+      const checkBackAt = fromDueInputValue(checkBackInput, true);
       if (parseLeadDaysInput(recurrenceForm.leadDaysInput) === 'invalid') {
         throw new Error('Reappear days must be a whole number from 0 to 365');
       }
@@ -449,6 +454,8 @@ export function CardDetailPage({ user }: { user: User }) {
         due,
         dueFirm: due ? dueFirm : false,
         dueHasTime: due ? dueHasTime : false,
+        waitingOn: waitingOnInput.trim() || null,
+        checkBackAt,
         recurrence,
         ifUpdatedAt: card.updatedAt,
       });
@@ -949,6 +956,52 @@ export function CardDetailPage({ user }: { user: User }) {
               />
               Include time
             </label>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="detail-waiting-on"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Waiting on
+            </label>
+            <input
+              id="detail-waiting-on"
+              type="text"
+              maxLength={200}
+              placeholder="e.g. Clinic callback, parts delivery"
+              value={waitingOnInput}
+              onChange={(event) => setWaitingOnInput(event.target.value)}
+              className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="detail-check-back"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Check back
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                id="detail-check-back"
+                type="datetime-local"
+                value={checkBackInput}
+                onChange={(event) => setCheckBackInput(event.target.value)}
+                className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              />
+              {checkBackInput ? (
+                <button
+                  type="button"
+                  onClick={() => setCheckBackInput('')}
+                  className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
 

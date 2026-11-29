@@ -66,9 +66,11 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
       try {
         const auth = requireReqAuth(req);
         const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+        const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
         const result = await createCardHandler(auth, req.body, {
           idempotencyKey,
           publicOrigin: resolvePublicOrigin(req),
+          householdTimezone,
         });
         if (result.replayed) {
           res.setHeader('X-Idempotent-Replay', 'true');
@@ -240,7 +242,10 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     void (async () => {
       try {
         const auth = requireReqAuth(req);
-        const result = await updateCardHandler(auth, req.params.id, req.body);
+        const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+        const result = await updateCardHandler(auth, req.params.id, req.body, {
+          householdTimezone,
+        });
         res.status(200).json(result);
       } catch (error) {
         next(error);

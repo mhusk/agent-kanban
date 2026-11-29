@@ -144,9 +144,9 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] Add `waitingOn` and `checkBackAt` to the card model, MCP create/update, and the card detail UI.
-- [ ] Fire the existing webhook channel when `checkBackAt` arrives, with a distinct event name recorded in the webhook docs.
-- [ ] Leave each checklist item as one step. Do not overload a checklist line to mean both the wait and the next action.
+- [x] Add `waitingOn` and `checkBackAt` to the card model, MCP create/update, and the card detail UI.
+- [x] Fire the existing webhook channel when `checkBackAt` arrives, with a distinct event name recorded in the webhook docs.
+- [x] Leave each checklist item as one step. Do not overload a checklist line to mean both the wait and the next action.
 
 **Validation Gate 9:**
 

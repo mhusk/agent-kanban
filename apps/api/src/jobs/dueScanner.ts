@@ -26,6 +26,7 @@ export interface DueScannerResult {
   dueSoonEmitted: number;
   overdueEmitted: number;
   unsnoozedEmitted: number;
+  checkBackDueEmitted: number;
 }
 
 function parseStoredCard(id: string, rawData: Record<string, unknown>): Card {
@@ -154,6 +155,57 @@ async function wakeDeferredCard(params: {
 }
 
 /**
+ * Emits `card.check_back_due` once per `checkBackAt` value when the check-back time
+ * has arrived, without modifying the card's status.
+ */
+async function emitCheckBackDueOnce(params: {
+  db: Firestore;
+  cardId: string;
+  nowIso: string;
+  timezone: string;
+}): Promise<boolean> {
+  const cardRef = params.db.collection('cards').doc(params.cardId);
+
+  return params.db.runTransaction(async (tx) => {
+    const snap = await tx.get(cardRef);
+    if (!snap.exists) {
+      return false;
+    }
+
+    const latest = parseStoredCard(snap.id, snap.data() ?? {});
+    if (
+      latest.archived ||
+      latest.status === 'done' ||
+      latest.checkBackAt === null ||
+      latest.checkBackAt > params.nowIso ||
+      latest.checkBackNotifiedAt !== null
+    ) {
+      return false;
+    }
+
+    const updatedCard: Card = {
+      ...latest,
+      checkBackNotifiedAt: params.nowIso,
+    };
+
+    tx.update(cardRef, { checkBackNotifiedAt: params.nowIso });
+    writeEventInTransaction(tx, params.db, {
+      type: 'card.check_back_due',
+      card: updatedCard,
+      auth: SYSTEM_EVENT_AUTH,
+      payload: {
+        waitingOn: updatedCard.waitingOn,
+        checkBackAt: updatedCard.checkBackAt,
+      },
+      timezone: params.timezone,
+      createdAt: params.nowIso,
+    });
+
+    return true;
+  });
+}
+
+/**
  * Wakes elapsed snoozes, then scans open non-archived cards with a `due` value.
  * Emits `card.due_soon` (within 2 days) and `card.overdue` (past due) at most once
  * per due cycle. Deferred cards skip `card.due_soon` until they wake, and still
@@ -248,5 +300,25 @@ export async function runDueScanner(
     }
   }
 
-  return { scanned, dueSoonEmitted, overdueEmitted, unsnoozedEmitted };
+  const checkBackSnap = await db
+    .collection('cards')
+    .where('archived', '==', false)
+    .where('checkBackAt', '>', '')
+    .where('checkBackAt', '<=', nowIso)
+    .get();
+
+  let checkBackDueEmitted = 0;
+  for (const doc of checkBackSnap.docs) {
+    const emitted = await emitCheckBackDueOnce({
+      db,
+      cardId: doc.id,
+      nowIso,
+      timezone,
+    });
+    if (emitted) {
+      checkBackDueEmitted += 1;
+    }
+  }
+
+  return { scanned, dueSoonEmitted, overdueEmitted, unsnoozedEmitted, checkBackDueEmitted };
 }

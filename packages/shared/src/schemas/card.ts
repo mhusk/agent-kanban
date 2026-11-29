@@ -101,6 +101,16 @@ export type PriorityScore = z.infer<typeof PriorityScoreSchema>;
 export const PriorityReasonSchema = z.string().trim().min(1).max(500).nullable();
 export type PriorityReason = z.infer<typeof PriorityReasonSchema>;
 
+export const WaitingOnInputSchema = z.union([
+  z
+    .string()
+    .trim()
+    .max(200)
+    .transform((value) => (value.length > 0 ? value : null)),
+  z.null(),
+]);
+export type WaitingOnInput = z.infer<typeof WaitingOnInputSchema>;
+
 export const CardSchema = z.object({
   id: EntityIdSchema,
   title: z.string().trim().min(1).max(300),
@@ -118,6 +128,9 @@ export const CardSchema = z.object({
   recurrence: RecurrenceSchema.nullable(),
   pinned: z.boolean().default(false),
   deferUntil: IsoDateTimeSchema.nullable().default(null),
+  waitingOn: z.string().trim().min(1).max(200).nullable().default(null),
+  checkBackAt: IsoDateTimeSchema.nullable().default(null),
+  checkBackNotifiedAt: IsoDateTimeSchema.nullable().default(null),
   lastCompletedAt: IsoDateTimeSchema.nullable().default(null),
   links: z.array(LinkAttachmentSchema).default([]),
   checklists: z.array(ChecklistSchema).default([]),
@@ -148,6 +161,8 @@ export const CompactCardSchema = z.object({
   dueHasTime: z.boolean(),
   dueFirm: z.boolean(),
   pinned: z.boolean(),
+  waitingOn: z.string().trim().min(1).max(200).nullable(),
+  checkBackAt: IsoDateTimeSchema.nullable(),
   tags: z.array(TagSchema),
   assignedUserIds: z.array(EntityIdSchema),
   trelloShortLink: z.string().trim().min(1).max(64).nullable(),
@@ -281,6 +296,8 @@ export const CreateCardInputSchema = z.object({
   recurrence: RecurrenceSchema.nullable().optional().default(null),
   pinned: z.boolean().optional().default(false),
   deferUntil: IsoDateTimeSchema.nullable().optional().default(null),
+  waitingOn: WaitingOnInputSchema.optional().default(null),
+  checkBackAt: CardDueSchema.nullable().optional().default(null),
   links: z.array(CreateLinkAttachmentInputSchema).optional().default([]),
   checklists: z.array(CreateChecklistInputSchema).optional().default([]),
   trelloUrl: HttpUrlSchema.nullable().optional().default(null),
@@ -305,6 +322,8 @@ export const UpdateCardInputSchema = z
     recurrence: RecurrenceSchema.nullable().optional(),
     pinned: z.boolean().optional(),
     deferUntil: IsoDateTimeSchema.nullable().optional(),
+    waitingOn: WaitingOnInputSchema.optional(),
+    checkBackAt: CardDueSchema.nullable().optional(),
     archived: z.boolean().optional(),
     links: z.array(UpdateLinkAttachmentInputSchema).optional(),
     trelloUrl: HttpUrlSchema.nullable().optional(),

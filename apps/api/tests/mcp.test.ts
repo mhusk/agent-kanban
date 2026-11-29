@@ -701,6 +701,36 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(searchByQuery.map((c) => c.id)).toEqual(searchByQ.map((c) => c.id));
     expect(searchByQuery.length).toBeGreaterThanOrEqual(1);
 
+    // Phase 9: waitingOn and checkBackAt on MCP create_card and update_card
+    const waitingCreate = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Waiting on contractor quote',
+        status: 'blocked',
+        waitingOn: 'Contractor estimate',
+        checkBackAt: '2026-12-10T14:00:00.000Z',
+        assignedUserIds: ['sam'],
+      },
+    });
+    expect((waitingCreate as { isError?: boolean }).isError).not.toBe(true);
+    const waitingCard = parseToolText<{ card: Card }>(waitingCreate).card;
+    expect(waitingCard.waitingOn).toBe('Contractor estimate');
+    expect(waitingCard.checkBackAt).toBe('2026-12-10T14:00:00.000Z');
+
+    const waitingUpdate = await samClient.callTool({
+      name: 'update_card',
+      arguments: {
+        cardId: waitingCard.id,
+        waitingOn: 'Updated vendor contact',
+        checkBackAt: '2026-12-12T15:00:00.000Z',
+      },
+    });
+    expect((waitingUpdate as { isError?: boolean }).isError).not.toBe(true);
+    const updatedWaiting = parseToolText<{ card: Card }>(waitingUpdate).card;
+    expect(updatedWaiting.waitingOn).toBe('Updated vendor contact');
+    expect(updatedWaiting.checkBackAt).toBe('2026-12-12T15:00:00.000Z');
+    expect(updatedWaiting.status).toBe('blocked');
+
     await samClient.close();
   });
 });

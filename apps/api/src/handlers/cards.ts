@@ -23,6 +23,7 @@ import {
   normalizeTag,
   normalizeTags,
   projectNextOccurrences,
+  resolveCheckBackAtIso,
   resolveDefaultLeadDays,
   tokenizeQuery,
   type Activity,
@@ -50,6 +51,7 @@ import { resolveUserIdentifiers } from './users.js';
 export interface HandlerDeps {
   db?: Firestore;
   now?: () => Date;
+  householdTimezone?: string;
 }
 
 const TRELLO_SHORT_LINK_REGEX = /^https?:\/\/(?:www\.)?trello\.com\/c\/([A-Za-z0-9]+)(?:\/|$)/i;
@@ -71,6 +73,8 @@ const TRACKED_CARD_DIFF_FIELDS = [
   'recurrence',
   'pinned',
   'deferUntil',
+  'waitingOn',
+  'checkBackAt',
   'archived',
   'links',
   'trelloUrl',
@@ -237,6 +241,8 @@ export function toCompactCard(card: Card | PublicCard): CompactCard {
     dueHasTime: card.dueHasTime,
     dueFirm: card.dueFirm,
     pinned: card.pinned,
+    waitingOn: card.waitingOn,
+    checkBackAt: card.checkBackAt,
     tags: card.tags,
     assignedUserIds: card.assignedUserIds,
     trelloShortLink: card.trelloShortLink,
@@ -560,6 +566,8 @@ export async function createCardHandler(
         checklists,
       });
       const normalizedDue = normalizeDueWrite(input.due, input.dueHasTime);
+      const tz = options.householdTimezone ?? getConfig().householdTimezone;
+      const checkBackAt = resolveCheckBackAtIso(input.checkBackAt, tz);
 
       const card = CardSchema.parse({
         id: cardId,
@@ -578,6 +586,9 @@ export async function createCardHandler(
         recurrence: input.recurrence,
         pinned: input.pinned,
         deferUntil: input.deferUntil,
+        waitingOn: input.waitingOn,
+        checkBackAt,
+        checkBackNotifiedAt: null,
         lastCompletedAt: null,
         links,
         checklists,
@@ -612,6 +623,7 @@ export async function createCardHandler(
         card,
         auth,
         note: input.note ?? null,
+        timezone: tz,
         createdAt: nowIso,
       });
 
@@ -971,6 +983,14 @@ export async function updateCardHandler(
           })
         : existing.links;
 
+    const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+    const waitingOn = input.waitingOn !== undefined ? input.waitingOn : existing.waitingOn;
+    const checkBackAt =
+      input.checkBackAt !== undefined
+        ? resolveCheckBackAtIso(input.checkBackAt, tz)
+        : existing.checkBackAt;
+    const checkBackChanged = checkBackAt !== existing.checkBackAt;
+
     const nextCard = CardSchema.parse({
       ...existing,
       title,
@@ -990,6 +1010,9 @@ export async function updateCardHandler(
       recurrence: input.recurrence !== undefined ? input.recurrence : existing.recurrence,
       pinned: input.pinned !== undefined ? input.pinned : existing.pinned,
       deferUntil: input.deferUntil !== undefined ? input.deferUntil : existing.deferUntil,
+      waitingOn,
+      checkBackAt,
+      checkBackNotifiedAt: checkBackChanged ? null : existing.checkBackNotifiedAt,
       archived: input.archived !== undefined ? input.archived : existing.archived,
       links,
       trelloUrl,
@@ -1025,6 +1048,7 @@ export async function updateCardHandler(
       auth,
       payload: { diff },
       note: input.note ?? null,
+      timezone: tz,
       createdAt: nowIso,
     });
 
