@@ -9,7 +9,11 @@ import {
   useCardSelection,
   type ListSelection,
 } from '../hooks/useCardSelection.js';
-import { useCardCursor, useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
+import {
+  useCardCursor,
+  useListKeyboardNav,
+  useRegisterListCursor,
+} from '../hooks/useListKeyboardNav.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import {
   completeCard,
@@ -267,9 +271,19 @@ function UpcomingTimeline({
   wakingCardId: string | null;
   onWake: (card: Card) => void;
 }) {
+  const { focusedCardId, hoverCard } = useListKeyboardNav();
+  const [pointerKey, setPointerKey] = useState<string | null>(null);
   const groups = groupUpcomingTimeline(
     buildUpcomingTimeline(schedule, new Date(schedule.generatedAt)),
   );
+  const primaryKeyByCard = new Map<string, string>();
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (item.kind !== 'occurrence' && !primaryKeyByCard.has(item.card.id)) {
+        primaryKeyByCard.set(item.card.id, item.key);
+      }
+    }
+  }
 
   if (groups.length === 0) {
     return (
@@ -282,21 +296,36 @@ function UpcomingTimeline({
   return (
     <div className="space-y-5">
       {groups.map((group) => (
-        <section key={group.id} aria-labelledby={`schedule-${group.id}`} className="space-y-2.5">
+        <section key={group.id} aria-labelledby={`schedule-${group.id}`} className="space-y-2">
           <h2 id={`schedule-${group.id}`} className="text-sm font-semibold text-slate-700">
             {group.title}
           </h2>
-          <ul className="space-y-2.5">
-            {group.items.map((item) => (
-              <TimelineRow
-                key={item.key}
-                item={item}
-                timeZone={schedule.timezone}
-                selection={selection}
-                waking={wakingCardId === item.card.id}
-                onWake={onWake}
-              />
-            ))}
+          <ul className="space-y-1.5">
+            {group.items.map((item) => {
+              const primaryKey = primaryKeyByCard.get(item.card.id) ?? null;
+              const highlighted =
+                pointerKey === item.key ||
+                (pointerKey === null && focusedCardId === item.card.id && primaryKey === item.key);
+              return (
+                <TimelineRow
+                  key={item.key}
+                  item={item}
+                  timeZone={schedule.timezone}
+                  selection={selection}
+                  waking={wakingCardId === item.card.id}
+                  highlighted={highlighted}
+                  primary={primaryKey === item.key}
+                  onHover={() => {
+                    setPointerKey(item.key);
+                    hoverCard(item.card.id);
+                  }}
+                  onHoverEnd={() => {
+                    setPointerKey((current) => (current === item.key ? null : current));
+                  }}
+                  onWake={onWake}
+                />
+              );
+            })}
           </ul>
         </section>
       ))}
@@ -309,33 +338,69 @@ function TimelineRow({
   timeZone,
   selection,
   waking,
+  highlighted,
+  primary,
+  onHover,
+  onHoverEnd,
   onWake,
 }: {
   item: UpcomingTimelineItem;
   timeZone: string;
   selection: ListSelection;
   waking: boolean;
+  highlighted: boolean;
+  primary: boolean;
+  onHover: () => void;
+  onHoverEnd: () => void;
   onWake: (card: Card) => void;
 }) {
   const whenLabel =
-    item.kind === 'occurrence'
-      ? `Projected ${formatScheduleInstant(item.whenIso, timeZone, item.dateOnly)}`
-      : item.kind === 'snoozed'
-        ? `Wakes ${formatScheduleInstant(item.whenIso, timeZone, false)}`
-        : formatScheduleInstant(item.whenIso, timeZone, item.dateOnly);
+    item.kind === 'snoozed'
+      ? `Wakes ${formatScheduleInstant(item.whenIso, timeZone, false)}`
+      : formatScheduleInstant(item.whenIso, timeZone, item.dateOnly);
   const cadenceLabel = formatScheduleCadence(item.card.recurrence);
-
   const selected = selection.isSelected(item.card.id);
-  const cursor = useCardCursor(item.card.id);
+  const highlightClass = highlighted ? 'ring-2 ring-sky-600 ring-offset-2' : '';
+
+  if (item.kind === 'occurrence') {
+    return (
+      <li
+        data-schedule-occurrence
+        data-schedule-row={item.key}
+        data-list-cursor={highlighted ? 'true' : undefined}
+        data-row-highlight={highlighted ? 'true' : 'false'}
+        className={[
+          'flex min-w-0 items-baseline gap-2 rounded-lg px-2 py-1 text-xs text-slate-500',
+          highlightClass,
+        ].join(' ')}
+        onMouseEnter={onHover}
+        onMouseLeave={onHoverEnd}
+      >
+        <Link
+          to={`/cards/${item.card.id}`}
+          className="shrink-0 font-medium text-slate-600 hover:text-sky-800"
+        >
+          {whenLabel}
+        </Link>
+        {cadenceLabel ? <span>{cadenceLabel}</span> : null}
+      </li>
+    );
+  }
 
   return (
     <li
-      {...cursor.rowProps}
+      data-schedule-primary
+      data-schedule-row={item.key}
+      data-card-row={primary ? item.card.id : undefined}
+      data-list-cursor={highlighted ? 'true' : undefined}
+      data-row-highlight={highlighted ? 'true' : 'false'}
       className={[
         'group min-w-0 rounded-2xl border bg-white p-4 shadow-xs',
         selected ? 'border-sky-600' : 'border-slate-200',
-        cursor.focused ? 'ring-2 ring-sky-600 ring-offset-2' : '',
+        highlightClass,
       ].join(' ')}
+      onMouseEnter={onHover}
+      onMouseLeave={onHoverEnd}
       onClick={(event) => {
         if (!selection.selectMode && !event.shiftKey) {
           return;
@@ -374,11 +439,6 @@ function TimelineRow({
           >
             {item.card.title}
           </Link>
-          {item.kind === 'occurrence' ? (
-            <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-              Upcoming
-            </span>
-          ) : null}
         </div>
       </div>
       <p className="mt-1 text-xs text-slate-600">{whenLabel}</p>

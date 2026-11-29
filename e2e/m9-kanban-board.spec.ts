@@ -358,4 +358,50 @@ test.describe('M9.1 desktop kanban board', () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test('highlights one schedule occurrence and keeps later rows quiet', async ({ page }) => {
+    test.setTimeout(90_000);
+    const token = await getDevToken('alex');
+    const title = 'Schedule Weekly Reading';
+    await createCardViaApi(token, {
+      title,
+      status: 'todo',
+      deferUntil: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+      recurrence: { type: 'cron', expression: '0 5 * * 6', timezone: 'UTC' },
+      assignedUserIds: ['user-alex'],
+      awareUserIds: ['user-sam'],
+    });
+
+    await prepareDesktopBoard(page);
+    await page
+      .getByRole('navigation', { name: 'Board' })
+      .getByRole('button', { name: 'Schedule' })
+      .click();
+    const schedule = page.getByRole('dialog', { name: 'Schedule' });
+    await expect(schedule).toBeVisible();
+
+    const primary = schedule.locator('[data-schedule-primary]').filter({ hasText: title });
+    await expect(primary).toHaveCount(1);
+    await expect(primary.getByRole('button', { name: 'Wake now' })).toBeVisible();
+    await expect(schedule.getByRole('link', { name: title })).toHaveCount(1);
+
+    const occurrences = schedule
+      .locator('[data-schedule-occurrence]')
+      .filter({ hasText: 'Every Saturday at 5:00 AM' });
+    expect(await occurrences.count()).toBeGreaterThan(1);
+    await expect(occurrences.first()).not.toContainText(title);
+    await expect(occurrences.getByRole('button', { name: 'Wake now' })).toHaveCount(0);
+    await expect(occurrences.getByRole('checkbox')).toHaveCount(0);
+
+    await occurrences.nth(1).hover();
+    await expect(schedule.locator('[data-row-highlight="true"]')).toHaveCount(1);
+    await expect(occurrences.nth(1)).toHaveAttribute('data-row-highlight', 'true');
+    await expect(occurrences.nth(0)).toHaveAttribute('data-row-highlight', 'false');
+    await expect(primary).toHaveAttribute('data-row-highlight', 'false');
+
+    await primary.hover();
+    await primary.getByRole('checkbox', { name: `Select ${title}` }).click();
+    await expect(schedule.getByText('1 selected')).toBeVisible();
+    await expect(schedule.getByRole('checkbox', { name: `Select ${title}` })).toHaveCount(1);
+  });
 });
