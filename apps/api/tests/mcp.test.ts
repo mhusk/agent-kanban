@@ -431,10 +431,16 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       expect(Buffer.byteLength(rawText, 'utf8')).toBeLessThanOrEqual(18_000);
       const parsed = JSON.parse(rawText) as {
         cards: Array<Record<string, unknown>>;
+        compact: boolean;
+        returned: number;
+        limit: number | null;
         nextCursor: string | null;
         hasMore: boolean;
         totalCount: number;
       };
+      expect(parsed.compact).toBe(true);
+      expect(parsed.returned).toBe(parsed.cards.length);
+      expect(parsed.limit).toBe(25);
       expect(parsed.cards.length).toBeGreaterThan(0);
       for (const row of parsed.cards) {
         expect('description' in row).toBe(false);
@@ -471,10 +477,16 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       expect(Buffer.byteLength(rawText, 'utf8')).toBeLessThanOrEqual(18_000);
       const parsed = JSON.parse(rawText) as {
         cards: Array<Record<string, unknown>>;
+        compact: boolean;
+        returned: number;
+        limit: number | null;
         nextCursor: string | null;
         hasMore: boolean;
         totalOpenCount: number;
       };
+      expect(parsed.compact).toBe(true);
+      expect(parsed.returned).toBe(parsed.cards.length);
+      expect(parsed.limit).toBe(25);
       for (const row of parsed.cards) {
         expect('description' in row).toBe(false);
         expect('searchTokens' in row).toBe(false);
@@ -730,6 +742,156 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(updatedWaiting.waitingOn).toBe('Updated vendor contact');
     expect(updatedWaiting.checkBackAt).toBe('2026-12-12T15:00:00.000Z');
     expect(updatedWaiting.status).toBe('blocked');
+
+    // waitingOn object { person, reason? } normalization on MCP create_card & update_card + handle & @handle assignees
+    const waitingObjCreate = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Waiting object normalization',
+        assignedUserIds: ['sam', '@alex'],
+        waitingOn: { person: 'External vendor', reason: 'Quote confirmation' },
+        checkBackAt: '2026-12-02',
+      },
+    });
+    expect((waitingObjCreate as { isError?: boolean }).isError).not.toBe(true);
+    const waitingObjCard = parseToolText<{ card: Card }>(waitingObjCreate).card;
+    expect(waitingObjCard.assignedUserIds).toEqual(['user-sam', 'user-alex']);
+    expect(waitingObjCard.waitingOn).toBe('External vendor — Quote confirmation');
+
+    const waitingObjUpdate = await samClient.callTool({
+      name: 'update_card',
+      arguments: {
+        cardId: waitingObjCard.id,
+        waitingOn: { person: 'Inspector', reason: null },
+      },
+    });
+    expect((waitingObjUpdate as { isError?: boolean }).isError).not.toBe(true);
+    expect(parseToolText<{ card: Card }>(waitingObjUpdate).card.waitingOn).toBe('Inspector');
+
+    // get_card supports `id` alias and rejects conflicting cardId + id
+    const getByIdAlias = await samClient.callTool({
+      name: 'get_card',
+      arguments: { id: waitingObjCard.id },
+    });
+    expect((getByIdAlias as { isError?: boolean }).isError).not.toBe(true);
+    expect(parseToolText<{ card: Card }>(getByIdAlias).card.id).toBe(waitingObjCard.id);
+
+    const getConflictingIds = await samClient.callTool({
+      name: 'get_card',
+      arguments: { cardId: waitingObjCard.id, id: waitingCard.id },
+    });
+    expect((getConflictingIds as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolText<{ error: { code: string } }>(getConflictingIds).error.code).toBe(
+      'VALIDATION_ERROR',
+    );
+
+    // Compact responses normalize legacy date-only ISO strings (dueHasTime: false) while keeping timed ISO strings
+    const nowIso = new Date().toISOString();
+    const legacyMidnightId = 'card-legacy-midnight-due';
+    const legacyHourId = 'card-legacy-hour-due';
+    const timedDueId = 'card-timed-due';
+    const baseLegacy = {
+      description: '',
+      status: 'todo',
+      tags: ['legacy-due-check'],
+      assignedUserIds: ['user-sam'],
+      awareUserIds: [],
+      visibleToUserIds: ['user-sam'],
+      priorityScore: 50,
+      priorityReason: 'Legacy due formatting check',
+      dueFirm: false,
+      recurrence: null,
+      pinned: false,
+      deferUntil: null,
+      waitingOn: null,
+      checkBackAt: null,
+      checkBackNotifiedAt: null,
+      lastCompletedAt: null,
+      links: [],
+      checklists: [],
+      commentCount: 0,
+      archived: false,
+      enteredStatusAt: nowIso,
+      lastTouchedAt: nowIso,
+      createdBy: 'user-sam',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      searchTokens: ['legacy', 'due', 'check'],
+      trelloUrl: null,
+      trelloShortLink: null,
+      dueSoonNotifiedAt: null,
+      overdueNotifiedAt: null,
+    };
+    await db
+      .collection('cards')
+      .doc(legacyMidnightId)
+      .set({
+        ...baseLegacy,
+        id: legacyMidnightId,
+        title: 'Legacy midnight UTC date-only',
+        due: '2026-12-05T00:00:00.000Z',
+        dueHasTime: false,
+      });
+    await db
+      .collection('cards')
+      .doc(legacyHourId)
+      .set({
+        ...baseLegacy,
+        id: legacyHourId,
+        title: 'Legacy morning UTC date-only',
+        due: '2026-12-05T10:00:00.000Z',
+        dueHasTime: false,
+      });
+    await db
+      .collection('cards')
+      .doc(timedDueId)
+      .set({
+        ...baseLegacy,
+        id: timedDueId,
+        title: 'Actual timed due',
+        due: '2026-12-05T17:00:00-05:00',
+        dueHasTime: true,
+      });
+
+    const compactLegacyList = parseToolText<{
+      cards: Array<{ id: string; due: string | null; dueHasTime: boolean }>;
+      compact: boolean;
+      returned: number;
+    }>(
+      await samClient.callTool({
+        name: 'list_cards',
+        arguments: { tag: 'legacy-due-check' },
+      }),
+    );
+    expect(compactLegacyList.compact).toBe(true);
+    expect(compactLegacyList.returned).toBe(3);
+    expect(compactLegacyList.cards.find((c) => c.id === legacyMidnightId)?.due).toBe('2026-12-05');
+    expect(compactLegacyList.cards.find((c) => c.id === legacyHourId)?.due).toBe('2026-12-05');
+    expect(compactLegacyList.cards.find((c) => c.id === timedDueId)?.due).toBe(
+      '2026-12-05T17:00:00-05:00',
+    );
+
+    const compactLegacySnapshot = parseToolText<{
+      compact: boolean;
+      returned: number;
+      limit: number | null;
+      cards: Array<{ id: string; due: string | null }>;
+    }>(
+      await samClient.callTool({
+        name: 'get_workspace_snapshot',
+        arguments: { limit: 200 },
+      }),
+    );
+    expect(compactLegacySnapshot.compact).toBe(true);
+    expect(compactLegacySnapshot.limit).toBe(200);
+    expect(compactLegacySnapshot.returned).toBe(compactLegacySnapshot.cards.length);
+    expect(compactLegacySnapshot.cards.find((c) => c.id === legacyMidnightId)?.due).toBe(
+      '2026-12-05',
+    );
+    expect(compactLegacySnapshot.cards.find((c) => c.id === legacyHourId)?.due).toBe('2026-12-05');
+    expect(compactLegacySnapshot.cards.find((c) => c.id === timedDueId)?.due).toBe(
+      '2026-12-05T17:00:00-05:00',
+    );
 
     await samClient.close();
   });

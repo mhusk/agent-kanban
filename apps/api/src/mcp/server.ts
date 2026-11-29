@@ -192,7 +192,7 @@ export function createMcpServer(
     'list_cards',
     {
       description:
-        'List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows and paged responses; pass `cursor` for next page or call `get_card` for full card detail.',
+        'List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows (`compact: true`) and paged responses (`returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`); pass `cursor` for next page or call `get_card` for full card detail.',
       inputSchema: {
         status: z.string().optional(),
         tag: z.string().optional(),
@@ -242,12 +242,27 @@ export function createMcpServer(
     'get_card',
     {
       description:
-        'Fetch a single visible card with full fields (description, checklists, links) by ID.',
+        'Fetch a single visible card with full fields (description, checklists, links) by `cardId` (or alias `id`).',
       inputSchema: {
-        cardId: EntityIdSchema,
+        cardId: EntityIdSchema.optional(),
+        id: EntityIdSchema.optional(),
       },
     },
-    async ({ cardId }) => invokeTool(() => getCardByIdHandler(agentAuth(), cardId)),
+    async ({ cardId, id }) =>
+      invokeTool(async () => {
+        if (cardId !== undefined && id !== undefined && cardId !== id) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            '"cardId" and "id" cannot have different values',
+          );
+        }
+        const resolvedId = cardId ?? id;
+        if (!resolvedId) {
+          throw new AppError(400, 'VALIDATION_ERROR', 'Either "cardId" or "id" is required');
+        }
+        return getCardByIdHandler(agentAuth(), resolvedId);
+      }),
   );
 
   // 3. get_card_by_trello
@@ -286,7 +301,7 @@ export function createMcpServer(
     'get_workspace_snapshot',
     {
       description:
-        'Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows; pass `cursor` to page remaining open cards or call `get_card` for full card detail.',
+        'Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows (`compact: true`) with `returned`, `limit`, `hasMore`, `nextCursor`, and `totalOpenCount`; pass `cursor` to page remaining open cards or call `get_card` for full card detail.',
       inputSchema: {
         view: z.enum(['compact', 'full']).optional(),
         limit: z.number().int().min(1).max(200).optional(),
@@ -380,7 +395,7 @@ export function createMcpServer(
     'create_card',
     {
       description:
-        'Create a new card. When importing or referencing a Trello item, first search with `search_cards` and check `get_card_by_trello`; if a matching card exists, update or link it instead of creating a duplicate (duplicate `trelloShortLink` creates are rejected with the existing cardId).',
+        'Create a new card. `assignedUserIds`/`awareUserIds` accept canonical user IDs, handles, or `@handles` (see `list_users`). `due` accepts plain `YYYY-MM-DD` (recommended for date-only dues) or ISO datetime; `waitingOn` accepts a string, `{ person, reason? }`, or `null`; `checkBackAt` accepts `YYYY-MM-DD` (resolves to 09:00 local time) or ISO datetime. Consider setting `priorityScore` (0-100) and `priorityReason` directly when creating as an agent, since agent writes do not trigger the human auto-score webhook. When importing a Trello item, first check `search_cards` and `get_card_by_trello`; duplicate `trelloShortLink` creates fail with `DUPLICATE_TRELLO_CARD` (`details.existingCardId` & `details.cardUrl`; HTTP 409 on REST).',
       inputSchema: {
         title: z.string().trim().min(1).max(300),
         description: z.string().max(20000).optional(),
@@ -425,7 +440,7 @@ export function createMcpServer(
     'update_card',
     {
       description:
-        'Update card fields (including `links`) with optional `ifUpdatedAt` precondition. Unknown fields are rejected.',
+        'Update card fields (including `links`, `waitingOn` string/`{ person, reason? }`/`null`, `checkBackAt`, and user ID/handle/`@handle` assignments) with optional `ifUpdatedAt` precondition. Unknown fields are strictly rejected (`-32602` on MCP / HTTP 400 `VALIDATION_ERROR` on REST).',
       inputSchema: z
         .object({
           cardId: EntityIdSchema,

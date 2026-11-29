@@ -71,7 +71,7 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 - Command / check: emulator test creates a card with a due date and no score, and one with an explicit score.
 - Expected result: the first response has a non-null score and reason. The second keeps the caller's score. `pnpm ci:verify` passes.
 - If it fails: if the only scoring path is the Chief of Staff webhook, stop. Do not add a made-up formula.
-  - **Stopped per rule:** `request_card_rescore` only clears scores and emits `card.rescore_requested` for external Chief of Staff webhooks; no built-in server scoring path exists in `apps/api` (`rescoreCardHandler` or `apps/api/src/jobs/`). Stopped without inventing a formula.
+  - **Stopped per rule:** `request_card_rescore` only clears scores and emits `card.rescore_requested` for external Chief of Staff webhooks; no built-in server scoring path exists in `apps/api` (`rescoreCardHandler` or `apps/api/src/jobs/`). Stopped without inventing a formula. Live review confirmed keeping `priorityScore`/`priorityReason` optional on `create_card` with tool-description guidance for agents to pass them when needed.
 
 ### Phase 4: One card per Trello link
 
@@ -176,7 +176,7 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 - [x] Link this plan from `docs/IMPLEMENTATION_PLAN.md` by path. Do not copy it in.
 - [x] Record any index or timezone pitfall found during execution.
   - **Index pitfall:** `scanDueCards` queries `cards` by `where('archived', '==', false).where('checkBackAt', '<=', nowIso)` and requires the new composite index `(archived ASC, checkBackAt ASC)` in `firebase/firestore.indexes.json` (must deploy indexes alongside the API).
-  - **Timezone pitfall:** Legacy date-only dues saved as `T00:00:00.000Z` midnight UTC shift backward a calendar day in Americas timezones if formatted directly in `HOUSEHOLD_TIMEZONE`; calendar-date formatting must extract the UTC date for `dueHasTime === false` legacy ISO strings while storing new writes as plain `YYYY-MM-DD`.
+  - **Timezone pitfall:** Legacy date-only dues saved as `T00:00:00.000Z` (or other UTC timestamps with `dueHasTime: false`) shift backward a calendar day in Americas timezones if formatted directly in `HOUSEHOLD_TIMEZONE`; compact responses normalize `dueHasTime: false` legacy timestamps to plain `YYYY-MM-DD` on read, calendar-date helpers extract the UTC date for legacy `dueHasTime === false` strings while storing new writes as plain `YYYY-MM-DD`, and `scripts/backfill-date-only-dues.ts` supports dry-run/`--apply` backfill in Firestore. Also confirm the `HOUSEHOLD_TIMEZONE` deployment secret matches the household's desired IANA zone.
 - [ ] Mark these checkboxes done and set **Status** to `Complete` (pending Phase 3 decision and Phase 10 live verification).
 
 **Final Validation Gate:**

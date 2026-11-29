@@ -101,14 +101,31 @@ export type PriorityScore = z.infer<typeof PriorityScoreSchema>;
 export const PriorityReasonSchema = z.string().trim().min(1).max(500).nullable();
 export type PriorityReason = z.infer<typeof PriorityReasonSchema>;
 
-export const WaitingOnInputSchema = z.union([
-  z
-    .string()
-    .trim()
-    .max(200)
-    .transform((value) => (value.length > 0 ? value : null)),
-  z.null(),
-]);
+export const WaitingOnObjectInputSchema = z
+  .object({
+    person: z.string().trim().min(1).max(120),
+    reason: z.string().trim().max(200).nullable().optional(),
+  })
+  .strict();
+export type WaitingOnObjectInput = z.infer<typeof WaitingOnObjectInputSchema>;
+
+export const WaitingOnInputSchema = z
+  .union([
+    z
+      .string()
+      .trim()
+      .max(200)
+      .transform((value) => (value.length > 0 ? value : null)),
+    WaitingOnObjectInputSchema.transform(({ person, reason }) => {
+      const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
+      if (normalizedReason.length > 0) {
+        return `${person} — ${normalizedReason}`.slice(0, 200).trim();
+      }
+      return person.slice(0, 200);
+    }),
+    z.null(),
+  ])
+  .describe('Who or what the card is waiting on (string, { person, reason? }, or null to clear)');
 export type WaitingOnInput = z.infer<typeof WaitingOnInputSchema>;
 
 export const CardSchema = z.object({
