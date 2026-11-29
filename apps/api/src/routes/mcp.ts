@@ -73,6 +73,7 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
         void server.close();
       });
 
+      res.setHeader('Cache-Control', 'no-store');
       await server.connect(transport);
       await transport.handleRequest(req as unknown as IncomingMessage, res, req.body);
     })().catch((error: unknown) => {

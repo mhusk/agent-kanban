@@ -3,7 +3,12 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Activity, AgentConnection, Card } from '@agent-kanban/shared';
+import {
+  SHARED_VERSION,
+  type Activity,
+  type AgentConnection,
+  type Card,
+} from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -130,6 +135,20 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
   it('authenticates via JWT (OAuth path) and API key, lists 25 tools, enforces visibility, and stamps actorType: agent', async () => {
     // 1. JWT path (Alex)
     const alexClient = await connectMcpClient(alexToken);
+    expect(alexClient.getServerVersion()?.version).toBe(SHARED_VERSION);
+
+    const directToolsList = await fetch(`${BASE_URL}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${alexToken}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    expect(directToolsList.status).toBe(200);
+    expect(directToolsList.headers.get('cache-control')).toContain('no-store');
+
     const toolsList = await alexClient.listTools();
     const toolNames = toolsList.tools.map((t) => t.name);
     expect(toolNames).toHaveLength(25);
