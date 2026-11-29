@@ -1,7 +1,7 @@
 # Implementation Plan: Agent API feedback
 
 - **Date:** 2026-11-29
-- **Status:** Draft
+- **Status:** In Progress (Phases 1, 2, 4–9 complete; Phase 3 stopped per stop rule; Phase 10 `[HUMAN]` live check pending deploy)
 - **Scope:** Agent-Kanban MCP tools and the card API they call. Household web UI is out of scope except where a card field (due date, waiting on) has to stay consistent.
 
 ## Goal
@@ -71,6 +71,7 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 - Command / check: emulator test creates a card with a due date and no score, and one with an explicit score.
 - Expected result: the first response has a non-null score and reason. The second keeps the caller's score. `pnpm ci:verify` passes.
 - If it fails: if the only scoring path is the Chief of Staff webhook, stop. Do not add a made-up formula.
+  - **Stopped per rule:** `request_card_rescore` only clears scores and emits `card.rescore_requested` for external Chief of Staff webhooks; no built-in server scoring path exists in `apps/api` (`rescoreCardHandler` or `apps/api/src/jobs/`). Stopped without inventing a formula.
 
 ### Phase 4: One card per Trello link
 
@@ -171,10 +172,12 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] Update `README.md`, the MCP tool list, and `docs/` webhook and card-model notes for compact responses, paging, auto-score, duplicate rejection, date-only dues, aliases, `list_users`, and `waitingOn`.
-- [ ] Link this plan from `docs/IMPLEMENTATION_PLAN.md` by path. Do not copy it in.
-- [ ] Record any index or timezone pitfall found during execution.
-- [ ] Mark these checkboxes done and set **Status** to `Complete`.
+- [x] Update `README.md`, the MCP tool list, and `docs/` webhook and card-model notes for compact responses, paging, auto-score, duplicate rejection, date-only dues, aliases, `list_users`, and `waitingOn`.
+- [x] Link this plan from `docs/IMPLEMENTATION_PLAN.md` by path. Do not copy it in.
+- [x] Record any index or timezone pitfall found during execution.
+  - **Index pitfall:** `scanDueCards` queries `cards` by `where('archived', '==', false).where('checkBackAt', '<=', nowIso)` and requires the new composite index `(archived ASC, checkBackAt ASC)` in `firebase/firestore.indexes.json` (must deploy indexes alongside the API).
+  - **Timezone pitfall:** Legacy date-only dues saved as `T00:00:00.000Z` midnight UTC shift backward a calendar day in Americas timezones if formatted directly in `HOUSEHOLD_TIMEZONE`; calendar-date formatting must extract the UTC date for `dueHasTime === false` legacy ISO strings while storing new writes as plain `YYYY-MM-DD`.
+- [ ] Mark these checkboxes done and set **Status** to `Complete` (pending Phase 3 decision and Phase 10 live verification).
 
 **Final Validation Gate:**
 

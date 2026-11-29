@@ -123,13 +123,19 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
 - **Discovery Metadata:** `https://<your-domain>/.well-known/oauth-protected-resource` (RFC 9728)
 - **Authentication:** WorkOS OAuth 2.1 Bearer JWT or personal API key (`Authorization: Bearer <token>`), plus optional `X-Agent-Name` header for activity attribution.
   - **Static API key setup (e.g., Grok `Connect Apps → Add MCP Server`):** Point to `https://<your-domain>/mcp` and set custom HTTP headers `Authorization: Bearer <API_KEY>` (and optional `X-Agent-Name: Chief of Staff`) so clients don't attempt OAuth Dynamic Client Registration against WorkOS.
-- Includes 24 shared-handler tools: `list_cards`, `list_recurring_cards`, `list_tags`, `get_card`, `get_card_by_trello`, `search_cards`, `smart_query_cards`, `get_workspace_snapshot`, `create_card`, `update_card`, `bulk_update_cards`, `bulk_update_priorities`, `bulk_complete_cards`, `change_card_status`, `complete_card`, `request_card_rescore`, `archive_card`, `get_activity`, `add_comment`, `manage_checklist`, `toggle_checklist_item`, `manage_link`, `list_events`, and `manage_subscriptions`.
+- Includes 25 shared-handler tools: `list_cards`, `list_recurring_cards`, `list_tags`, `list_users`, `get_card`, `get_card_by_trello`, `search_cards`, `smart_query_cards`, `get_workspace_snapshot`, `create_card`, `update_card`, `bulk_update_cards`, `bulk_update_priorities`, `bulk_complete_cards`, `change_card_status`, `complete_card`, `request_card_rescore`, `archive_card`, `get_activity`, `add_comment`, `manage_checklist`, `toggle_checklist_item`, `manage_link`, `list_events`, and `manage_subscriptions`.
+- **MCP & Card API highlights:**
+  - `list_cards` and `get_workspace_snapshot` default to `compact` rows on `/mcp` with cursor (`cursor`) and byte-budget pagination (`maxPageBytes: 15000`); use `get_card` for full card detail. Internal `searchTokens` is stripped from all REST and MCP card responses, and oversized MCP responses return a structured `RESPONSE_TOO_LARGE` error instead of silent truncation.
+  - `create_card` (`POST /api/cards`) returns `{ id, cardUrl, card }`, accepts `userId` or `@handle` in `assignedUserIds`/`awareUserIds` (see `list_users` / `GET /api/users`), and rejects duplicate visible `trelloShortLink` values with `409 DUPLICATE_TRELLO_CARD` including `existingCardId` (recommended workflow: `search_cards` → `get_card_by_trello` → update/link).
+  - `update_card` (`PATCH /api/cards/:id`) supports replacing `links`, setting `waitingOn` / `checkBackAt`, and resolving `@handle`s, and strictly rejects unknown input fields.
+  - `due` accepts plain `YYYY-MM-DD` dates (`dueHasTime: false`), which stay anchored to `HOUSEHOLD_TIMEZONE`; `search_cards` accepts `q` or `query`; `get_card_by_trello` accepts `url`, `trelloUrl`, `shortLink`, or `trelloShortLink`.
 
 v1.1 REST routes and the MCP tools that call the same handlers:
 
 | REST                            | MCP                    | What it does                                                                                                         |
 | :------------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/tags`                 | `list_tags`            | Visibility-scoped tags, sorted by open-card count, then total count. Also returned on `GET /api/workspace/snapshot`. |
+| `GET /api/users`                | `list_users`           | Household members (`{ id, handle, displayName }`) for resolving `@handle` assignments and awareness.                 |
 | `POST /api/tags/rename`         | —                      | Rename, merge, or delete a tag on visible cards. The Settings Tag Manager calls this route.                          |
 | `GET /api/cards/recurring`      | `list_recurring_cards` | Non-archived recurring cards plus currently deferred non-recurring cards. Optional `horizonDays` (default 60).       |
 | `POST /api/cards/:id/rescore`   | `request_card_rescore` | Clear score and reason. Human callers emit `card.rescore_requested`.                                                 |
@@ -155,13 +161,14 @@ Create filtered subscriptions via `POST /api/subscriptions` (or **Settings → W
 
 Event types include the v1 set (`card.created`, `card.updated`, `card.status_changed`, `card.commented`, `card.completed`, `card.due_soon`, `card.overdue`) plus:
 
-| Event                    | When a human or the scheduler emits it                              |
-| :----------------------- | :------------------------------------------------------------------ |
-| `card.unsnoozed`         | `scanDueCards` clears an elapsed `deferUntil`.                      |
-| `card.rescore_requested` | A human asks for a new `priorityScore`.                             |
-| `cards.bulk_updated`     | A human bulk update, one event per distinct `visibleToUserIds` set. |
+| Event                    | When a human or the scheduler emits it                                                           |
+| :----------------------- | :----------------------------------------------------------------------------------------------- |
+| `card.unsnoozed`         | `scanDueCards` clears an elapsed `deferUntil`.                                                   |
+| `card.check_back_due`    | `scanDueCards` sees a non-archived card's `checkBackAt` has elapsed (leaves `status` unchanged). |
+| `card.rescore_requested` | A human asks for a new `priorityScore`.                                                          |
+| `cards.bulk_updated`     | A human bulk update, one event per distinct `visibleToUserIds` set.                              |
 
-Agent writes still do not emit these events.
+Agent writes still do not emit these events. Event and webhook `card` payloads include `timezone` (`HOUSEHOLD_TIMEZONE`), `dueHasTime`, and `dueDate` (`YYYY-MM-DD` when `due` is set).
 
 - **`standard_webhooks` deliveries** (compatible with Grok Automations / Svix `whsec_...` secrets) strip the optional `whsec_` prefix, Base64-decode the key, and include:
   - `webhook-id`: `msg_<eventId>`
