@@ -89,7 +89,7 @@ function fromDueInputValue(raw: string, dueHasTime: boolean): string | null {
     return null;
   }
   if (!dueHasTime) {
-    return `${trimmed.slice(0, 10)}T00:00:00.000Z`;
+    return trimmed.slice(0, 10);
   }
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) {

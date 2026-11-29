@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isCardDeferred, isDueSoon, isOverdue, resolveEffectiveDueInstant } from '../index.js';
+import {
+  extractDueCalendarDate,
+  isCardDeferred,
+  isDueSoon,
+  isOverdue,
+  resolveEffectiveDueInstant,
+} from '../index.js';
 
 describe('DST-aware due date helpers', () => {
   const NY = 'America/New_York';
@@ -123,5 +129,19 @@ describe('DST-aware due date helpers', () => {
     expect(() => isDueSoon({ due: '2026-05-15T00:00:00.000Z' }, '2026-05-14', 'UTC', -1)).toThrow(
       RangeError,
     );
+  });
+
+  it('keeps plain YYYY-MM-DD and legacy midnight UTC date-only dues on Nov 29 in America/Detroit', () => {
+    const detroit = 'America/Detroit';
+    expect(extractDueCalendarDate('2026-11-29', false, detroit)).toBe('2026-11-29');
+    expect(extractDueCalendarDate('2026-11-29T00:00:00.000Z', false, detroit)).toBe('2026-11-29');
+    // At Nov 29 11:00 PM EST (Nov 30 04:00Z), a Nov 29 date-only due is not overdue yet
+    expect(
+      isOverdue({ due: '2026-11-29', dueHasTime: false }, '2026-11-30T04:00:00.000Z', detroit),
+    ).toBe(false);
+    // At Nov 30 00:00:01 AM EST (Nov 30 05:00:01Z), it becomes overdue
+    expect(
+      isOverdue({ due: '2026-11-29', dueHasTime: false }, '2026-11-30T05:00:01.000Z', detroit),
+    ).toBe(true);
   });
 });

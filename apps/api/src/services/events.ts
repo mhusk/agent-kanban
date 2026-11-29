@@ -2,11 +2,13 @@ import crypto from 'node:crypto';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import {
   EventSchema,
+  extractDueCalendarDate,
   normalizeTags,
   type Card,
   type Event,
   type EventType,
 } from '@agent-kanban/shared';
+import { getConfig } from '../config.js';
 import type { AuthContext } from '../types/express.js';
 
 export interface PublishEventParams {
@@ -16,6 +18,7 @@ export interface PublishEventParams {
   payload?: Record<string, unknown>;
   note?: string | null;
   createdAt?: string;
+  timezone?: string;
 }
 
 /**
@@ -27,6 +30,12 @@ export function buildEventRecord(params: PublishEventParams): Event | null {
   if (params.auth.actorType === 'agent') {
     return null;
   }
+
+  const timezone = params.timezone ?? getConfig().householdTimezone;
+  const dueDate =
+    params.card.due !== null
+      ? extractDueCalendarDate(params.card.due, params.card.dueHasTime, timezone)
+      : null;
 
   return EventSchema.parse({
     id: `evt-${crypto.randomUUID()}`,
@@ -48,6 +57,9 @@ export function buildEventRecord(params: PublishEventParams): Event | null {
       awareUserIds: params.card.awareUserIds,
       due: params.card.due,
       dueFirm: params.card.dueFirm,
+      dueHasTime: params.card.dueHasTime,
+      dueDate,
+      timezone,
       ...(params.payload ?? {}),
     },
     createdAt: params.createdAt ?? new Date().toISOString(),

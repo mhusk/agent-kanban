@@ -4,6 +4,36 @@ export const EntityIdSchema = z.string().trim().min(1).max(128);
 
 export const IsoDateTimeSchema = z.string().datetime({ offset: true });
 
+const ISO_DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const LEGACY_MIDNIGHT_UTC_REGEX = /^\d{4}-\d{2}-\d{2}T00:00(?::00(?:\.000)?)?Z$/;
+
+export function isValidIsoDateOnly(value: string): boolean {
+  if (!ISO_DATE_ONLY_REGEX.test(value)) {
+    return false;
+  }
+  const [yearStr, monthStr, dayStr] = value.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() + 1 === month && dt.getUTCDate() === day;
+}
+
+export function isIsoDateOnly(value: string): boolean {
+  return isValidIsoDateOnly(value.trim());
+}
+
+export function isLegacyMidnightUtcDateOnly(value: string): boolean {
+  return LEGACY_MIDNIGHT_UTC_REGEX.test(value.trim());
+}
+
+export const IsoDateOnlySchema = z
+  .string()
+  .trim()
+  .refine(isValidIsoDateOnly, { message: 'Invalid calendar date (expected YYYY-MM-DD)' });
+
+export const CardDueSchema = z.union([IsoDateOnlySchema, IsoDateTimeSchema]);
+
 export const TagSchema = z.string().trim().min(1).max(50);
 
 /**

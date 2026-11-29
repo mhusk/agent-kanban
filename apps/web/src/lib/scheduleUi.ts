@@ -1,4 +1,4 @@
-import { isCardDeferred, type Card, type Recurrence } from '@agent-kanban/shared';
+import { isCardDeferred, isIsoDateOnly, type Card, type Recurrence } from '@agent-kanban/shared';
 import { describeRecurrence } from './recurrenceUi.js';
 
 export type ScheduleBucketId = 'now' | 'next7' | 'next30' | 'later';
@@ -40,7 +40,7 @@ export interface SnoozePreset {
 }
 
 export function isDateOnlyInstant(iso: string): boolean {
-  return DATE_ONLY_UTC_MIDNIGHT.test(iso);
+  return isIsoDateOnly(iso) || DATE_ONLY_UTC_MIDNIGHT.test(iso);
 }
 
 export function calendarDayKey(iso: string, timeZone: string, dateOnly: boolean): string {

@@ -535,6 +535,20 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     );
     expect(searchHits).toHaveLength(1);
 
+    // Phase 5: date-only due is stored as plain YYYY-MM-DD with dueHasTime: false
+    const dateOnlyCreate = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Blood Pressure Reading',
+        due: '2026-11-29',
+        assignedUserIds: ['user-sam'],
+      },
+    });
+    expect((dateOnlyCreate as { isError?: boolean }).isError).not.toBe(true);
+    const dateOnlyCard = parseToolText<{ card: Card }>(dateOnlyCreate).card;
+    expect(dateOnlyCard.due).toBe('2026-11-29');
+    expect(dateOnlyCard.dueHasTime).toBe(false);
+
     await samClient.close();
   });
 });

@@ -39,7 +39,7 @@ function toUtcIsoFromDueInput(rawValue: string, hasTime: boolean): string | null
     return null;
   }
   if (!hasTime) {
-    return `${trimmed.slice(0, 10)}T00:00:00.000Z`;
+    return trimmed.slice(0, 10);
   }
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) {

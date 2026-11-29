@@ -1,7 +1,11 @@
 import { CronExpressionParser } from 'cron-parser';
 import { DateTime } from 'luxon';
 import { isValidFiveFieldCron, type Recurrence } from '../schemas/card.js';
-import { isValidIanaTimezone } from '../schemas/common.js';
+import {
+  isIsoDateOnly,
+  isLegacyMidnightUtcDateOnly,
+  isValidIanaTimezone,
+} from '../schemas/common.js';
 
 export interface ComputeNextDueDateOptions {
   dueHasTime?: boolean;
@@ -45,7 +49,10 @@ export function computeNextDueDate(
     let anchor = completedInTz;
     if (currentDue !== null) {
       let dueInZone: DateTime;
-      if (options?.dueHasTime === false && currentDue.endsWith('T00:00:00.000Z')) {
+      if (
+        options?.dueHasTime === false &&
+        (isIsoDateOnly(currentDue) || isLegacyMidnightUtcDateOnly(currentDue))
+      ) {
         dueInZone = DateTime.fromISO(`${currentDue.slice(0, 10)}T23:59:59.999`, { zone: tz });
       } else {
         dueInZone = DateTime.fromISO(currentDue, { zone: tz });
@@ -105,7 +112,7 @@ export function computeNextDueDate(
   let targetDate: DateTime = DateTime.utc(shifted.year, shifted.month, shifted.day, 0, 0, 0, 0);
   if (currentDue !== null) {
     let dueDateUtc: DateTime;
-    if (currentDue.endsWith('T00:00:00.000Z')) {
+    if (isIsoDateOnly(currentDue) || isLegacyMidnightUtcDateOnly(currentDue)) {
       const [y, m, d] = currentDue.slice(0, 10).split('-').map(Number);
       dueDateUtc = DateTime.utc(y!, m!, d!, 0, 0, 0, 0);
     } else {
@@ -157,7 +164,9 @@ function explicitLeadDays(recurrence: Recurrence): number | undefined {
  */
 function dueCalendarDate(nextDueIso: string, tz: string, dueHasTime?: boolean): DateTime {
   const useDatePrefix =
-    dueHasTime === false || (dueHasTime === undefined && DATE_ONLY_UTC_MIDNIGHT.test(nextDueIso));
+    dueHasTime === false ||
+    isIsoDateOnly(nextDueIso) ||
+    (dueHasTime === undefined && DATE_ONLY_UTC_MIDNIGHT.test(nextDueIso));
 
   if (useDatePrefix) {
     const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(nextDueIso);

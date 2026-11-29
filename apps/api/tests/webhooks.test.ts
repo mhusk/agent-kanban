@@ -263,6 +263,7 @@ describe('Filtered webhook subscriptions, AES-GCM encryption, signed delivery & 
       body: {
         title: 'Buy oat milk',
         tags: ['groceries'],
+        due: '2026-11-29',
         assignedUserIds: ['user-alex'],
         awareUserIds: [],
       },
@@ -273,6 +274,9 @@ describe('Filtered webhook subscriptions, AES-GCM encryption, signed delivery & 
     const hmacCreatedReq = await waitFor(() =>
       captured.find((c) => c.path === '/alex-hmac' && c.body.cardId === groceriesCardId),
     );
+    expect(hmacCreatedReq.body.payload.timezone).toBeTruthy();
+    expect(hmacCreatedReq.body.payload.due).toBe('2026-11-29');
+    expect(hmacCreatedReq.body.payload.dueDate).toBe('2026-11-29');
     // Give any stray deliveries a brief window to surface, then assert none arrived for Sam or Bearer
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(captured.filter((c) => c.path === '/sam-hook')).toHaveLength(0);

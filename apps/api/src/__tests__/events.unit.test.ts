@@ -75,6 +75,39 @@ describe('buildEventRecord agent loop suppression', () => {
     expect(systemEvent).not.toBeNull();
     expect(systemEvent?.type).toBe('card.due_soon');
     expect(systemEvent?.actor.actorType).toBe('system');
+    expect(systemEvent?.payload.timezone).toBeTruthy();
+    expect(systemEvent?.payload.dueDate).toBeNull();
+  });
+
+  it('includes workspace timezone and calendar dueDate for plain and legacy date-only dues in America/Detroit', () => {
+    const plainDueCard = CardSchema.parse({
+      ...SAMPLE_CARD,
+      due: '2026-11-29',
+      dueHasTime: false,
+    });
+    const plainEvent = buildEventRecord({
+      type: 'card.due_soon',
+      card: plainDueCard,
+      auth: { actorType: 'system', userId: 'system' },
+      timezone: 'America/Detroit',
+    });
+    expect(plainEvent?.payload.timezone).toBe('America/Detroit');
+    expect(plainEvent?.payload.due).toBe('2026-11-29');
+    expect(plainEvent?.payload.dueDate).toBe('2026-11-29');
+
+    const legacyDueCard = CardSchema.parse({
+      ...SAMPLE_CARD,
+      due: '2026-11-29T00:00:00.000Z',
+      dueHasTime: false,
+    });
+    const legacyEvent = buildEventRecord({
+      type: 'card.due_soon',
+      card: legacyDueCard,
+      auth: { actorType: 'system', userId: 'system' },
+      timezone: 'America/Detroit',
+    });
+    expect(legacyEvent?.payload.timezone).toBe('America/Detroit');
+    expect(legacyEvent?.payload.dueDate).toBe('2026-11-29');
   });
 });
 

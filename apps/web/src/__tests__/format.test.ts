@@ -165,6 +165,18 @@ describe('formatActivitySummary', () => {
       headline: 'completed & reset this card',
       details: ['Next due: Dec 8, 2026', 'Status: Doing → To-Do'],
     });
+
+    expect(
+      formatActivitySummary(
+        {
+          action: 'card.updated',
+          diff: {
+            due: { from: '2026-11-29T00:00:00.000Z', to: '2026-11-29' },
+          },
+        },
+        USERS_BY_ID,
+      ).details,
+    ).toEqual(['Due date: Nov 29, 2026 → Nov 29, 2026']);
   });
 });
 

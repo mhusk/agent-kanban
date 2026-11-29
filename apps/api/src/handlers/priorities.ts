@@ -41,6 +41,7 @@ import {
   compareUpdatedDesc,
   dedupeStrings,
   nextMonotonicIso,
+  normalizeDueWrite,
   paginateItemsByCursorAndBytes,
   parseStoredCard,
   toCompactCard,
@@ -265,10 +266,13 @@ export async function bulkUpdateCardsHandler(
           );
         }
 
+        const rawDue = update.due !== undefined ? update.due : existing.due;
+        const rawDueHasTime =
+          update.dueHasTime !== undefined ? update.dueHasTime : existing.dueHasTime;
+        const normalizedDue = normalizeDueWrite(rawDue, rawDueHasTime);
         const dueChanged =
-          (update.due !== undefined && update.due !== existing.due) ||
-          (update.dueHasTime !== undefined && update.dueHasTime !== existing.dueHasTime);
-        const due = update.due !== undefined ? update.due : existing.due;
+          normalizedDue.due !== existing.due || normalizedDue.dueHasTime !== existing.dueHasTime;
+        const due = normalizedDue.due;
         const rescoreRequested = update.rescoreRequested === true;
 
         const nextCard = CardSchema.parse({
@@ -280,7 +284,7 @@ export async function bulkUpdateCardsHandler(
           visibleToUserIds,
           due,
           dueFirm: update.dueFirm !== undefined ? update.dueFirm : existing.dueFirm,
-          dueHasTime: update.dueHasTime !== undefined ? update.dueHasTime : existing.dueHasTime,
+          dueHasTime: normalizedDue.dueHasTime,
           archived: update.archived !== undefined ? update.archived : existing.archived,
           pinned: update.pinned !== undefined ? update.pinned : existing.pinned,
           deferUntil: update.deferUntil !== undefined ? update.deferUntil : existing.deferUntil,

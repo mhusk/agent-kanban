@@ -1,4 +1,11 @@
-import type { Activity, Card, Recurrence, User } from '@agent-kanban/shared';
+import {
+  isIsoDateOnly,
+  isLegacyMidnightUtcDateOnly,
+  type Activity,
+  type Card,
+  type Recurrence,
+  type User,
+} from '@agent-kanban/shared';
 import { describeRecurrence } from './recurrenceUi.js';
 
 export interface DueMeta {
@@ -177,17 +184,21 @@ function formatDueValue(value: unknown): string {
   if (typeof value !== 'string') {
     return String(value);
   }
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) {
-    return value;
-  }
-  if (value.endsWith('T00:00:00.000Z')) {
+  if (isIsoDateOnly(value) || isLegacyMidnightUtcDateOnly(value)) {
+    const ms = Date.parse(`${value.trim().slice(0, 10)}T00:00:00.000Z`);
+    if (!Number.isFinite(ms)) {
+      return value;
+    }
     return new Intl.DateTimeFormat(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
       timeZone: 'UTC',
     }).format(new Date(ms));
+  }
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) {
+    return value;
   }
   return new Intl.DateTimeFormat(undefined, {
     month: 'short',

@@ -18,6 +18,7 @@ import {
   computeNextDueDate,
   computeRecurrenceDeferUntil,
   isCardDeferred,
+  isIsoDateOnly,
   matchesSearchQuery,
   normalizeTag,
   normalizeTags,
@@ -97,6 +98,20 @@ export function nextMonotonicIso(previousIso: string, now: Date): string {
     return new Date(prevMs + 1).toISOString();
   }
   return now.toISOString();
+}
+
+export function normalizeDueWrite(
+  due: string | null,
+  dueHasTime: boolean,
+): { due: string | null; dueHasTime: boolean } {
+  if (due === null) {
+    return { due: null, dueHasTime: false };
+  }
+  const trimmed = due.trim();
+  if (isIsoDateOnly(trimmed)) {
+    return { due: trimmed, dueHasTime: false };
+  }
+  return { due: trimmed, dueHasTime };
 }
 
 export function extractTrelloShortLink(url: string | null | undefined): string | null {
@@ -510,6 +525,7 @@ export async function createCardHandler(
         description: input.description,
         checklists,
       });
+      const normalizedDue = normalizeDueWrite(input.due, input.dueHasTime);
 
       const card = CardSchema.parse({
         id: cardId,
@@ -522,9 +538,9 @@ export async function createCardHandler(
         visibleToUserIds,
         priorityScore: input.priorityScore,
         priorityReason: input.priorityReason,
-        due: input.due,
+        due: normalizedDue.due,
         dueFirm: input.dueFirm,
-        dueHasTime: input.dueHasTime,
+        dueHasTime: normalizedDue.dueHasTime,
         recurrence: input.recurrence,
         pinned: input.pinned,
         deferUntil: input.deferUntil,
@@ -869,10 +885,12 @@ export async function updateCardHandler(
       );
     }
 
+    const rawDue = input.due !== undefined ? input.due : existing.due;
+    const rawDueHasTime = input.dueHasTime !== undefined ? input.dueHasTime : existing.dueHasTime;
+    const normalizedDue = normalizeDueWrite(rawDue, rawDueHasTime);
     const dueChanged =
-      (input.due !== undefined && input.due !== existing.due) ||
-      (input.dueHasTime !== undefined && input.dueHasTime !== existing.dueHasTime);
-    const due = input.due !== undefined ? input.due : existing.due;
+      normalizedDue.due !== existing.due || normalizedDue.dueHasTime !== existing.dueHasTime;
+    const due = normalizedDue.due;
     const trelloUrl = input.trelloUrl !== undefined ? input.trelloUrl : existing.trelloUrl;
     let trelloShortLink =
       input.trelloShortLink !== undefined ? input.trelloShortLink : existing.trelloShortLink;
@@ -902,7 +920,7 @@ export async function updateCardHandler(
         input.priorityReason !== undefined ? input.priorityReason : existing.priorityReason,
       due,
       dueFirm: input.dueFirm !== undefined ? input.dueFirm : existing.dueFirm,
-      dueHasTime: input.dueHasTime !== undefined ? input.dueHasTime : existing.dueHasTime,
+      dueHasTime: normalizedDue.dueHasTime,
       recurrence: input.recurrence !== undefined ? input.recurrence : existing.recurrence,
       pinned: input.pinned !== undefined ? input.pinned : existing.pinned,
       deferUntil: input.deferUntil !== undefined ? input.deferUntil : existing.deferUntil,

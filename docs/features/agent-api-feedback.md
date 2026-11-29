@@ -90,9 +90,9 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] Store a date-only due as a calendar date, not midnight UTC.
-- [ ] Include the workspace timezone on webhook payloads that mention a due date.
-- [ ] Confirm how existing timestamp dues (for example Blood Pressure Reading at `2026-11-29T00:00Z`) are read so Eastern time no longer treats them as the previous evening.
+- [x] Store a date-only due as a calendar date, not midnight UTC.
+- [x] Include the workspace timezone on webhook payloads that mention a due date.
+- [x] Confirm how existing timestamp dues (for example Blood Pressure Reading at `2026-11-29T00:00Z`) are read so Eastern time no longer treats them as the previous evening.
 
 **Validation Gate 5:**
 

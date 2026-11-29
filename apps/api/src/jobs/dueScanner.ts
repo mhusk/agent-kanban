@@ -51,6 +51,7 @@ async function emitDueEventOnce(params: {
   flagField: 'dueSoonNotifiedAt' | 'overdueNotifiedAt';
   now: Date;
   nowIso: string;
+  timezone: string;
   skipWhileDeferred: boolean;
 }): Promise<boolean> {
   const cardRef = params.db.collection('cards').doc(params.cardId);
@@ -94,6 +95,7 @@ async function emitDueEventOnce(params: {
         dueFirm: updatedCard.dueFirm,
         dueHasTime: updatedCard.dueHasTime,
       },
+      timezone: params.timezone,
       createdAt: params.nowIso,
     });
 
@@ -214,6 +216,7 @@ export async function runDueScanner(
           flagField: 'overdueNotifiedAt',
           now,
           nowIso,
+          timezone,
           skipWhileDeferred: false,
         });
         if (emitted) {
@@ -236,6 +239,7 @@ export async function runDueScanner(
         flagField: 'dueSoonNotifiedAt',
         now,
         nowIso,
+        timezone,
         skipWhileDeferred: true,
       });
       if (emitted) {

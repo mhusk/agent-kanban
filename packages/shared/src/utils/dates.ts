@@ -1,6 +1,10 @@
 import { DateTime } from 'luxon';
 import type { Card, CardStatus } from '../schemas/card.js';
-import { isValidIanaTimezone } from '../schemas/common.js';
+import {
+  isIsoDateOnly,
+  isLegacyMidnightUtcDateOnly,
+  isValidIanaTimezone,
+} from '../schemas/common.js';
 
 export interface DueCardLike {
   due: string | null;
@@ -40,7 +44,7 @@ export function resolveEffectiveDueInstant(dueIso: string, dueHasTime: boolean, 
     throw new Error(`Invalid due ISO date/time: ${dueIso}`);
   }
 
-  if (dueHasTime) {
+  if (dueHasTime && !isIsoDateOnly(dueIso)) {
     return parsed.toUTC().toJSDate();
   }
 
@@ -119,6 +123,36 @@ export function isDueSoon(
       });
 
   return effectiveDueMs <= horizon.toMillis();
+}
+
+/**
+ * Extracts the `YYYY-MM-DD` calendar date for a due value in `tz`.
+ * Both plain `YYYY-MM-DD` strings and legacy `YYYY-MM-DDT00:00:00.000Z` date-only
+ * dues preserve their calendar date without shifting to the previous local evening.
+ */
+export function extractDueCalendarDate(due: string, dueHasTime: boolean, tz: string): string {
+  assertValidTimezone(tz);
+
+  const trimmed = due.trim();
+  if (isIsoDateOnly(trimmed) || (!dueHasTime && isLegacyMidnightUtcDateOnly(trimmed))) {
+    return trimmed.slice(0, 10);
+  }
+
+  const parsed = DateTime.fromISO(trimmed, { setZone: true });
+  if (!parsed.isValid) {
+    throw new Error(`Invalid due ISO date/time: ${due}`);
+  }
+
+  if (!dueHasTime) {
+    return `${String(parsed.year).padStart(4, '0')}-${String(parsed.month).padStart(2, '0')}-${String(parsed.day).padStart(2, '0')}`;
+  }
+
+  const zoned = parsed.setZone(tz);
+  const isoDate = zoned.toISODate();
+  if (!isoDate) {
+    throw new Error(`Unable to resolve due date in timezone ${tz}: ${due}`);
+  }
+  return isoDate;
 }
 
 /**
