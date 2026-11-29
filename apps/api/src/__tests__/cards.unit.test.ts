@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { CardSchema, type Card } from '@agent-kanban/shared';
-import { compareTodoCards, extractTrelloShortLink, nextMonotonicIso } from '../handlers/cards.js';
+import {
+  buildCardUrl,
+  compareTodoCards,
+  extractTrelloShortLink,
+  nextMonotonicIso,
+  toPublicCard,
+} from '../handlers/cards.js';
+import { DEFAULT_MCP_MAX_RESPONSE_BYTES, okToolResult } from '../mcp/server.js';
 import { computeFieldDiff } from '../services/activity.js';
 import {
   MAX_IDEMPOTENCY_KEY_LENGTH,
@@ -187,5 +194,34 @@ describe('Card handler & service unit tests', () => {
     expect(alexDocId).toMatch(/^cards\.create_[a-f0-9]{64}$/);
     expect(samDocId).toMatch(/^cards\.create_[a-f0-9]{64}$/);
     expect(alexDocId).not.toBe(samDocId);
+  });
+
+  it('strips searchTokens in toPublicCard and builds card URLs', () => {
+    const card = makeCard({ id: 'card-abc', searchTokens: ['sample', 'task'] });
+    const pub = toPublicCard(card);
+    expect('searchTokens' in pub).toBe(false);
+    expect(pub.id).toBe('card-abc');
+    expect(buildCardUrl('card-abc')).toBe('/cards/card-abc');
+    expect(buildCardUrl('card-abc', 'https://kanban.example.test/')).toBe(
+      'https://kanban.example.test/cards/card-abc',
+    );
+  });
+
+  it('returns complete structured RESPONSE_TOO_LARGE JSON instead of truncating oversized MCP payloads', () => {
+    const small = okToolResult({ ok: true });
+    expect('isError' in small).toBe(false);
+    expect(JSON.parse(small.content[0]!.text)).toEqual({ ok: true });
+
+    const oversizedPayload = {
+      cards: [{ id: 'card-big', description: 'x'.repeat(DEFAULT_MCP_MAX_RESPONSE_BYTES + 2000) }],
+    };
+    const oversized = okToolResult(oversizedPayload);
+    expect(oversized.isError).toBe(true);
+    const parsed = JSON.parse(oversized.content[0]!.text) as {
+      error: { code: string; details: { sizeBytes: number; maxBytes: number } };
+    };
+    expect(parsed.error.code).toBe('RESPONSE_TOO_LARGE');
+    expect(parsed.error.details.sizeBytes).toBeGreaterThan(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+    expect(parsed.error.details.maxBytes).toBe(DEFAULT_MCP_MAX_RESPONSE_BYTES);
   });
 });

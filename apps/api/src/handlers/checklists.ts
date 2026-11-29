@@ -16,16 +16,23 @@ import {
   type ChecklistItem,
   type FieldDiff,
   type LinkAttachment,
+  type PublicCard,
 } from '@agent-kanban/shared';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
 import type { AuthContext } from '../types/express.js';
-import { assertCardVisible, nextMonotonicIso, parseStoredCard, type HandlerDeps } from './cards.js';
+import {
+  assertCardVisible,
+  nextMonotonicIso,
+  parseStoredCard,
+  toPublicCard,
+  type HandlerDeps,
+} from './cards.js';
 
 interface CardMutationResult<TExtra> {
-  card: Card;
+  card: PublicCard;
   extra: TExtra;
 }
 
@@ -91,7 +98,7 @@ async function mutateCardInTransaction<TExtra>(
     });
 
     return {
-      card: validatedCard,
+      card: toPublicCard(validatedCard),
       extra,
     };
   });
@@ -102,7 +109,7 @@ export async function createChecklistHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card; checklist: Checklist }> {
+): Promise<{ card: PublicCard; checklist: Checklist }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(
     CreateCardChecklistInputSchema,
@@ -166,7 +173,7 @@ export async function updateChecklistHandler(
   rawChecklistId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card; checklist: Checklist }> {
+): Promise<{ card: PublicCard; checklist: Checklist }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const input = parseWithSchema(
@@ -254,7 +261,7 @@ export async function deleteChecklistHandler(
   rawChecklistId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const input = parseWithSchema(
@@ -314,7 +321,7 @@ export async function addChecklistItemHandler(
   rawChecklistId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card; item: ChecklistItem }> {
+): Promise<{ card: PublicCard; item: ChecklistItem }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const input = parseWithSchema(
@@ -390,7 +397,7 @@ export async function updateChecklistItemHandler(
   rawItemId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card; item: ChecklistItem }> {
+): Promise<{ card: PublicCard; item: ChecklistItem }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const itemId = parseWithSchema(EntityIdSchema, rawItemId, 'Invalid checklist item ID');
@@ -473,7 +480,7 @@ export async function deleteChecklistItemHandler(
   rawItemId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const itemId = parseWithSchema(EntityIdSchema, rawItemId, 'Invalid checklist item ID');
@@ -547,7 +554,7 @@ export async function addCardLinkHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card; link: LinkAttachment }> {
+): Promise<{ card: PublicCard; link: LinkAttachment }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(
     AddCardLinkInputSchema,
@@ -602,7 +609,7 @@ export async function deleteCardLinkHandler(
   rawLinkId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const linkId = parseWithSchema(EntityIdSchema, rawLinkId, 'Invalid link ID');
   const input = parseWithSchema(

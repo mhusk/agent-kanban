@@ -18,6 +18,7 @@ import {
   type Card,
   type Checklist,
   type Comment,
+  type PublicCard,
   type SmartQueryType,
   type User,
 } from '@agent-kanban/shared';
@@ -39,6 +40,7 @@ import {
   dedupeStrings,
   nextMonotonicIso,
   parseStoredCard,
+  toPublicCard,
   type CompleteCardHandlerDeps,
   type CreateCardHandlerOptions,
 } from './cards.js';
@@ -104,7 +106,7 @@ export async function bulkUpdatePrioritiesHandler(
   auth: AuthContext,
   rawInput: unknown,
   options: CreateCardHandlerOptions = {},
-): Promise<{ status: number; body: { cards: Card[] }; replayed: boolean }> {
+): Promise<{ status: number; body: { cards: PublicCard[] }; replayed: boolean }> {
   const input = parseWithSchema(
     BulkPriorityUpdateSchema,
     rawInput,
@@ -173,7 +175,7 @@ export async function bulkUpdatePrioritiesHandler(
 
       return {
         status: 200,
-        body: { cards: updatedCards },
+        body: { cards: updatedCards.map(toPublicCard) },
       };
     },
   });
@@ -183,7 +185,7 @@ export async function bulkUpdateCardsHandler(
   auth: AuthContext,
   rawInput: unknown,
   options: CreateCardHandlerOptions = {},
-): Promise<{ status: number; body: { cards: Card[] }; replayed: boolean }> {
+): Promise<{ status: number; body: { cards: PublicCard[] }; replayed: boolean }> {
   const input = parseWithSchema(BulkCardUpdateSchema, rawInput, 'Invalid bulk card update payload');
   assertUniqueCardIds(input.updates.map((u) => u.cardId));
 
@@ -324,7 +326,7 @@ export async function bulkUpdateCardsHandler(
 
       return {
         status: 200,
-        body: { cards: updatedCards },
+        body: { cards: updatedCards.map(toPublicCard) },
       };
     },
   });
@@ -422,7 +424,7 @@ export async function bulkCompleteCardsHandler(
   options: CreateCardHandlerOptions & { householdTimezone?: string } = {},
 ): Promise<{
   status: number;
-  body: { cards: Card[]; completedCardIds: string[]; recurringResetCardIds: string[] };
+  body: { cards: PublicCard[]; completedCardIds: string[]; recurringResetCardIds: string[] };
   replayed: boolean;
 }> {
   const input = parseWithSchema(BulkCompleteCardsSchema, rawInput, 'Invalid bulk complete payload');
@@ -513,7 +515,11 @@ export async function bulkCompleteCardsHandler(
 
       return {
         status: 200,
-        body: { cards: updatedCards, completedCardIds, recurringResetCardIds },
+        body: {
+          cards: updatedCards.map(toPublicCard),
+          completedCardIds,
+          recurringResetCardIds,
+        },
       };
     },
   });
@@ -523,7 +529,7 @@ export async function smartQueryCardsHandler(
   auth: AuthContext,
   rawQuery: unknown,
   deps: CompleteCardHandlerDeps = {},
-): Promise<{ query: SmartQueryType; days: number; timezone: string; cards: Card[] }> {
+): Promise<{ query: SmartQueryType; days: number; timezone: string; cards: PublicCard[] }> {
   const input = parseWithSchema(
     SmartQueryInputSchema,
     rawQuery ?? {},
@@ -560,7 +566,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: matched,
+        cards: matched.map(toPublicCard),
       };
     }
     case 'stale_in_todo_days': {
@@ -581,7 +587,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: stale,
+        cards: stale.map(toPublicCard),
       };
     }
     case 'upcoming_recurring': {
@@ -619,7 +625,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: matched,
+        cards: matched.map(toPublicCard),
       };
     }
     default: {
@@ -633,7 +639,7 @@ export async function smartQueryCardsHandler(
   }
 }
 
-export interface SnapshotCardSummary extends Card {
+export interface SnapshotCardSummary extends PublicCard {
   isOverdue: boolean;
   isDueSoon: boolean;
   checklistCounts: { checked: number; total: number };
@@ -752,7 +758,7 @@ export async function workspaceSnapshotHandler(
     }
 
     return {
-      ...card,
+      ...toPublicCard(card),
       isOverdue: isOverdue(card, now, tz),
       isDueSoon: isDueSoon(card, now, tz, 2),
       checklistCounts: { checked, total },

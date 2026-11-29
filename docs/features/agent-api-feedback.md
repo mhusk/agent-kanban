@@ -34,9 +34,9 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] Remove `searchTokens` and any other internal index fields from every MCP and REST card response, including `create_card`.
-- [ ] Never cut a tool response mid-object. If a payload cannot fit, return a structured too-large error with a cursor or a smaller default, not truncated JSON.
-- [ ] Return `id`, the card URL, and the fields that were set from `create_card`, plus the score and reason once Phase 3 lands.
+- [x] Remove `searchTokens` and any other internal index fields from every MCP and REST card response, including `create_card`.
+- [x] Never cut a tool response mid-object. If a payload cannot fit, return a structured too-large error with a cursor or a smaller default, not truncated JSON.
+- [x] Return `id`, the card URL, and the fields that were set from `create_card`, plus the score and reason once Phase 3 lands.
 
 **Validation Gate 1:**
 

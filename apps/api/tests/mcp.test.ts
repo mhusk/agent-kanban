@@ -173,8 +173,21 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
         note: 'Created via MCP',
       },
     });
-    const privateCardPayload = parseToolText<{ card: Card }>(createdPrivate);
+    const privateCardPayload = parseToolText<{ id: string; cardUrl: string; card: Card }>(
+      createdPrivate,
+    );
     const privateCardId = privateCardPayload.card.id;
+    expect(privateCardPayload.id).toBe(privateCardId);
+    expect(privateCardPayload.cardUrl).toMatch(new RegExp(`/cards/${privateCardId}$`));
+    expect('searchTokens' in privateCardPayload.card).toBe(false);
+
+    const listed = await alexClient.callTool({
+      name: 'list_cards',
+      arguments: {},
+    });
+    const listedRawText = (listed as { content: Array<{ text?: string }> }).content[0]?.text ?? '';
+    const listedPayload = JSON.parse(listedRawText) as { cards: Card[] };
+    expect(listedPayload.cards.every((c) => !('searchTokens' in c))).toBe(true);
 
     // Bulk reprioritize via MCP JWT
     const bulkPrio = await alexClient.callTool({
@@ -346,6 +359,32 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     );
     expect(rescoreActivity?.actorType).toBe('agent');
     expect(rescoreActivity?.note).toBe('Please score again');
+
+    // Phase 1 oversized response guard: > 20 KB single card returns structured RESPONSE_TOO_LARGE JSON (never truncated)
+    const largeCardRes = await fetch(`${BASE_URL}/api/cards`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${alexToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: 'Oversized description card',
+        description: 'a'.repeat(19500),
+        assignedUserIds: ['user-alex'],
+      }),
+    });
+    expect(largeCardRes.status).toBe(201);
+    const largeCardId = ((await largeCardRes.json()) as { id: string }).id;
+    const hugeGet = await alexClient.callTool({
+      name: 'get_card',
+      arguments: { cardId: largeCardId },
+    });
+    expect((hugeGet as { isError?: boolean }).isError).toBe(true);
+    const hugeErr = parseToolText<{
+      error: { code: string; details: { sizeBytes: number; maxBytes: number } };
+    }>(hugeGet);
+    expect(hugeErr.error.code).toBe('RESPONSE_TOO_LARGE');
+    expect(hugeErr.error.details.sizeBytes).toBeGreaterThan(hugeErr.error.details.maxBytes);
 
     await alexClient.close();
   });

@@ -43,6 +43,7 @@ import {
   workspaceSnapshotHandler,
 } from '../handlers/priorities.js';
 import { AppError } from '../lib/errors.js';
+import { resolvePublicOrigin } from '../lib/origin.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
 import { normalizeIdempotencyKey } from '../services/idempotency.js';
 import type { AuthContext } from '../types/express.js';
@@ -65,7 +66,10 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
       try {
         const auth = requireReqAuth(req);
         const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
-        const result = await createCardHandler(auth, req.body, { idempotencyKey });
+        const result = await createCardHandler(auth, req.body, {
+          idempotencyKey,
+          publicOrigin: resolvePublicOrigin(req),
+        });
         if (result.replayed) {
           res.setHeader('X-Idempotent-Replay', 'true');
         }

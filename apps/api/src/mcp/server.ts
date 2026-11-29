@@ -64,9 +64,12 @@ import type { AuthContext } from '../types/express.js';
 export interface CreateMcpServerOptions {
   headerAgentName?: string;
   householdTimezone?: string;
+  publicOrigin?: string;
+  maxResponseBytes?: number;
 }
 
 const MAX_AGENT_NAME_LENGTH = 120;
+export const DEFAULT_MCP_MAX_RESPONSE_BYTES = 18_000;
 
 /**
  * Stamps `actorType: 'agent'` on every `/mcp` invocation (including OAuth 2.1 JWT
@@ -93,9 +96,33 @@ export function toMcpAgentAuth(
   };
 }
 
-function okToolResult(data: unknown) {
+export function okToolResult(
+  data: unknown,
+  maxResponseBytes: number = DEFAULT_MCP_MAX_RESPONSE_BYTES,
+) {
+  const text = JSON.stringify(data);
+  const sizeBytes = Buffer.byteLength(text, 'utf8');
+  if (sizeBytes > maxResponseBytes) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text' as const,
+          text: JSON.stringify({
+            error: {
+              code: 'RESPONSE_TOO_LARGE',
+              message:
+                'Tool response exceeds maximum safe size; use pagination (limit/cursor) or compact view.',
+              details: { sizeBytes, maxBytes: maxResponseBytes },
+            },
+          }),
+        },
+      ],
+    };
+  }
+
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify(data) }],
+    content: [{ type: 'text' as const, text }],
   };
 }
 
@@ -134,9 +161,9 @@ function errorToolResult(error: unknown) {
   };
 }
 
-async function runTool(fn: () => Promise<unknown>) {
+async function runTool(fn: () => Promise<unknown>, maxResponseBytes?: number) {
   try {
-    return okToolResult(await fn());
+    return okToolResult(await fn(), maxResponseBytes);
   } catch (error) {
     return errorToolResult(error);
   }
@@ -151,6 +178,8 @@ export function createMcpServer(
     version: SHARED_VERSION,
   });
 
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MCP_MAX_RESPONSE_BYTES;
+  const invokeTool = (fn: () => Promise<unknown>) => runTool(fn, maxResponseBytes);
   const agentAuth = (argAgentName?: string) =>
     toMcpAgentAuth(baseAuth, options.headerAgentName, argAgentName);
 
@@ -174,7 +203,7 @@ export function createMcpServer(
         hasRecurrence: z.enum(['true', 'false']).optional(),
       },
     },
-    async (args) => runTool(() => listCardsHandler(agentAuth(), args)),
+    async (args) => invokeTool(() => listCardsHandler(agentAuth(), args)),
   );
 
   server.registerTool(
@@ -187,7 +216,7 @@ export function createMcpServer(
       },
     },
     async (args) =>
-      runTool(() =>
+      invokeTool(() =>
         listRecurringCardsHandler(agentAuth(), args, {
           householdTimezone: options.householdTimezone,
         }),
@@ -203,7 +232,7 @@ export function createMcpServer(
         cardId: EntityIdSchema,
       },
     },
-    async ({ cardId }) => runTool(() => getCardByIdHandler(agentAuth(), cardId)),
+    async ({ cardId }) => invokeTool(() => getCardByIdHandler(agentAuth(), cardId)),
   );
 
   // 3. get_card_by_trello
@@ -216,7 +245,7 @@ export function createMcpServer(
         shortLink: z.string().optional(),
       },
     },
-    async (args) => runTool(() => getCardByTrelloHandler(agentAuth(), args)),
+    async (args) => invokeTool(() => getCardByTrelloHandler(agentAuth(), args)),
   );
 
   // 4. search_cards
@@ -229,7 +258,7 @@ export function createMcpServer(
         archived: z.enum(['true', 'false', 'all']).optional(),
       },
     },
-    async (args) => runTool(() => searchCardsHandler(agentAuth(), args)),
+    async (args) => invokeTool(() => searchCardsHandler(agentAuth(), args)),
   );
 
   // 5. get_workspace_snapshot
@@ -241,7 +270,7 @@ export function createMcpServer(
       inputSchema: {},
     },
     async () =>
-      runTool(() =>
+      invokeTool(() =>
         workspaceSnapshotHandler(agentAuth(), {
           householdTimezone: options.householdTimezone,
         }),
@@ -257,7 +286,7 @@ export function createMcpServer(
         includeArchived: z.boolean().optional(),
       },
     },
-    async (args) => runTool(() => listTagsHandler(agentAuth(), args)),
+    async (args) => invokeTool(() => listTagsHandler(agentAuth(), args)),
   );
 
   // 6. smart_query_cards
@@ -272,7 +301,7 @@ export function createMcpServer(
       },
     },
     async (args) =>
-      runTool(() =>
+      invokeTool(() =>
         smartQueryCardsHandler(agentAuth(), args, {
           householdTimezone: options.householdTimezone,
         }),
@@ -291,7 +320,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, ...pagination }) =>
-      runTool(() =>
+      invokeTool(() =>
         cardId
           ? listCardActivityHandler(agentAuth(), cardId, pagination)
           : listGlobalActivityHandler(agentAuth(), pagination),
@@ -330,8 +359,11 @@ export function createMcpServer(
       },
     },
     async ({ idempotencyKey, agentName, ...body }) =>
-      runTool(async () => {
-        const res = await createCardHandler(agentAuth(agentName), body, { idempotencyKey });
+      invokeTool(async () => {
+        const res = await createCardHandler(agentAuth(agentName), body, {
+          idempotencyKey,
+          publicOrigin: options.publicOrigin,
+        });
         return { ...res.body, replayed: res.replayed };
       }),
   );
@@ -366,7 +398,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, agentName, ...body }) =>
-      runTool(() => updateCardHandler(agentAuth(agentName), cardId, body)),
+      invokeTool(() => updateCardHandler(agentAuth(agentName), cardId, body)),
   );
 
   // 10. change_card_status
@@ -383,7 +415,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, agentName, ...body }) =>
-      runTool(() => changeCardStatusHandler(agentAuth(agentName), cardId, body)),
+      invokeTool(() => changeCardStatusHandler(agentAuth(agentName), cardId, body)),
   );
 
   // 11. complete_card
@@ -400,7 +432,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, agentName, ...body }) =>
-      runTool(() =>
+      invokeTool(() =>
         completeCardHandler(agentAuth(agentName), cardId, body, {
           householdTimezone: options.householdTimezone,
         }),
@@ -420,7 +452,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, agentName, ...body }) =>
-      runTool(() => rescoreCardHandler(agentAuth(agentName), cardId, body)),
+      invokeTool(() => rescoreCardHandler(agentAuth(agentName), cardId, body)),
   );
 
   // 12. archive_card
@@ -437,7 +469,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, agentName, ...body }) =>
-      runTool(() => archiveCardHandler(agentAuth(agentName), cardId, body)),
+      invokeTool(() => archiveCardHandler(agentAuth(agentName), cardId, body)),
   );
 
   // 13. bulk_update_priorities
@@ -454,7 +486,7 @@ export function createMcpServer(
       },
     },
     async ({ idempotencyKey, agentName, ...body }) =>
-      runTool(async () => {
+      invokeTool(async () => {
         const res = await bulkUpdatePrioritiesHandler(agentAuth(agentName), body, {
           idempotencyKey,
         });
@@ -476,7 +508,7 @@ export function createMcpServer(
       },
     },
     async ({ idempotencyKey, agentName, ...body }) =>
-      runTool(async () => {
+      invokeTool(async () => {
         const res = await bulkUpdateCardsHandler(agentAuth(agentName), body, { idempotencyKey });
         return { ...res.body, replayed: res.replayed };
       }),
@@ -495,7 +527,7 @@ export function createMcpServer(
       },
     },
     async ({ idempotencyKey, agentName, ...body }) =>
-      runTool(async () => {
+      invokeTool(async () => {
         const res = await bulkCompleteCardsHandler(agentAuth(agentName), body, {
           idempotencyKey,
           householdTimezone: options.householdTimezone,
@@ -517,7 +549,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, agentName, ...body }) =>
-      runTool(() => createCardCommentHandler(agentAuth(agentName), cardId, body)),
+      invokeTool(() => createCardCommentHandler(agentAuth(agentName), cardId, body)),
   );
 
   // 16. manage_checklist
@@ -555,7 +587,7 @@ export function createMcpServer(
       },
     },
     async ({ action, cardId, checklistId, itemId, agentName, ...rest }) =>
-      runTool(() => {
+      invokeTool(() => {
         const auth = agentAuth(agentName);
         switch (action) {
           case 'create_checklist':
@@ -591,7 +623,7 @@ export function createMcpServer(
       },
     },
     async ({ cardId, checklistId, itemId, agentName, ...body }) =>
-      runTool(() =>
+      invokeTool(() =>
         updateChecklistItemHandler(agentAuth(agentName), cardId, checklistId, itemId, body),
       ),
   );
@@ -613,7 +645,7 @@ export function createMcpServer(
       },
     },
     async ({ action, cardId, linkId, agentName, ...rest }) =>
-      runTool(() => {
+      invokeTool(() => {
         const auth = agentAuth(agentName);
         if (action === 'add') {
           return addCardLinkHandler(auth, cardId, rest);
@@ -633,7 +665,7 @@ export function createMcpServer(
         type: EventTypeSchema.optional(),
       },
     },
-    async (args) => runTool(() => listEventsHandler(agentAuth(), args)),
+    async (args) => invokeTool(() => listEventsHandler(agentAuth(), args)),
   );
 
   // 20. manage_subscriptions
@@ -654,7 +686,7 @@ export function createMcpServer(
       },
     },
     async ({ action, subscriptionId, agentName, ...rest }) =>
-      runTool(() => {
+      invokeTool(() => {
         const auth = agentAuth(agentName);
         switch (action) {
           case 'list':

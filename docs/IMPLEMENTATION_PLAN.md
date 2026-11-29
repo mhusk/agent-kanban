@@ -20,6 +20,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
 | [`comment-at-agent.md`](features/comment-at-agent.md) | Draft | Address user-owned agent connections via `@handle` in card comments with matching `card.commented` webhook filters. |
 | [`ios-home-screen-push.md`](features/ios-home-screen-push.md) | Draft | Home Screen web push notifications and unread-count icon badge for due, overdue, unsnooze, and `@mention` alerts. |
+| [`card-drag-reordering.md`](features/card-drag-reordering.md) | Draft | Animated desktop Kanban drag-and-drop (`@dnd-kit` lifted hover preview and live card-parting), persisted manual `sortOrder` in To-Do, Doing, and Blocked, and `Shift+↑/↓` keyboard reordering. |
 
 ---
 

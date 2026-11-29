@@ -29,6 +29,7 @@ import {
   type CardStatus,
   type Checklist,
   type LinkAttachment,
+  type PublicCard,
   type Recurrence,
 } from '@agent-kanban/shared';
 import { getConfig } from '../config.js';
@@ -192,6 +193,19 @@ function parseStoredActivity(id: string, rawData: Record<string, unknown>): Acti
   return parsed.data;
 }
 
+export function toPublicCard(card: Card): PublicCard {
+  const { searchTokens: _searchTokens, ...publicCard } = card;
+  return publicCard;
+}
+
+export function buildCardUrl(cardId: string, publicOrigin?: string): string {
+  const path = `/cards/${encodeURIComponent(cardId)}`;
+  if (!publicOrigin) {
+    return path;
+  }
+  return `${publicOrigin.replace(/\/+$/, '')}${path}`;
+}
+
 /**
  * Enforces card existence and visibility isolation. Returns 404 for both missing
  * and unauthorized cards so card IDs are never leaked.
@@ -269,13 +283,18 @@ const ActivityPaginationQuerySchema = z.object({
 
 export interface CreateCardHandlerOptions extends HandlerDeps {
   idempotencyKey?: string;
+  publicOrigin?: string;
 }
 
 export async function createCardHandler(
   auth: AuthContext,
   rawInput: unknown,
   options: CreateCardHandlerOptions = {},
-): Promise<{ status: number; body: { card: Card }; replayed: boolean }> {
+): Promise<{
+  status: number;
+  body: { id: string; cardUrl: string; card: PublicCard };
+  replayed: boolean;
+}> {
   const input = parseWithSchema(CreateCardInputSchema, rawInput, 'Invalid card creation payload');
   const db = options.db ?? getDb();
   const now = (options.now ?? (() => new Date()))();
@@ -384,7 +403,11 @@ export async function createCardHandler(
 
       return {
         status: 201,
-        body: { card },
+        body: {
+          id: card.id,
+          cardUrl: buildCardUrl(card.id, options.publicOrigin),
+          card: toPublicCard(card),
+        },
       };
     },
   });
@@ -394,7 +417,7 @@ export async function listCardsHandler(
   auth: AuthContext,
   rawQuery: unknown,
   deps: HandlerDeps = {},
-): Promise<{ cards: Card[] }> {
+): Promise<{ cards: PublicCard[] }> {
   const query = parseWithSchema(ListCardsQuerySchema, rawQuery ?? {}, 'Invalid card list filters');
   const db = deps.db ?? getDb();
   const now = (deps.now ?? (() => new Date()))();
@@ -479,14 +502,14 @@ export async function listCardsHandler(
 
   cards.sort(usePrioritySort ? compareTodoCards : compareUpdatedDesc);
 
-  return { cards };
+  return { cards: cards.map(toPublicCard) };
 }
 
 export async function searchCardsHandler(
   auth: AuthContext,
   rawQuery: unknown,
   deps: HandlerDeps = {},
-): Promise<{ cards: Card[] }> {
+): Promise<{ cards: PublicCard[] }> {
   const query = parseWithSchema(SearchCardsQuerySchema, rawQuery ?? {}, 'Invalid search query');
   const queryTokens = tokenizeQuery(query.q);
   if (queryTokens.length === 0) {
@@ -509,14 +532,14 @@ export async function searchCardsHandler(
 
   cards.sort(compareUpdatedDesc);
 
-  return { cards };
+  return { cards: cards.map(toPublicCard) };
 }
 
 export async function getCardByIdHandler(
   auth: AuthContext,
   rawCardId: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const db = deps.db ?? getDb();
 
@@ -524,7 +547,7 @@ export async function getCardByIdHandler(
   const card = snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null;
 
   return {
-    card: assertCardVisible(card, auth.ownerUserId),
+    card: toPublicCard(assertCardVisible(card, auth.ownerUserId)),
   };
 }
 
@@ -532,7 +555,7 @@ export async function getCardByTrelloHandler(
   auth: AuthContext,
   rawQuery: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const query = parseWithSchema(
     TrelloLookupQuerySchema,
     rawQuery ?? {},
@@ -593,7 +616,7 @@ export async function getCardByTrelloHandler(
     throw new AppError(404, 'CARD_NOT_FOUND', 'Card not found');
   }
 
-  return { card: matched };
+  return { card: toPublicCard(matched) };
 }
 
 export async function updateCardHandler(
@@ -601,7 +624,7 @@ export async function updateCardHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(UpdateCardInputSchema, rawInput, 'Invalid card update payload');
   const db = deps.db ?? getDb();
@@ -721,7 +744,7 @@ export async function updateCardHandler(
     return nextCard;
   });
 
-  return { card: updated };
+  return { card: toPublicCard(updated) };
 }
 
 export async function changeCardStatusHandler(
@@ -729,7 +752,7 @@ export async function changeCardStatusHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(
     ChangeCardStatusInputSchema,
@@ -794,7 +817,7 @@ export async function changeCardStatusHandler(
     return nextCard;
   });
 
-  return { card: updated };
+  return { card: toPublicCard(updated) };
 }
 
 export async function archiveCardHandler(
@@ -802,7 +825,7 @@ export async function archiveCardHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(ArchiveCardInputSchema, rawInput ?? {}, 'Invalid archive payload');
   const db = deps.db ?? getDb();
@@ -861,7 +884,7 @@ export async function archiveCardHandler(
     return nextCard;
   });
 
-  return { card: updated };
+  return { card: toPublicCard(updated) };
 }
 
 export interface CompleteCardHandlerDeps extends HandlerDeps {
@@ -873,7 +896,7 @@ export async function completeCardHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: CompleteCardHandlerDeps = {},
-): Promise<{ card: Card; recurringReset: boolean }> {
+): Promise<{ card: PublicCard; recurringReset: boolean }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(
     CompleteCardInputSchema,
@@ -945,7 +968,7 @@ export async function completeCardHandler(
       });
 
       return {
-        card: nextCard,
+        card: toPublicCard(nextCard),
         recurringReset: false,
       };
     }
@@ -1044,7 +1067,7 @@ export async function completeCardHandler(
     });
 
     return {
-      card: nextCard,
+      card: toPublicCard(nextCard),
       recurringReset: true,
     };
   });
@@ -1281,7 +1304,7 @@ function earliestScheduleInstantMs(entry: RecurringScheduleEntry): number {
 }
 
 export interface RecurringScheduleEntry {
-  card: Card;
+  card: PublicCard;
   nextOccurrences: string[];
   cadence: string;
   effectiveLeadDays: number;
@@ -1292,7 +1315,7 @@ export interface RecurringScheduleResult {
   timezone: string;
   horizonDays: number;
   recurring: RecurringScheduleEntry[];
-  deferredCards: Card[];
+  deferredCards: PublicCard[];
 }
 
 export async function listRecurringCardsHandler(
@@ -1316,7 +1339,7 @@ export async function listRecurringCardsHandler(
     .get();
 
   const recurring: RecurringScheduleEntry[] = [];
-  const deferredCards: Card[] = [];
+  const deferredCards: PublicCard[] = [];
 
   for (const doc of snap.docs) {
     const card = parseStoredCard(doc.id, doc.data());
@@ -1330,7 +1353,7 @@ export async function listRecurringCardsHandler(
         card.dueHasTime,
       );
       recurring.push({
-        card,
+        card: toPublicCard(card),
         nextOccurrences,
         cadence: describeRecurrenceCadence(card.recurrence),
         effectiveLeadDays: effectiveLeadDaysForRecurrence(
@@ -1346,7 +1369,7 @@ export async function listRecurringCardsHandler(
     }
 
     if (isCardDeferred(card, now)) {
-      deferredCards.push(card);
+      deferredCards.push(toPublicCard(card));
     }
   }
 
@@ -1376,7 +1399,7 @@ export async function rescoreCardHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: Card }> {
+): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(RescoreCardInputSchema, rawInput ?? {}, 'Invalid rescore payload');
   const db = deps.db ?? getDb();
@@ -1431,5 +1454,5 @@ export async function rescoreCardHandler(
     return nextCard;
   });
 
-  return { card: updated };
+  return { card: toPublicCard(updated) };
 }

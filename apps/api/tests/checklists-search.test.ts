@@ -121,8 +121,10 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     expect(addChecklist.status).toBe(201);
     const checklistId = addChecklist.data.checklist.id;
     expect(addChecklist.data.checklist.items).toHaveLength(2);
-    expect(addChecklist.data.card.searchTokens).toContain('basement');
-    expect(addChecklist.data.card.searchTokens).toContain('foam');
+    expect('searchTokens' in addChecklist.data.card).toBe(false);
+    const afterAddSnap = await db.collection('cards').doc(cardId).get();
+    expect(afterAddSnap.data()?.searchTokens).toContain('basement');
+    expect(afterAddSnap.data()?.searchTokens).toContain('foam');
 
     // 2. Rename & replace items
     const existingItem = addChecklist.data.checklist.items[0]!;
@@ -144,7 +146,9 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     expect(renamed.status).toBe(200);
     expect(renamed.data.checklist.title).toBe('Basement Shutoff Steps');
     expect(renamed.data.checklist.items).toHaveLength(2);
-    expect(renamed.data.card.searchTokens).toContain('bleeder');
+    expect('searchTokens' in renamed.data.card).toBe(false);
+    const afterRenameSnap = await db.collection('cards').doc(cardId).get();
+    expect(afterRenameSnap.data()?.searchTokens).toContain('bleeder');
 
     // Stale ifUpdatedAt returns 409
     const staleUpdate = await apiRequest<ApiErrorBody>(
@@ -176,7 +180,9 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     expect(addedItem.status).toBe(201);
     const hoseItemId = addedItem.data.item.id;
     expect(addedItem.data.item.checked).toBe(false);
-    expect(addedItem.data.card.searchTokens).toContain('garden');
+    expect('searchTokens' in addedItem.data.card).toBe(false);
+    const afterItemAddSnap = await db.collection('cards').doc(cardId).get();
+    expect(afterItemAddSnap.data()?.searchTokens).toContain('garden');
 
     // Search finds word in newly added checklist item
     const searchGarden = await apiRequest<{ cards: Card[] }>('/api/cards/search?q=garden+hose', {
@@ -201,8 +207,10 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     expect(toggledItem.status).toBe(200);
     expect(toggledItem.data.item.checked).toBe(true);
     expect(toggledItem.data.item.text).toBe('Coil garden hose inside garage');
-    expect(toggledItem.data.card.searchTokens).toContain('coil');
-    expect(toggledItem.data.card.searchTokens).not.toContain('shed');
+    expect('searchTokens' in toggledItem.data.card).toBe(false);
+    const afterToggleSnap = await db.collection('cards').doc(cardId).get();
+    expect(afterToggleSnap.data()?.searchTokens).toContain('coil');
+    expect(afterToggleSnap.data()?.searchTokens).not.toContain('shed');
 
     // 5. Delete item & verify search tokens update
     const deletedItem = await apiRequest<{ card: Card }>(
@@ -214,7 +222,9 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
       },
     );
     expect(deletedItem.status).toBe(200);
-    expect(deletedItem.data.card.searchTokens).not.toContain('coil');
+    expect('searchTokens' in deletedItem.data.card).toBe(false);
+    const afterDeleteItemSnap = await db.collection('cards').doc(cardId).get();
+    expect(afterDeleteItemSnap.data()?.searchTokens).not.toContain('coil');
 
     const searchCoilAfterDelete = await apiRequest<{ cards: Card[] }>('/api/cards/search?q=coil', {
       token: alexToken,
@@ -233,7 +243,9 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     );
     expect(deletedChecklist.status).toBe(200);
     expect(deletedChecklist.data.card.checklists).toHaveLength(0);
-    expect(deletedChecklist.data.card.searchTokens).not.toContain('bleeder');
+    expect('searchTokens' in deletedChecklist.data.card).toBe(false);
+    const afterDeleteChecklistSnap = await db.collection('cards').doc(cardId).get();
+    expect(afterDeleteChecklistSnap.data()?.searchTokens).not.toContain('bleeder');
 
     // Verify activity entries recorded all checklist actions
     const activityRes = await apiRequest<{ activity: Activity[] }>(

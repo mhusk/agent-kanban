@@ -4,25 +4,11 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { getConfig, type AppConfig } from '../config.js';
 import { EMULATOR_JWT_ISSUER } from '../lib/emulatorAuth.js';
 import { AppError } from '../lib/errors.js';
+import { resolvePublicOrigin } from '../lib/origin.js';
 import { createMcpServer } from '../mcp/server.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
 
-function firstHeaderValue(raw: string | undefined): string | null {
-  if (!raw) {
-    return null;
-  }
-  const first = raw.split(',')[0]?.trim();
-  return first && first.length > 0 ? first : null;
-}
-
-export function resolvePublicOrigin(req: Request): string {
-  const proto = firstHeaderValue(req.header('x-forwarded-proto')) ?? req.protocol ?? 'http';
-  const host =
-    firstHeaderValue(req.header('x-forwarded-host')) ??
-    firstHeaderValue(req.header('host')) ??
-    '127.0.0.1';
-  return `${proto}://${host}`;
-}
+export { resolvePublicOrigin };
 
 export function createMcpRouter(configOverride?: AppConfig): Router {
   const router = Router();
@@ -75,6 +61,7 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
       const server = createMcpServer(auth, {
         headerAgentName: req.header('x-agent-name'),
         householdTimezone: config.householdTimezone,
+        publicOrigin: resolvePublicOrigin(req),
       });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

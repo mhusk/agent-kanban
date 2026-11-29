@@ -126,6 +126,9 @@ export const CardSchema = z.object({
 });
 export type Card = z.infer<typeof CardSchema>;
 
+export const PublicCardSchema = CardSchema.omit({ searchTokens: true });
+export type PublicCard = z.infer<typeof PublicCardSchema>;
+
 export const CreateChecklistInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   items: z
