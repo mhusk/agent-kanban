@@ -395,6 +395,35 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
     expect(duePatch.data.card.due).toBe('2026-09-15T23:59:59.000Z');
     expect(duePatch.data.card.dueSoonNotifiedAt).toBeNull();
     expect(duePatch.data.card.overdueNotifiedAt).toBeNull();
+
+    // Updating links works and misspelled/unknown fields are rejected with 400 leaving card unchanged
+    const linksPatch = await apiRequest<{ card: Card }>(`/api/cards/${card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: {
+        links: [{ url: 'https://example.test/guide', label: 'Repair guide' }],
+      },
+    });
+    expect(linksPatch.status).toBe(200);
+    expect(linksPatch.data.card.links).toHaveLength(1);
+    expect(linksPatch.data.card.links[0]?.url).toBe('https://example.test/guide');
+
+    const badPatch = await apiRequest<ApiErrorBody>(`/api/cards/${card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: {
+        title: 'Should not persist',
+        prioriyScore: 88,
+      },
+    });
+    expect(badPatch.status).toBe(400);
+    expect(badPatch.data.error.code).toBe('VALIDATION_ERROR');
+
+    const afterBadPatch = await apiRequest<{ card: Card }>(`/api/cards/${card.id}`, {
+      token: alexToken,
+    });
+    expect(afterBadPatch.data.card.title).toBe(linksPatch.data.card.title);
+    expect(afterBadPatch.data.card.updatedAt).toBe(linksPatch.data.card.updatedAt);
   });
 
   it('resolves legacy Trello links by trelloUrl and trelloShortLink within visible cards', async () => {

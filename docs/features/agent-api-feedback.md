@@ -104,9 +104,9 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] `update_card` applies `links` the same way `create_card` does.
-- [ ] Reject unknown fields with a clear error instead of ignoring them.
-- [ ] Keep `manage_link` working for one-at-a-time edits.
+- [x] `update_card` applies `links` the same way `create_card` does.
+- [x] Reject unknown fields with a clear error instead of ignoring them.
+- [x] Keep `manage_link` working for one-at-a-time edits.
 
 **Validation Gate 6:**
 

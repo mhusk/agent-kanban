@@ -214,6 +214,12 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(updated.priorityScore).toBe(0);
     expect(UpdateCardInputSchema.parse({ priorityScore: 100 }).priorityScore).toBe(100);
     expect(UpdateCardInputSchema.parse({ priorityScore: null }).priorityScore).toBeNull();
+    expect(
+      UpdateCardInputSchema.parse({
+        links: [{ url: 'https://example.test/doc', label: 'Ref' }],
+      }).links,
+    ).toEqual([{ url: 'https://example.test/doc', label: 'Ref' }]);
+    expect(UpdateCardInputSchema.safeParse({ prioriyScore: 50 }).success).toBe(false);
 
     const statusChange = ChangeCardStatusInputSchema.parse({
       status: 'doing',

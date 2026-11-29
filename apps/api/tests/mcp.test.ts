@@ -549,6 +549,50 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(dateOnlyCard.due).toBe('2026-11-29');
     expect(dateOnlyCard.dueHasTime).toBe(false);
 
+    // Phase 6: update_card accepts links, rejects unknown fields, and manage_link still works
+    const updatedWithLink = await samClient.callTool({
+      name: 'update_card',
+      arguments: {
+        cardId: dateOnlyCard.id,
+        links: [{ url: 'https://example.test/bp-log', label: 'BP Log' }],
+      },
+    });
+    expect((updatedWithLink as { isError?: boolean }).isError).not.toBe(true);
+    const cardAfterUpdateLink = parseToolText<{ card: Card }>(updatedWithLink).card;
+    expect(cardAfterUpdateLink.links).toHaveLength(1);
+    expect(cardAfterUpdateLink.links[0]?.url).toBe('https://example.test/bp-log');
+
+    const badUpdate = await samClient.callTool({
+      name: 'update_card',
+      arguments: {
+        cardId: dateOnlyCard.id,
+        title: 'Should not save',
+        prioriyScore: 50,
+      },
+    });
+    expect((badUpdate as { isError?: boolean }).isError).toBe(true);
+
+    const cardUnchanged = parseToolText<{ card: Card }>(
+      await samClient.callTool({
+        name: 'get_card',
+        arguments: { cardId: dateOnlyCard.id },
+      }),
+    ).card;
+    expect(cardUnchanged.title).toBe('Blood Pressure Reading');
+    expect(cardUnchanged.updatedAt).toBe(cardAfterUpdateLink.updatedAt);
+
+    const managedAdd = await samClient.callTool({
+      name: 'manage_link',
+      arguments: {
+        action: 'add',
+        cardId: dateOnlyCard.id,
+        url: 'https://example.test/chart',
+        label: 'Chart',
+      },
+    });
+    expect((managedAdd as { isError?: boolean }).isError).not.toBe(true);
+    expect(parseToolText<{ card: Card }>(managedAdd).card.links).toHaveLength(2);
+
     await samClient.close();
   });
 });

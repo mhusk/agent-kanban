@@ -42,6 +42,15 @@ export const CreateLinkAttachmentInputSchema = z.object({
 });
 export type CreateLinkAttachmentInput = z.infer<typeof CreateLinkAttachmentInputSchema>;
 
+export const UpdateLinkAttachmentInputSchema = z
+  .object({
+    id: EntityIdSchema.optional(),
+    url: HttpUrlSchema,
+    label: z.string().trim().min(1).max(200).nullable().optional(),
+  })
+  .strict();
+export type UpdateLinkAttachmentInput = z.infer<typeof UpdateLinkAttachmentInputSchema>;
+
 const CRON_FIELD_REGEX = /^[A-Za-z0-9*,/?#-]+$/;
 
 export function isValidFiveFieldCron(expression: string): boolean {
@@ -258,27 +267,30 @@ export const CreateCardInputSchema = z.object({
 });
 export type CreateCardInput = z.infer<typeof CreateCardInputSchema>;
 
-export const UpdateCardInputSchema = z.object({
-  title: z.string().trim().min(1).max(300).optional(),
-  description: z.string().max(20000).optional(),
-  status: CardStatusSchema.optional(),
-  tags: NormalizedTagsSchema.optional(),
-  assignedUserIds: z.array(EntityIdSchema).optional(),
-  awareUserIds: z.array(EntityIdSchema).optional(),
-  priorityScore: PriorityScoreSchema.optional(),
-  priorityReason: PriorityReasonSchema.optional(),
-  due: CardDueSchema.nullable().optional(),
-  dueFirm: z.boolean().optional(),
-  dueHasTime: z.boolean().optional(),
-  recurrence: RecurrenceSchema.nullable().optional(),
-  pinned: z.boolean().optional(),
-  deferUntil: IsoDateTimeSchema.nullable().optional(),
-  archived: z.boolean().optional(),
-  trelloUrl: HttpUrlSchema.nullable().optional(),
-  trelloShortLink: z.string().trim().min(1).max(64).nullable().optional(),
-  ifUpdatedAt: IsoDateTimeSchema.optional(),
-  note: NoteSchema.optional(),
-});
+export const UpdateCardInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(300).optional(),
+    description: z.string().max(20000).optional(),
+    status: CardStatusSchema.optional(),
+    tags: NormalizedTagsSchema.optional(),
+    assignedUserIds: z.array(EntityIdSchema).optional(),
+    awareUserIds: z.array(EntityIdSchema).optional(),
+    priorityScore: PriorityScoreSchema.optional(),
+    priorityReason: PriorityReasonSchema.optional(),
+    due: CardDueSchema.nullable().optional(),
+    dueFirm: z.boolean().optional(),
+    dueHasTime: z.boolean().optional(),
+    recurrence: RecurrenceSchema.nullable().optional(),
+    pinned: z.boolean().optional(),
+    deferUntil: IsoDateTimeSchema.nullable().optional(),
+    archived: z.boolean().optional(),
+    links: z.array(UpdateLinkAttachmentInputSchema).optional(),
+    trelloUrl: HttpUrlSchema.nullable().optional(),
+    trelloShortLink: z.string().trim().min(1).max(64).nullable().optional(),
+    ifUpdatedAt: IsoDateTimeSchema.optional(),
+    note: NoteSchema.optional(),
+  })
+  .strict();
 export type UpdateCardInput = z.infer<typeof UpdateCardInputSchema>;
 
 export const ChangeCardStatusInputSchema = z.object({

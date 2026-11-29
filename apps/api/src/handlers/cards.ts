@@ -71,6 +71,7 @@ const TRACKED_CARD_DIFF_FIELDS = [
   'pinned',
   'deferUntil',
   'archived',
+  'links',
   'trelloUrl',
   'trelloShortLink',
 ] as const;
@@ -905,6 +906,20 @@ export async function updateCardHandler(
       trelloShortLink = extractTrelloShortLink(input.trelloUrl);
     }
 
+    const existingLinksById = new Map(existing.links.map((lnk) => [lnk.id, lnk]));
+    const links: LinkAttachment[] =
+      input.links !== undefined
+        ? input.links.map((item) => {
+            const matchedLink = item.id ? existingLinksById.get(item.id) : undefined;
+            return {
+              id: matchedLink ? matchedLink.id : `lnk-${crypto.randomUUID()}`,
+              url: item.url,
+              label: item.label ?? null,
+              createdAt: matchedLink?.createdAt ?? nowIso,
+            };
+          })
+        : existing.links;
+
     const nextCard = CardSchema.parse({
       ...existing,
       title,
@@ -925,6 +940,7 @@ export async function updateCardHandler(
       pinned: input.pinned !== undefined ? input.pinned : existing.pinned,
       deferUntil: input.deferUntil !== undefined ? input.deferUntil : existing.deferUntil,
       archived: input.archived !== undefined ? input.archived : existing.archived,
+      links,
       trelloUrl,
       trelloShortLink,
       enteredStatusAt: status !== existing.status ? nowIso : existing.enteredStatusAt,
