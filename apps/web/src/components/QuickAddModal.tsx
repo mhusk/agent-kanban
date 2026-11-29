@@ -193,10 +193,10 @@ export function QuickAddModal({
         idempotencyKey,
       );
     },
-    onSuccess: async () => {
-      await invalidateCardsAndTags(queryClient);
+    onSuccess: () => {
       resetForm();
       onClose();
+      void invalidateCardsAndTags(queryClient);
     },
     onError: (error) => {
       if (isApiError(error)) {

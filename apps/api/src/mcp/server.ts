@@ -188,7 +188,7 @@ export function createMcpServer(
     'list_cards',
     {
       description:
-        'List visible cards filtered by status, tag, assignee, aware user, or due window.',
+        'List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows and paged responses; pass `cursor` for next page or call `get_card` for full card detail.',
       inputSchema: {
         status: z.string().optional(),
         tag: z.string().optional(),
@@ -201,9 +201,19 @@ export function createMcpServer(
         sort: z.enum(['priority', 'updated']).optional(),
         includeDeferred: z.enum(['true', 'false']).optional(),
         hasRecurrence: z.enum(['true', 'false']).optional(),
+        view: z.enum(['compact', 'full']).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        cursor: z.string().trim().min(1).optional(),
       },
     },
-    async (args) => invokeTool(() => listCardsHandler(agentAuth(), args)),
+    async (args) =>
+      invokeTool(() =>
+        listCardsHandler(agentAuth(), args, {
+          defaultView: 'compact',
+          defaultLimit: 25,
+          maxPageBytes: 15_000,
+        }),
+      ),
   );
 
   server.registerTool(
@@ -227,7 +237,8 @@ export function createMcpServer(
   server.registerTool(
     'get_card',
     {
-      description: 'Fetch a single visible card by ID.',
+      description:
+        'Fetch a single visible card with full fields (description, checklists, links) by ID.',
       inputSchema: {
         cardId: EntityIdSchema,
       },
@@ -266,13 +277,21 @@ export function createMcpServer(
     'get_workspace_snapshot',
     {
       description:
-        'Single-call workspace snapshot of all open visible cards with dues, checklists, counts, and latest comment.',
-      inputSchema: {},
+        'Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows; pass `cursor` to page remaining open cards or call `get_card` for full card detail.',
+      inputSchema: {
+        view: z.enum(['compact', 'full']).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        cursor: z.string().trim().min(1).optional(),
+      },
     },
-    async () =>
+    async (args) =>
       invokeTool(() =>
         workspaceSnapshotHandler(agentAuth(), {
           householdTimezone: options.householdTimezone,
+          query: args,
+          defaultView: 'compact',
+          defaultLimit: 25,
+          maxPageBytes: 15_000,
         }),
       ),
   );

@@ -388,4 +388,116 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
     await alexClient.close();
   });
+
+  it('defaults list_cards and get_workspace_snapshot to compact paged responses for large boards', async () => {
+    const bulkDb = getTestFirestore();
+    await clearFirestoreEmulator();
+    await seedEmulator(bulkDb);
+    const freshSamToken = await getAuthToken('sam');
+    const samClient = await connectMcpClient(freshSamToken);
+
+    const longDesc = 'Morning brief detail line. '.repeat(48); // ~1.3 KB each -> >39 KB total
+    const createdIds: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const res = await fetch(`${BASE_URL}/api/cards`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${freshSamToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: `Bulk board card ${String(i).padStart(2, '0')}`,
+          description: longDesc,
+          assignedUserIds: ['user-sam'],
+          trelloShortLink: `Tr${String(i).padStart(4, '0')}`,
+        }),
+      });
+      expect(res.status).toBe(201);
+      createdIds.push(((await res.json()) as { id: string }).id);
+    }
+
+    // 1. Page list_cards (defaults to compact + limit 25)
+    const listedIds: string[] = [];
+    let listCursor: string | undefined;
+    let listPages = 0;
+    do {
+      const res = await samClient.callTool({
+        name: 'list_cards',
+        arguments: listCursor ? { cursor: listCursor } : {},
+      });
+      expect((res as { isError?: boolean }).isError).not.toBe(true);
+      const rawText = (res as { content: Array<{ text?: string }> }).content[0]?.text ?? '';
+      expect(Buffer.byteLength(rawText, 'utf8')).toBeLessThanOrEqual(18_000);
+      const parsed = JSON.parse(rawText) as {
+        cards: Array<Record<string, unknown>>;
+        nextCursor: string | null;
+        hasMore: boolean;
+        totalCount: number;
+      };
+      expect(parsed.cards.length).toBeGreaterThan(0);
+      for (const row of parsed.cards) {
+        expect('description' in row).toBe(false);
+        expect('searchTokens' in row).toBe(false);
+        expect(row).toHaveProperty('id');
+        expect(row).toHaveProperty('title');
+        expect(row).toHaveProperty('status');
+        expect(row).toHaveProperty('priorityScore');
+        expect(row).toHaveProperty('due');
+        expect(row).toHaveProperty('trelloShortLink');
+        listedIds.push(String(row.id));
+      }
+      listCursor = parsed.nextCursor ?? undefined;
+      listPages += 1;
+    } while (listCursor !== undefined);
+
+    expect(listPages).toBeGreaterThanOrEqual(2);
+    expect(new Set(listedIds).size).toBe(listedIds.length);
+    for (const id of createdIds) {
+      expect(listedIds).toContain(id);
+    }
+
+    // 2. Page get_workspace_snapshot (defaults to compact + paged)
+    const snapIds: string[] = [];
+    let snapCursor: string | undefined;
+    let snapPages = 0;
+    do {
+      const res = await samClient.callTool({
+        name: 'get_workspace_snapshot',
+        arguments: snapCursor ? { cursor: snapCursor } : {},
+      });
+      expect((res as { isError?: boolean }).isError).not.toBe(true);
+      const rawText = (res as { content: Array<{ text?: string }> }).content[0]?.text ?? '';
+      expect(Buffer.byteLength(rawText, 'utf8')).toBeLessThanOrEqual(18_000);
+      const parsed = JSON.parse(rawText) as {
+        cards: Array<Record<string, unknown>>;
+        nextCursor: string | null;
+        hasMore: boolean;
+        totalOpenCount: number;
+      };
+      for (const row of parsed.cards) {
+        expect('description' in row).toBe(false);
+        expect('searchTokens' in row).toBe(false);
+        snapIds.push(String(row.id));
+      }
+      snapCursor = parsed.nextCursor ?? undefined;
+      snapPages += 1;
+    } while (snapCursor !== undefined);
+
+    expect(snapPages).toBeGreaterThanOrEqual(2);
+    expect(new Set(snapIds).size).toBe(snapIds.length);
+    for (const id of createdIds) {
+      expect(snapIds).toContain(id);
+    }
+
+    // 3. get_card still returns the full card detail without searchTokens
+    const fullGet = await samClient.callTool({
+      name: 'get_card',
+      arguments: { cardId: createdIds[0]! },
+    });
+    const fullCard = parseToolText<{ card: Card }>(fullGet).card;
+    expect(fullCard.description).toBe(longDesc);
+    expect('searchTokens' in fullCard).toBe(false);
+
+    await samClient.close();
+  });
 });

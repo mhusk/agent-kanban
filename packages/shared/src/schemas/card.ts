@@ -129,6 +129,33 @@ export type Card = z.infer<typeof CardSchema>;
 export const PublicCardSchema = CardSchema.omit({ searchTokens: true });
 export type PublicCard = z.infer<typeof PublicCardSchema>;
 
+export const CompactCardSchema = z.object({
+  id: EntityIdSchema,
+  title: z.string().trim().min(1).max(300),
+  status: CardStatusSchema,
+  priorityScore: PriorityScoreSchema,
+  due: IsoDateTimeSchema.nullable(),
+  dueHasTime: z.boolean(),
+  dueFirm: z.boolean(),
+  pinned: z.boolean(),
+  tags: z.array(TagSchema),
+  assignedUserIds: z.array(EntityIdSchema),
+  trelloShortLink: z.string().trim().min(1).max(64).nullable(),
+  updatedAt: IsoDateTimeSchema,
+});
+export type CompactCard = z.infer<typeof CompactCardSchema>;
+
+export const CompactSnapshotCardSchema = CompactCardSchema.extend({
+  isOverdue: z.boolean(),
+  isDueSoon: z.boolean(),
+  checklistCounts: z.object({
+    checked: z.number().int().min(0),
+    total: z.number().int().min(0),
+  }),
+  linkCount: z.number().int().min(0),
+});
+export type CompactSnapshotCard = z.infer<typeof CompactSnapshotCardSchema>;
+
 export const CreateChecklistInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   items: z

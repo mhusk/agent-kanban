@@ -212,7 +212,10 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
         try {
           const auth = requireReqAuth(req);
           const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
-          const result = await workspaceSnapshotHandler(auth, { householdTimezone });
+          const result = await workspaceSnapshotHandler(auth, {
+            householdTimezone,
+            query: req.query,
+          });
           res.status(200).json(result);
         } catch (error) {
           next(error);

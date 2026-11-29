@@ -5,6 +5,8 @@ import {
   compareTodoCards,
   extractTrelloShortLink,
   nextMonotonicIso,
+  paginateItemsByCursorAndBytes,
+  toCompactCard,
   toPublicCard,
 } from '../handlers/cards.js';
 import { DEFAULT_MCP_MAX_RESPONSE_BYTES, okToolResult } from '../mcp/server.js';
@@ -223,5 +225,41 @@ describe('Card handler & service unit tests', () => {
     expect(parsed.error.code).toBe('RESPONSE_TOO_LARGE');
     expect(parsed.error.details.sizeBytes).toBeGreaterThan(DEFAULT_MCP_MAX_RESPONSE_BYTES);
     expect(parsed.error.details.maxBytes).toBe(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+  });
+
+  it('projects compact cards and paginates by cursor and byte budget without duplicates', () => {
+    const cards = Array.from({ length: 10 }, (_, idx) =>
+      makeCard({
+        id: `card-${idx}`,
+        title: `Task ${idx}`,
+        description: 'z'.repeat(300),
+      }),
+    );
+    const compact = cards.map(toCompactCard);
+    expect('description' in compact[0]!).toBe(false);
+    expect('searchTokens' in compact[0]!).toBe(false);
+    expect(compact[0]).toMatchObject({
+      id: 'card-0',
+      title: 'Task 0',
+      status: 'todo',
+      priorityScore: null,
+      due: null,
+      trelloShortLink: null,
+    });
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = paginateItemsByCursorAndBytes(compact, {
+        limit: 4,
+        cursor,
+        maxBytes: 900,
+        baseOverheadBytes: 100,
+      });
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+
+    expect(seen).toEqual(cards.map((c) => c.id));
   });
 });

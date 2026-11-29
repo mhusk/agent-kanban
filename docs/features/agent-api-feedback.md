@@ -48,9 +48,9 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] `list_cards` and `get_workspace_snapshot` default to compact rows: id, title, status, priority, due, `trelloShortLink`.
-- [ ] Add paging (cursor or page size plus next cursor) so a full board is not one response.
-- [ ] Keep a way to fetch the full card by id.
+- [x] `list_cards` and `get_workspace_snapshot` default to compact rows: id, title, status, priority, due, `trelloShortLink`.
+- [x] Add paging (cursor or page size plus next cursor) so a full board is not one response.
+- [x] Keep a way to fetch the full card by id.
 
 **Validation Gate 2:**
 

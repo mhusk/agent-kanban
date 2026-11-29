@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   BulkCardUpdateSchema,
   BulkCompleteCardsSchema,
@@ -18,6 +19,7 @@ import {
   type Card,
   type Checklist,
   type Comment,
+  type CompactSnapshotCard,
   type PublicCard,
   type SmartQueryType,
   type User,
@@ -39,7 +41,9 @@ import {
   compareUpdatedDesc,
   dedupeStrings,
   nextMonotonicIso,
+  paginateItemsByCursorAndBytes,
   parseStoredCard,
+  toCompactCard,
   toPublicCard,
   type CompleteCardHandlerDeps,
   type CreateCardHandlerOptions,
@@ -652,6 +656,19 @@ export interface WorkspaceSnapshotTagSummary {
   openCount: number;
 }
 
+const WorkspaceSnapshotQuerySchema = z.object({
+  view: z.enum(['compact', 'full']).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  cursor: z.string().trim().min(1).optional(),
+});
+
+export interface WorkspaceSnapshotDeps extends CompleteCardHandlerDeps {
+  query?: unknown;
+  defaultView?: 'compact' | 'full';
+  defaultLimit?: number;
+  maxPageBytes?: number;
+}
+
 export interface WorkspaceSnapshotResult {
   generatedAt: string;
   timezone: string;
@@ -667,14 +684,37 @@ export interface WorkspaceSnapshotResult {
     recurring: number;
   };
   tags: WorkspaceSnapshotTagSummary[];
-  cards: SnapshotCardSummary[];
-  deferredCards: SnapshotCardSummary[];
+  cards: Array<SnapshotCardSummary | CompactSnapshotCard>;
+  deferredCards: Array<SnapshotCardSummary | CompactSnapshotCard>;
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalOpenCount: number;
+}
+
+function summarizeChecklistCounts(card: Card): { checked: number; total: number } {
+  let checked = 0;
+  let total = 0;
+  for (const chk of card.checklists) {
+    for (const item of chk.items) {
+      total += 1;
+      if (item.checked) {
+        checked += 1;
+      }
+    }
+  }
+  return { checked, total };
 }
 
 export async function workspaceSnapshotHandler(
   auth: AuthContext,
-  deps: CompleteCardHandlerDeps = {},
+  deps: WorkspaceSnapshotDeps = {},
 ): Promise<WorkspaceSnapshotResult> {
+  const query = parseWithSchema(
+    WorkspaceSnapshotQuerySchema,
+    deps.query ?? {},
+    'Invalid workspace snapshot parameters',
+  );
+  const view = query.view ?? deps.defaultView ?? 'full';
   const db = deps.db ?? getDb();
   const tz = deps.householdTimezone ?? getConfig().householdTimezone;
   const now = (deps.now ?? (() => new Date()))();
@@ -721,63 +761,72 @@ export async function workspaceSnapshotHandler(
   ).length;
 
   const openCards = [...todoCards, ...doingCards, ...blockedCards];
-  const summaryCards = [...openCards, ...deferredSource];
-
-  const latestCommentSnaps = await Promise.all(
-    summaryCards.map((card) =>
-      db
-        .collection('cards')
-        .doc(card.id)
-        .collection('comments')
-        .orderBy('createdAt', 'desc')
-        .limit(1)
-        .get(),
-    ),
-  );
-
-  const summarize = (card: Card, index: number): SnapshotCardSummary => {
-    const commentSnap = latestCommentSnaps[index]!;
-    const commentDoc = commentSnap.docs[0];
-    let latestComment: Comment | null = null;
-    if (commentDoc) {
-      const parsed = CommentSchema.safeParse({ ...commentDoc.data(), id: commentDoc.id });
-      if (parsed.success) {
-        latestComment = parsed.data;
-      }
-    }
-
-    let checked = 0;
-    let total = 0;
-    for (const chk of card.checklists) {
-      for (const item of chk.items) {
-        total += 1;
-        if (item.checked) {
-          checked += 1;
-        }
-      }
-    }
-
-    return {
-      ...toPublicCard(card),
-      isOverdue: isOverdue(card, now, tz),
-      isDueSoon: isDueSoon(card, now, tz, 2),
-      checklistCounts: { checked, total },
-      linkCount: card.links.length,
-      latestComment,
-    };
-  };
-
-  const cards = openCards.map((card, index) => summarize(card, index));
-  const deferredCards = deferredSource.map((card, index) =>
-    summarize(card, openCards.length + index),
-  );
-
   const tags = aggregateTagSummaries(allCards).map((summary) => ({
     tag: summary.tag,
     openCount: summary.openCount,
   }));
 
-  return {
+  const effectiveLimit = query.limit ?? deps.defaultLimit;
+  const shouldPaginate =
+    effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
+  const includeDeferredItems = !shouldPaginate || query.cursor === undefined;
+
+  let projectedOpenCards: Array<SnapshotCardSummary | CompactSnapshotCard>;
+  let projectedDeferredCards: Array<SnapshotCardSummary | CompactSnapshotCard>;
+
+  if (view === 'compact') {
+    const toCompactSummary = (card: Card): CompactSnapshotCard => ({
+      ...toCompactCard(card),
+      isOverdue: isOverdue(card, now, tz),
+      isDueSoon: isDueSoon(card, now, tz, 2),
+      checklistCounts: summarizeChecklistCounts(card),
+      linkCount: card.links.length,
+    });
+    projectedOpenCards = openCards.map(toCompactSummary);
+    projectedDeferredCards = includeDeferredItems ? deferredSource.map(toCompactSummary) : [];
+  } else {
+    const deferredForComments = includeDeferredItems ? deferredSource : [];
+    const summaryCards = [...openCards, ...deferredForComments];
+    const latestCommentSnaps = await Promise.all(
+      summaryCards.map((card) =>
+        db
+          .collection('cards')
+          .doc(card.id)
+          .collection('comments')
+          .orderBy('createdAt', 'desc')
+          .limit(1)
+          .get(),
+      ),
+    );
+
+    const summarizeFull = (card: Card, index: number): SnapshotCardSummary => {
+      const commentSnap = latestCommentSnaps[index]!;
+      const commentDoc = commentSnap.docs[0];
+      let latestComment: Comment | null = null;
+      if (commentDoc) {
+        const parsed = CommentSchema.safeParse({ ...commentDoc.data(), id: commentDoc.id });
+        if (parsed.success) {
+          latestComment = parsed.data;
+        }
+      }
+
+      return {
+        ...toPublicCard(card),
+        isOverdue: isOverdue(card, now, tz),
+        isDueSoon: isDueSoon(card, now, tz, 2),
+        checklistCounts: summarizeChecklistCounts(card),
+        linkCount: card.links.length,
+        latestComment,
+      };
+    };
+
+    projectedOpenCards = openCards.map((card, index) => summarizeFull(card, index));
+    projectedDeferredCards = deferredForComments.map((card, index) =>
+      summarizeFull(card, openCards.length + index),
+    );
+  }
+
+  const baseEnvelope = {
     generatedAt: now.toISOString(),
     timezone: tz,
     ownerUserId: auth.ownerUserId,
@@ -788,11 +837,47 @@ export async function workspaceSnapshotHandler(
       blocked: blockedCards.length,
       done: doneCount,
       open: openCards.length,
-      deferred: deferredCards.length,
+      deferred: deferredSource.length,
       recurring: allCards.filter((card) => card.recurrence !== null).length,
     },
     tags,
-    cards,
-    deferredCards,
+    deferredCards: projectedDeferredCards,
+  };
+
+  if (!shouldPaginate) {
+    return {
+      ...baseEnvelope,
+      cards: projectedOpenCards,
+      nextCursor: null,
+      hasMore: false,
+      totalOpenCount: projectedOpenCards.length,
+    };
+  }
+
+  const baseOverheadBytes =
+    Buffer.byteLength(
+      JSON.stringify({
+        ...baseEnvelope,
+        cards: [],
+        nextCursor: null,
+        hasMore: false,
+        totalOpenCount: projectedOpenCards.length,
+      }),
+      'utf8',
+    ) + 120;
+
+  const page = paginateItemsByCursorAndBytes(projectedOpenCards, {
+    limit: effectiveLimit,
+    cursor: query.cursor,
+    maxBytes: deps.maxPageBytes,
+    baseOverheadBytes,
+  });
+
+  return {
+    ...baseEnvelope,
+    cards: page.items,
+    nextCursor: page.nextCursor,
+    hasMore: page.hasMore,
+    totalOpenCount: page.totalCount,
   };
 }

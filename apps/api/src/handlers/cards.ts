@@ -28,6 +28,7 @@ import {
   type Card,
   type CardStatus,
   type Checklist,
+  type CompactCard,
   type LinkAttachment,
   type PublicCard,
   type Recurrence,
@@ -198,6 +199,122 @@ export function toPublicCard(card: Card): PublicCard {
   return publicCard;
 }
 
+export function toCompactCard(card: Card | PublicCard): CompactCard {
+  return {
+    id: card.id,
+    title: card.title,
+    status: card.status,
+    priorityScore: card.priorityScore,
+    due: card.due,
+    dueHasTime: card.dueHasTime,
+    dueFirm: card.dueFirm,
+    pinned: card.pinned,
+    tags: card.tags,
+    assignedUserIds: card.assignedUserIds,
+    trelloShortLink: card.trelloShortLink,
+    updatedAt: card.updatedAt,
+  };
+}
+
+export function encodeCardPageCursor(lastId: string, offset: number): string {
+  return Buffer.from(JSON.stringify({ lastId, offset }), 'utf8').toString('base64url');
+}
+
+export function decodeCardPageCursor(cursor: string): { lastId: string; offset: number } {
+  try {
+    const raw = Buffer.from(cursor, 'base64url').toString('utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof (parsed as { lastId?: unknown }).lastId !== 'string' ||
+      (parsed as { lastId: string }).lastId.length === 0 ||
+      typeof (parsed as { offset?: unknown }).offset !== 'number' ||
+      !Number.isInteger((parsed as { offset: number }).offset) ||
+      (parsed as { offset: number }).offset < 0
+    ) {
+      throw new Error('Malformed cursor payload');
+    }
+    return {
+      lastId: (parsed as { lastId: string }).lastId,
+      offset: (parsed as { offset: number }).offset,
+    };
+  } catch {
+    throw new AppError(400, 'INVALID_CURSOR', 'Invalid pagination cursor');
+  }
+}
+
+export interface PaginateOptions {
+  limit?: number;
+  cursor?: string;
+  maxBytes?: number;
+  baseOverheadBytes?: number;
+}
+
+export interface PaginateResult<T> {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalCount: number;
+}
+
+export function paginateItemsByCursorAndBytes<T extends { id: string }>(
+  items: readonly T[],
+  opts: PaginateOptions = {},
+): PaginateResult<T> {
+  const totalCount = items.length;
+  let startIndex = 0;
+
+  if (opts.cursor !== undefined) {
+    const decoded = decodeCardPageCursor(opts.cursor);
+    const idIndex = items.findIndex((item) => item.id === decoded.lastId);
+    startIndex = idIndex !== -1 ? idIndex + 1 : Math.min(decoded.offset + 1, totalCount);
+  }
+
+  const remaining = items.slice(startIndex);
+  if (remaining.length === 0) {
+    return { items: [], nextCursor: null, hasMore: false, totalCount };
+  }
+
+  const limit = opts.limit ?? remaining.length;
+  const maxBytes = opts.maxBytes;
+  const baseOverheadBytes = opts.baseOverheadBytes ?? 0;
+
+  const pageItems: T[] = [];
+  let runningBytes = baseOverheadBytes + 2; // [] wrapper
+
+  for (let i = 0; i < remaining.length && pageItems.length < limit; i += 1) {
+    const item = remaining[i]!;
+    const itemBytes =
+      Buffer.byteLength(JSON.stringify(item), 'utf8') + (pageItems.length > 0 ? 1 : 0);
+    if (maxBytes !== undefined && runningBytes + itemBytes > maxBytes) {
+      if (pageItems.length === 0) {
+        throw new AppError(
+          413,
+          'RESPONSE_TOO_LARGE',
+          'Single item exceeds maximum safe tool response size; request compact view or fetch specific fields.',
+          { sizeBytes: runningBytes + itemBytes, maxBytes },
+        );
+      }
+      break;
+    }
+    pageItems.push(item);
+    runningBytes += itemBytes;
+  }
+
+  const lastOffset = startIndex + pageItems.length - 1;
+  const hasMore = startIndex + pageItems.length < totalCount;
+  const lastItem = pageItems[pageItems.length - 1];
+  const nextCursor = hasMore && lastItem ? encodeCardPageCursor(lastItem.id, lastOffset) : null;
+
+  return {
+    items: pageItems,
+    nextCursor,
+    hasMore,
+    totalCount,
+  };
+}
+
 export function buildCardUrl(cardId: string, publicOrigin?: string): string {
   const path = `/cards/${encodeURIComponent(cardId)}`;
   if (!publicOrigin) {
@@ -253,6 +370,9 @@ const ListCardsQuerySchema = z.object({
   sort: z.enum(['priority', 'updated']).optional(),
   includeDeferred: z.enum(['true', 'false']).optional(),
   hasRecurrence: z.enum(['true', 'false']).optional(),
+  view: z.enum(['compact', 'full']).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  cursor: z.string().trim().min(1).optional(),
 });
 
 const ListRecurringCardsQuerySchema = z.object({
@@ -413,11 +533,22 @@ export async function createCardHandler(
   });
 }
 
+export interface ListCardsHandlerDeps extends HandlerDeps {
+  defaultView?: 'compact' | 'full';
+  defaultLimit?: number;
+  maxPageBytes?: number;
+}
+
 export async function listCardsHandler(
   auth: AuthContext,
   rawQuery: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ cards: PublicCard[] }> {
+  deps: ListCardsHandlerDeps = {},
+): Promise<{
+  cards: Array<PublicCard | CompactCard>;
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalCount: number;
+}> {
   const query = parseWithSchema(ListCardsQuerySchema, rawQuery ?? {}, 'Invalid card list filters');
   const db = deps.db ?? getDb();
   const now = (deps.now ?? (() => new Date()))();
@@ -502,7 +633,34 @@ export async function listCardsHandler(
 
   cards.sort(usePrioritySort ? compareTodoCards : compareUpdatedDesc);
 
-  return { cards: cards.map(toPublicCard) };
+  const view = query.view ?? deps.defaultView ?? 'full';
+  const projected = view === 'compact' ? cards.map(toCompactCard) : cards.map(toPublicCard);
+  const effectiveLimit = query.limit ?? deps.defaultLimit;
+  const shouldPaginate =
+    effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
+
+  if (!shouldPaginate) {
+    return {
+      cards: projected,
+      nextCursor: null,
+      hasMore: false,
+      totalCount: projected.length,
+    };
+  }
+
+  const page = paginateItemsByCursorAndBytes(projected, {
+    limit: effectiveLimit,
+    cursor: query.cursor,
+    maxBytes: deps.maxPageBytes,
+    baseOverheadBytes: 180,
+  });
+
+  return {
+    cards: page.items,
+    nextCursor: page.nextCursor,
+    hasMore: page.hasMore,
+    totalCount: page.totalCount,
+  };
 }
 
 export async function searchCardsHandler(
