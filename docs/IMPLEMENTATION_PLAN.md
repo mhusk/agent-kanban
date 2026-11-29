@@ -119,6 +119,7 @@ Not milestone steps. The plan for each idea lives in `docs/features/`. This file
 - [`docs/features/card-detail-inline-edit.md`](features/card-detail-inline-edit.md) — draft. Card Detail title and description show as text until clicked. Command+Return (Control+Return on other keyboards) saves and returns to that text. Escape or a click outside discards. Tags, people, due date, and repeat each save from their own section. The comment box posts with the same shortcut.
 - [`docs/features/checklist-yes-no.md`](features/checklist-yes-no.md) — draft. Each checklist item can be unanswered, a green yes, or a red no. Counts stay yes/total until someone is marked no. Completing a repeating card clears both marks.
 - [`docs/features/ios-home-screen-push.md`](features/ios-home-screen-push.md) — draft. Home Screen web push and an unread-count badge. Due, overdue, unsnooze, and @mention alerts. The PWA install shell already exists. Building waits until asked.
+- [`docs/features/agent-api-feedback.md`](features/agent-api-feedback.md) — draft. Agent create, list, and update calls for a morning brief. The phases stay in that file. Building waits until asked.
 
 ---
 
