@@ -29,7 +29,20 @@ export function CardDetailDrawer({ user }: { user: User }) {
     if (!dialog.open) {
       dialog.showModal();
     }
+    // Opening the dialog scrolls the column strip back to the start. Put back the
+    // position recorded while the board was still scrolled.
+    const scroller = document.querySelector('[data-kanban-scroll]');
+    const stable =
+      scroller instanceof HTMLElement ? Number(scroller.dataset.boardScroll ?? '0') : 0;
+    const restoreBoardScroll = () => {
+      if (scroller instanceof HTMLElement && stable > 0 && scroller.scrollLeft === 0) {
+        scroller.scrollLeft = stable;
+      }
+    };
+    restoreBoardScroll();
+    const frame = window.requestAnimationFrame(restoreBoardScroll);
     return () => {
+      window.cancelAnimationFrame(frame);
       ignoreCloseRef.current = true;
       if (dialog.open) {
         dialog.close();

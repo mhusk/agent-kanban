@@ -150,7 +150,7 @@ test.describe('M8.1 keyboard shortcuts', () => {
     await expect(page.getByText('1 selected')).toHaveCount(0);
 
     await page.keyboard.press('p');
-    await expect(page.getByRole('link', { name: ALPHA })).toContainText('Pinned');
+    await expect(row(page, ALPHA).getByLabel('Pinned')).toBeVisible();
 
     await page.keyboard.press('j');
     await page.keyboard.press('c');

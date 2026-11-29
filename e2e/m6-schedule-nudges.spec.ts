@@ -189,7 +189,8 @@ test.describe('M6.4 Schedule tab, snooze, pin, and rescore', () => {
       .getByRole('link', { name: 'To-Do', exact: true })
       .click();
     await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
-    await expect(page.getByText('Pinned', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Pinned')).toBeVisible();
+    await expect(page.getByText('Pinned', { exact: true })).toHaveCount(0);
     const mainText = await page.locator('main').innerText();
     expect(mainText.indexOf(PIN_TITLE)).toBeGreaterThanOrEqual(0);
     expect(mainText.indexOf(PIN_TITLE)).toBeLessThan(mainText.indexOf(HIGH_SCORE_TITLE));

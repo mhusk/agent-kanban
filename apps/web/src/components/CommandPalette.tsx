@@ -99,7 +99,7 @@ export function CommandPalette({
     const board: PaletteCommand[] = [
       {
         id: 'board-list',
-        label: 'Board or List',
+        label: 'Board or Mobile',
         section: 'Navigate',
         keys: 'b',
         run: () => onBoard('toggle-view'),

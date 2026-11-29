@@ -2,6 +2,37 @@ import { normalizeTag, type User } from '@agent-kanban/shared';
 import type { PersonFilterValue } from '../hooks/useFilteredCards.js';
 import { Select } from './Select.js';
 
+export function CardSearchField({
+  searchText,
+  onSearchChange,
+}: {
+  searchText: string;
+  onSearchChange: (value: string) => void;
+}) {
+  return (
+    <div className="relative min-w-0 flex-1">
+      <input
+        type="search"
+        aria-label="Search cards"
+        placeholder="Search cards…"
+        value={searchText}
+        onChange={(event) => onSearchChange(event.target.value)}
+        className="min-h-11 w-full rounded-xl border border-slate-300 bg-white pr-14 pl-3.5 text-sm text-slate-900 placeholder:text-slate-400"
+      />
+      {searchText.length > 0 ? (
+        <button
+          type="button"
+          onClick={() => onSearchChange('')}
+          aria-label="Clear search"
+          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        >
+          Clear
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export interface FilterBarProps {
   searchText: string;
   onSearchChange: (value: string) => void;
@@ -12,6 +43,7 @@ export interface FilterBarProps {
   onPersonFilterChange: (value: PersonFilterValue) => void;
   users: readonly User[];
   currentUserId: string;
+  showSearch?: boolean;
 }
 
 export function FilterBar({
@@ -24,30 +56,14 @@ export function FilterBar({
   onPersonFilterChange,
   users,
   currentUserId,
+  showSearch = true,
 }: FilterBarProps) {
   return (
     <div className="-mx-4 border-b border-slate-200 bg-slate-50/95 px-4 py-3 sm:sticky sm:top-[calc(69px+var(--safe-area-top))] sm:z-10 sm:backdrop-blur">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-        <div className="relative min-w-0 flex-1">
-          <input
-            type="search"
-            aria-label="Search cards"
-            placeholder="Search cards…"
-            value={searchText}
-            onChange={(event) => onSearchChange(event.target.value)}
-            className="min-h-11 w-full rounded-xl border border-slate-300 bg-white pr-14 pl-3.5 text-sm text-slate-900 placeholder:text-slate-400"
-          />
-          {searchText.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Clear search"
-              className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-            >
-              Clear
-            </button>
-          ) : null}
-        </div>
+        {showSearch ? (
+          <CardSearchField searchText={searchText} onSearchChange={onSearchChange} />
+        ) : null}
 
         <Select
           aria-label="Filter by person"

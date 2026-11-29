@@ -26,7 +26,6 @@ import {
   updateSubscription,
 } from '../lib/api.js';
 import { Select } from '../components/Select.js';
-import { useOpenCheatsheet } from '../components/ShortcutChrome.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { useAppAuth } from '../lib/auth.js';
 import { formatActorLabel } from '../lib/format.js';
@@ -91,8 +90,8 @@ function getWebhookSecretHelpText(authType: WebhookAuthType): string {
 }
 
 export function SettingsPage({ user }: { user: User }) {
-  const openCheatsheet = useOpenCheatsheet();
   const { getAccessToken, signOut } = useAppAuth();
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const queryClient = useQueryClient();
 
   const usersQuery = useQuery({
@@ -437,35 +436,15 @@ export function SettingsPage({ user }: { user: User }) {
 
   return (
     <section className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
-          Settings
-        </h1>
-        <button
-          type="button"
-          onClick={openCheatsheet}
-          className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100"
-        >
-          Keyboard shortcuts
-        </button>
-      </div>
+      <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
+        Settings
+      </h1>
 
       {/* Profile & Sign Out */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold tracking-wide text-slate-500 uppercase">
-            Profile &amp; Session
-          </h2>
-          <button
-            type="button"
-            onClick={() => {
-              void signOut();
-            }}
-            className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-          >
-            Log out
-          </button>
-        </div>
+        <h2 className="text-sm font-semibold tracking-wide text-slate-500 uppercase">
+          Profile &amp; Session
+        </h2>
 
         <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
           <div>
@@ -1450,6 +1429,47 @@ export function SettingsPage({ user }: { user: User }) {
               );
             })}
           </ul>
+        )}
+      </section>
+
+      <section
+        aria-labelledby="sign-out-heading"
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+      >
+        <h2
+          id="sign-out-heading"
+          className="text-sm font-semibold tracking-wide text-slate-500 uppercase"
+        >
+          Sign out
+        </h2>
+        {confirmSignOut ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <p className="mr-auto text-sm text-slate-700">Sign out of this device?</p>
+            <button
+              type="button"
+              onClick={() => {
+                void signOut();
+              }}
+              className="min-h-11 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+              Confirm sign out
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmSignOut(false)}
+              className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmSignOut(true)}
+            className="mt-3 min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100"
+          >
+            Sign out
+          </button>
         )}
       </section>
 

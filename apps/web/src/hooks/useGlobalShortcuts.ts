@@ -61,6 +61,7 @@ export function useGlobalShortcuts(options: {
   togglePalette: () => void;
   openQuickEdit: (kind: QuickEditKind, cards: readonly Card[]) => void;
   instantActionRef: MutableRefObject<(action: InstantCardAction) => void>;
+  navigateTo?: (path: string) => void;
 }): void {
   const navigate = useNavigate();
   const { getAccessToken } = useAppAuth();
@@ -215,7 +216,7 @@ export function useGlobalShortcuts(options: {
         case 'list':
           return;
         case 'navigate':
-          navigate(decision.path);
+          (optionsRef.current.navigateTo ?? navigate)(decision.path);
           return;
         case 'global': {
           if (decision.action === 'new-card') {

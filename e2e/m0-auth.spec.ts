@@ -54,8 +54,10 @@ test.describe('M0.6 PWA shell, Hosting rewrites & Dev User Switcher', () => {
     await page.getByRole('link', { name: 'Settings' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 
-    // Sign out -> returns to sign-in screen
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    // Sign out from the bottom of Settings, after a confirm step
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm sign out' }).click();
     await expect(page.getByRole('heading', { name: 'Dev User Switcher' })).toBeVisible();
 
     // Sign in as Sam -> verifies /api/me renders "Sam Rivera"
@@ -65,7 +67,9 @@ test.describe('M0.6 PWA shell, Hosting rewrites & Dev User Switcher', () => {
     await expect(page.locator('main')).toContainText('sam@example.test');
 
     // Sign out and test unallowlisted account -> verifies friendly 403 screen
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm sign out' }).click();
     await page.getByRole('button', { name: /Test unallowlisted account \(403\)/i }).click();
     await expect(
       page.getByRole('heading', { level: 1, name: 'Household access required' }),

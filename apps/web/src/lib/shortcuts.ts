@@ -102,7 +102,7 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     group: 'Navigation',
   },
   { id: 'cheatsheet', keys: '?', label: 'Shortcuts help', group: 'Navigation' },
-  { id: 'board-list', keys: 'b', label: 'Board or List', group: 'Navigation' },
+  { id: 'board-list', keys: 'b', label: 'Board or Mobile', group: 'Navigation' },
   { id: 'column-left', keys: '←', label: 'Previous column', group: 'Navigation' },
   { id: 'column-right', keys: '→', label: 'Next column', group: 'Navigation' },
   { id: 'select', keys: 'x', label: 'Toggle selection', group: 'Selection' },

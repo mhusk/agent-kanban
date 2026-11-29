@@ -51,17 +51,6 @@ dialog.card-detail-drawer:modal {
   margin: 0 0 0 auto;
 }
 
-/* Desktop browsers get the shortcuts button. Phones keep the header to Sign out. */
-.desktop-shortcuts-button {
-  display: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .desktop-shortcuts-button {
-    display: inline-flex;
-  }
-}
-
 /* Pointer devices reveal row checkboxes on hover; touch keeps them hidden until Select mode. */
 .selection-checkbox-hover {
   display: none;

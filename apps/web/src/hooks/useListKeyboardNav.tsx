@@ -38,10 +38,12 @@ export interface ListRegistration {
 export interface PopoverControls {
   quickAddOpen: boolean;
   cheatsheetOpen: boolean;
+  scheduleOpen: boolean;
   paletteOpen: boolean;
   quickEditOpen: boolean;
   closeQuickAdd: () => void;
   closeCheatsheet: () => void;
+  closeSchedule: () => void;
   closePalette: () => void;
   closeQuickEdit: () => void;
   drawerOpen: boolean;
@@ -87,10 +89,12 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
   const popoverRef = useRef<PopoverControls>({
     quickAddOpen: false,
     cheatsheetOpen: false,
+    scheduleOpen: false,
     paletteOpen: false,
     quickEditOpen: false,
     closeQuickAdd: () => undefined,
     closeCheatsheet: () => undefined,
+    closeSchedule: () => undefined,
     closePalette: () => undefined,
     closeQuickEdit: () => undefined,
     drawerOpen: false,
@@ -209,6 +213,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
             popoverOpen:
               controls.quickAddOpen ||
               controls.cheatsheetOpen ||
+              controls.scheduleOpen ||
               controls.paletteOpen ||
               controls.quickEditOpen ||
               controls.drawerOpen,
@@ -219,6 +224,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
             case 'close-popover':
               controls.closeQuickAdd();
               controls.closeCheatsheet();
+              controls.closeSchedule();
               controls.closePalette();
               controls.closeQuickEdit();
               controls.closeDrawer();

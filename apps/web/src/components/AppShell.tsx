@@ -13,7 +13,7 @@ import {
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { fetchHouseholdUsers } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
-import { useDesktopBoardMode } from '../hooks/useDesktopBoardMode.js';
+import { useDesktopBoardMode, type DesktopViewPreference } from '../hooks/useDesktopBoardMode.js';
 import { readBackgroundLocation } from '../lib/boardNavigation.js';
 import { moveKanbanFocus, type KanbanNavigation } from '../lib/kanbanBoard.js';
 import { ActivePage } from '../pages/ActivePage.js';
@@ -24,6 +24,7 @@ import { SchedulePage } from '../pages/SchedulePage.js';
 import { SettingsPage } from '../pages/SettingsPage.js';
 import { TodoPage } from '../pages/TodoPage.js';
 import { CardDetailDrawer } from './CardDetailDrawer.js';
+import { Select } from './Select.js';
 import {
   useGlobalShortcuts,
   useSyncShortcutPopovers,
@@ -36,6 +37,7 @@ import { CommandPalette, type BoardPaletteAction } from './CommandPalette.js';
 import { QuickActionPopover } from './QuickActionPopover.js';
 import { QuickAddModal } from './QuickAddModal.js';
 import { ShortcutChromeProvider } from './ShortcutChrome.js';
+import { ScheduleDialog } from './ScheduleDialog.js';
 import { ShortcutsHelpModal } from './ShortcutsHelpModal.js';
 import { ToastProvider } from './ToastProvider.js';
 
@@ -69,33 +71,61 @@ export function AppShell({ user }: AppShellProps) {
 }
 
 function AppShellLayout({ user }: AppShellProps) {
-  const { mode, signOut, getAccessToken } = useAppAuth();
+  const { mode, getAccessToken } = useAppAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const cursor = useListKeyboardNav();
   const { view, isDesktop, setView, toggleView } = useDesktopBoardMode();
   const backgroundLocation = readBackgroundLocation(location.state);
   const routeLocation = backgroundLocation ?? location;
-  const boardViewActive = view === 'board' && routeLocation.pathname === '/';
+  const boardViewActive =
+    view === 'board' && (routeLocation.pathname === '/' || routeLocation.pathname === '/schedule');
   const drawerOpen = backgroundLocation !== null && location.pathname.startsWith('/cards/');
   cursor.openCardStateRef.current = boardViewActive
     ? { backgroundLocation: backgroundLocation ?? location }
     : null;
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickEdit, setQuickEdit] = useState<QuickEditKind | null>(null);
   const [editCards, setEditCards] = useState<readonly Card[]>([]);
   const instantActionRef = useRef<(action: InstantCardAction) => void>(() => undefined);
-  const overlayOpen = quickAddOpen || cheatsheetOpen || paletteOpen || quickEdit !== null;
+  const overlayOpen =
+    quickAddOpen || cheatsheetOpen || paletteOpen || scheduleOpen || quickEdit !== null;
   const overlayWasOpen = useRef(false);
 
   const closeQuickEdit = () => setQuickEdit(null);
   const openCheatsheet = () => setCheatsheetOpen(true);
+  const closeSchedule = () => {
+    setScheduleOpen(false);
+    if (location.pathname === '/schedule') {
+      navigate('/', { replace: true });
+    }
+  };
+  const openAppPath = (path: string) => {
+    if (path === '/schedule' && isDesktop && view === 'board') {
+      setScheduleOpen(true);
+      if (location.pathname !== '/') {
+        navigate('/');
+      }
+      return;
+    }
+    setScheduleOpen(false);
+    navigate(path);
+  };
+  const chooseDesktopView = (next: DesktopViewPreference) => {
+    setView(next);
+    setScheduleOpen(false);
+    if (location.pathname !== '/') {
+      navigate('/');
+    }
+  };
   const openQuickEdit = (kind: QuickEditKind, cards: readonly Card[]) => {
     setPaletteOpen(false);
     setQuickAddOpen(false);
     setCheatsheetOpen(false);
+    setScheduleOpen(false);
     setEditCards(cards);
     setQuickEdit(kind);
   };
@@ -103,10 +133,12 @@ function AppShellLayout({ user }: AppShellProps) {
   useSyncShortcutPopovers({
     quickAddOpen,
     cheatsheetOpen,
+    scheduleOpen,
     paletteOpen,
     quickEditOpen: quickEdit !== null,
     closeQuickAdd: () => setQuickAddOpen(false),
     closeCheatsheet: () => setCheatsheetOpen(false),
+    closeSchedule,
     closePalette: () => setPaletteOpen(false),
     closeQuickEdit,
     drawerOpen,
@@ -130,11 +162,13 @@ function AppShellLayout({ user }: AppShellProps) {
         setQuickEdit(null);
         setQuickAddOpen(false);
         setCheatsheetOpen(false);
+        setScheduleOpen(false);
         return true;
       });
     },
     openQuickEdit,
     instantActionRef,
+    navigateTo: openAppPath,
   });
 
   useEffect(() => {
@@ -151,6 +185,12 @@ function AppShellLayout({ user }: AppShellProps) {
   });
 
   useEffect(() => {
+    if (view === 'board' && location.pathname === '/schedule') {
+      setScheduleOpen(true);
+    }
+  }, [location.pathname, view]);
+
+  useEffect(() => {
     if (location.pathname.startsWith('/cards/')) {
       document.title = `Card Detail | ${APP_NAME}`;
       return;
@@ -164,7 +204,13 @@ function AppShellLayout({ user }: AppShellProps) {
 
   return (
     <ShortcutChromeProvider openCheatsheet={openCheatsheet} openQuickEdit={openQuickEdit}>
-      <div className="flex min-h-dvh flex-col bg-slate-50 text-slate-900">
+      <div
+        className={
+          boardViewActive
+            ? 'flex h-dvh flex-col overflow-clip bg-slate-50 text-slate-900'
+            : 'flex min-h-dvh flex-col bg-slate-50 text-slate-900'
+        }
+      >
         <a
           href="#main-content"
           className="visually-hidden fixed top-[calc(0.5rem+var(--safe-area-top))] left-[calc(0.5rem+var(--safe-area-left))] z-50 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white shadow"
@@ -172,9 +218,13 @@ function AppShellLayout({ user }: AppShellProps) {
           Skip to main content
         </a>
 
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white pt-[var(--safe-area-top)] pr-[var(--safe-area-right)] pl-[var(--safe-area-left)]">
+        <header
+          className={`z-20 border-b border-slate-200 bg-white pt-[var(--safe-area-top)] pr-[var(--safe-area-right)] pl-[var(--safe-area-left)] ${
+            boardViewActive ? 'shrink-0' : 'sticky top-0'
+          }`}
+        >
           <div
-            className={`mx-auto flex w-full items-center justify-between gap-3 px-4 py-3 ${
+            className={`mx-auto flex w-full items-center gap-3 px-4 py-3 ${
               boardViewActive ? 'max-w-none' : 'max-w-xl'
             }`}
           >
@@ -186,58 +236,58 @@ function AppShellLayout({ user }: AppShellProps) {
                   {user.displayName} (@{user.handle})
                 </p>
               </div>
+              <Select
+                aria-label="View"
+                value={view}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (next === 'board' || next === 'list') {
+                    chooseDesktopView(next);
+                  }
+                }}
+                wrapperClassName="hidden w-44 shrink-0 lg:block"
+              >
+                <option value="board">Board</option>
+                <option value="list">Mobile</option>
+                <option value="list-soon" disabled>
+                  List - coming soon
+                </option>
+                <option value="calendar-soon" disabled>
+                  Calendar - coming soon
+                </option>
+              </Select>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
-              <div
-                role="group"
-                aria-label="Desktop view"
-                className="hidden lg:inline-flex rounded-xl border border-slate-300 p-0.5"
-              >
-                <button
-                  type="button"
-                  aria-pressed={view === 'board'}
-                  onClick={() => setView('board')}
-                  className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${
-                    view === 'board'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  Board
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={view === 'list'}
-                  onClick={() => setView('list')}
-                  className={`min-h-11 rounded-lg px-3 text-sm font-semibold ${
-                    view === 'list'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  List
-                </button>
-              </div>
+            {boardViewActive ? (
+              <div id="desktop-search-slot" className="hidden min-w-0 flex-1 lg:block" />
+            ) : (
+              <div className="hidden flex-1 lg:block" />
+            )}
+
+            <div className="ml-auto flex shrink-0 items-center gap-2">
               {view === 'board' ? (
                 <nav aria-label="Board" className="hidden items-center gap-1 lg:flex">
-                  <NavLink
-                    to="/schedule"
+                  <button
+                    type="button"
+                    onClick={() => setScheduleOpen(true)}
                     className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
                   >
                     Schedule
-                  </NavLink>
+                  </button>
                   <NavLink
                     to="/settings"
-                    className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
+                    aria-label="Settings"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
                   >
-                    Settings
+                    <Settings className="h-5 w-5" aria-hidden="true" />
                   </NavLink>
                   <button
                     type="button"
                     aria-label="Shortcuts help"
+                    aria-expanded={cheatsheetOpen}
+                    aria-haspopup="dialog"
                     onClick={() => setCheatsheetOpen(true)}
-                    className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold text-slate-800 hover:bg-slate-100"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-sm font-semibold text-slate-800 hover:bg-slate-100"
                   >
                     ?
                   </button>
@@ -248,28 +298,6 @@ function AppShellLayout({ user }: AppShellProps) {
                   Emulator
                 </span>
               ) : null}
-              <button
-                type="button"
-                aria-label="Keyboard shortcuts"
-                aria-expanded={cheatsheetOpen}
-                aria-haspopup="dialog"
-                onClick={() => setCheatsheetOpen((open) => !open)}
-                className="desktop-shortcuts-button min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-100"
-              >
-                Shortcuts
-                <kbd className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600">
-                  ?
-                </kbd>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void signOut();
-                }}
-                className="min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-100"
-              >
-                Sign out
-              </button>
             </div>
           </div>
         </header>
@@ -277,9 +305,11 @@ function AppShellLayout({ user }: AppShellProps) {
         <OfflineBanner />
 
         <main
-          className={`mx-auto w-full flex-1 px-4 pt-6 pb-[calc(6rem+var(--safe-area-bottom))] ${
-            boardViewActive ? 'max-w-none' : 'max-w-xl'
-          }`}
+          className={
+            boardViewActive
+              ? 'mx-auto flex min-h-0 w-full max-w-none flex-1 flex-col overflow-clip px-4 py-3'
+              : 'mx-auto w-full max-w-xl flex-1 px-4 pt-6 pb-[calc(6rem+var(--safe-area-bottom))]'
+          }
         >
           <Routes location={routeLocation}>
             <Route
@@ -289,7 +319,10 @@ function AppShellLayout({ user }: AppShellProps) {
               }
             />
             <Route path="/active" element={<ActivePage user={user} />} />
-            <Route path="/schedule" element={<SchedulePage />} />
+            <Route
+              path="/schedule"
+              element={view === 'board' ? <KanbanBoardPage user={user} /> : <SchedulePage />}
+            />
             <Route path="/done" element={<DonePage user={user} />} />
             <Route path="/settings" element={<SettingsPage user={user} />} />
             <Route path="/cards/:id" element={<CardDetailPage user={user} />} />
@@ -301,9 +334,11 @@ function AppShellLayout({ user }: AppShellProps) {
             </Routes>
           ) : null}
 
-          <p className="mt-8 border-t border-slate-200 pt-4 text-center text-xs text-slate-500">
-            Signed in as {user.displayName} ({user.email})
-          </p>
+          {boardViewActive ? null : (
+            <p className="mt-8 border-t border-slate-200 pt-4 text-center text-xs text-slate-500">
+              Signed in as {user.displayName} ({user.email})
+            </p>
+          )}
         </main>
 
         {showFab ? (
@@ -324,10 +359,11 @@ function AppShellLayout({ user }: AppShellProps) {
           users={usersQuery.data ?? [user]}
         />
         <ShortcutsHelpModal open={cheatsheetOpen} onClose={() => setCheatsheetOpen(false)} />
+        <ScheduleDialog open={scheduleOpen} onClose={closeSchedule} />
         <CommandPalette
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
-          onNavigate={(path) => navigate(path)}
+          onNavigate={openAppPath}
           onQuickAdd={() => setQuickAddOpen(true)}
           onQuickEdit={(kind) => {
             const list = cursor.listSourceRef.current?.current ?? null;
@@ -369,11 +405,13 @@ function AppShellLayout({ user }: AppShellProps) {
             <ul className="mx-auto grid w-full max-w-xl grid-cols-5">
               {TABS.map((tab) => {
                 const Icon = tab.icon;
+                const iconOnly = tab.to === '/settings';
                 return (
                   <li key={tab.to} className="min-w-0">
                     <NavLink
                       to={tab.to}
                       end={tab.to === '/'}
+                      aria-label={iconOnly ? tab.label : undefined}
                       className={({ isActive }) =>
                         [
                           'flex min-h-14 w-full min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[11px] leading-tight font-semibold transition',
@@ -384,7 +422,7 @@ function AppShellLayout({ user }: AppShellProps) {
                       }
                     >
                       <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                      <span className="max-w-full">{tab.label}</span>
+                      {iconOnly ? null : <span className="max-w-full">{tab.label}</span>}
                     </NavLink>
                   </li>
                 );

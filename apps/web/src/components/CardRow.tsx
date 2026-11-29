@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react';
 import type { Card, User } from '@agent-kanban/shared';
-import { Check, MessageSquare } from 'lucide-react';
+import { Check, MessageSquare, Pin } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ListSelection } from '../hooks/useCardSelection.js';
 import { useCardCursor } from '../hooks/useListKeyboardNav.js';
@@ -116,7 +116,7 @@ export function CardRow({
       className={[
         'group flex min-w-0 flex-col rounded-2xl border bg-white p-4 shadow-xs transition hover:shadow-sm',
         selection?.selected ? 'border-sky-600' : 'border-slate-200 hover:border-slate-300',
-        cursor.focused ? 'ring-2 ring-sky-600 ring-offset-2' : '',
+        cursor.focused ? 'relative z-20 ring-2 ring-sky-600 ring-offset-2' : '',
       ].join(' ')}
     >
       <div className="flex min-w-0 items-start gap-2.5">
@@ -210,8 +210,12 @@ export function CardRow({
                 ) : null}
 
                 {card.pinned ? (
-                  <span className="inline-flex items-center rounded-md border border-amber-400 bg-amber-50 px-2 py-0.5 font-semibold text-amber-950">
-                    Pinned
+                  <span
+                    title="Pinned"
+                    aria-label="Pinned"
+                    className="inline-flex items-center rounded-md border border-amber-400 bg-amber-50 p-1 text-amber-950"
+                  >
+                    <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </span>
                 ) : null}
 

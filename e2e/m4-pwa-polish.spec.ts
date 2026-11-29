@@ -142,7 +142,6 @@ test.describe('M4.3 PWA Installability, Manifest, Icons, Offline Banner & Polish
       doc.documentElement.style.setProperty('--safe-area-bottom', '34px');
     });
 
-    const signOutBtn = page.getByRole('button', { name: 'Sign out' });
     const headerBrand = page.locator('header p').first();
     const headerBackdropFilter = await page.locator('header').evaluate((el) => {
       const win = globalThis as unknown as {
@@ -151,9 +150,7 @@ test.describe('M4.3 PWA Installability, Manifest, Icons, Offline Banner & Polish
       return win.getComputedStyle(el).backdropFilter;
     });
     expect(headerBackdropFilter).toBe('none');
-    const signOutBox = await signOutBtn.boundingBox();
     const headerBrandBox = await headerBrand.boundingBox();
-    expect(signOutBox?.y ?? 0).toBeGreaterThanOrEqual(59);
     expect(headerBrandBox?.y ?? 0).toBeGreaterThanOrEqual(59);
 
     const safeFabBox = await fab.boundingBox();
@@ -195,9 +192,17 @@ test.describe('M4.3 PWA Installability, Manifest, Icons, Offline Banner & Polish
     expect(mobileFilterStyles.position).toBe('static');
 
     await page.setViewportSize({ width: 1024, height: 768 });
-    const desktopFilterStyles = await getFilterBarStyles();
-    expect(desktopFilterStyles.position).toBe('sticky');
-    expect(desktopFilterStyles.top).toBe('69px');
+    await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+    const desktopSearch = await page.getByRole('searchbox', { name: 'Search cards' }).boundingBox();
+    const desktopHeader = await page.getByRole('banner').boundingBox();
+    expect(desktopSearch).not.toBeNull();
+    expect(desktopHeader).not.toBeNull();
+    if (desktopSearch && desktopHeader) {
+      expect(desktopSearch.y).toBeGreaterThanOrEqual(desktopHeader.y);
+      expect(desktopSearch.y + desktopSearch.height).toBeLessThanOrEqual(
+        desktopHeader.y + desktopHeader.height + 1,
+      );
+    }
     await page.setViewportSize({ width: 390, height: 844 });
 
     // Offline banner appears when offline and hides when back online

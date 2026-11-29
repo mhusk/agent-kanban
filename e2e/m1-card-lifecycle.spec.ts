@@ -72,8 +72,11 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
     await expect(page.getByText('Alex secret surprise gift')).toBeVisible();
 
     // 3. Switch to Sam: sees shared card, does NOT see private card
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm sign out' }).click();
     await page.getByRole('button', { name: /Sign in as Sam \(@sam\)/i }).click();
+    await page.getByRole('link', { name: 'To-Do' }).click();
     await expect(page.getByText('Plan weekend hike')).toBeVisible();
     await expect(page.getByText('Alex secret surprise gift')).toHaveCount(0);
 

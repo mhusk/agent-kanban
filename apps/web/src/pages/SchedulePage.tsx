@@ -61,7 +61,7 @@ function isSelectionTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function SchedulePage() {
+export function SchedulePage({ embedded = false }: { embedded?: boolean }) {
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<ScheduleMode>('upcoming');
@@ -131,7 +131,11 @@ export function SchedulePage() {
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
+        <h1
+          id={embedded ? 'schedule-dialog-title' : 'main-content'}
+          tabIndex={-1}
+          className="text-2xl font-semibold tracking-tight"
+        >
           Schedule
         </h1>
         <div className="flex items-center gap-2">

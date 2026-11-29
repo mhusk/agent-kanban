@@ -126,7 +126,16 @@ test.describe('M9.1 desktop kanban board', () => {
     const consoleErrors = trackConsoleErrors(page);
     await prepareDesktopBoard(page);
 
-    await expect(page.getByRole('button', { name: 'Board', pressed: true })).toBeVisible();
+    const view = page.getByRole('combobox', { name: 'View' });
+    await expect(view).toHaveValue('board');
+    await expect(view.locator('option')).toHaveText([
+      'Board',
+      'Mobile',
+      'List - coming soon',
+      'Calendar - coming soon',
+    ]);
+    await expect(view.locator('option').nth(2)).toBeDisabled();
+    await expect(view.locator('option').nth(3)).toBeDisabled();
     await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0);
     const todo = page.getByRole('region', { name: 'To-Do' });
     const doing = page.getByRole('region', { name: 'Doing' });
@@ -208,14 +217,14 @@ test.describe('M9.1 desktop kanban board', () => {
     expect(created?.assignedUserIds).toContain('user-alex');
     expect(created?.awareUserIds).toContain('user-sam');
 
-    await page.getByRole('button', { name: 'List', pressed: false }).click();
+    await page.getByRole('combobox', { name: 'View' }).selectOption('list');
     await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
     await expect(page.locator('[data-kanban-scroll]')).toHaveCount(0);
     await page.getByRole('heading', { level: 1, name: 'To-Do' }).click();
     await page.keyboard.press('b');
     await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Board', pressed: true })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'View' })).toHaveValue('board');
     await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0);
 
     expect(consoleErrors).toEqual([]);
@@ -231,7 +240,7 @@ test.describe('M9.1 desktop kanban board', () => {
     await page.goto('/');
     await page.getByRole('button', { name: /Sign in as Alex \(@alex\)/i }).click();
 
-    await expect(page.getByRole('button', { name: 'Board' })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'View' })).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
     await expect(page.locator('[data-kanban-scroll]')).toHaveCount(0);
@@ -246,6 +255,107 @@ test.describe('M9.1 desktop kanban board', () => {
 
     await page.getByRole('link', { name: 'Active' }).click();
     await expect(page.getByRole('heading', { level: 2, name: /Doing/ })).toBeVisible();
+    const settings = page
+      .getByRole('navigation', { name: 'Primary' })
+      .getByRole('link', { name: 'Settings' });
+    await expect(settings).toBeVisible();
+    await expect(settings).not.toContainText('Settings');
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('keeps the desktop top bar fixed and opens Schedule in a dialog', async ({ page }) => {
+    test.setTimeout(90_000);
+    const consoleErrors = trackConsoleErrors(page);
+    await prepareDesktopBoard(page);
+
+    const header = page.getByRole('banner');
+    const search = page.getByRole('searchbox', { name: 'Search cards' });
+    await expect(search).toBeVisible();
+    const searchBox = await search.boundingBox();
+    const headerBox = await header.boundingBox();
+    expect(searchBox).not.toBeNull();
+    expect(headerBox).not.toBeNull();
+    if (searchBox && headerBox) {
+      expect(searchBox.y).toBeGreaterThanOrEqual(headerBox.y);
+      expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(
+        headerBox.y + headerBox.height + 1,
+      );
+    }
+    await expect(header.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+    await expect(header.getByRole('button', { name: 'Keyboard shortcuts' })).toHaveCount(0);
+    await expect(header.getByRole('link', { name: 'Settings' })).toBeVisible();
+
+    const columnScroll = page.locator('[data-kanban-column="todo"] [data-kanban-column-scroll]');
+    const scrollMetrics = await columnScroll.evaluate((node) => {
+      const win = globalThis as unknown as {
+        getComputedStyle: (target: unknown) => { overflowY: string };
+      };
+      const style = win.getComputedStyle(node);
+      return {
+        overflowY: style.overflowY,
+        canScroll: node.scrollHeight > node.clientHeight + 4,
+      };
+    });
+    expect(scrollMetrics.overflowY).toBe('auto');
+    if (scrollMetrics.canScroll) {
+      await columnScroll.evaluate((node) => {
+        node.scrollTop = 80;
+      });
+      expect(await columnScroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    }
+    expect(
+      await page.evaluate(() => {
+        const win = globalThis as unknown as {
+          document: { documentElement: { scrollTop: number } };
+        };
+        return win.document.documentElement.scrollTop;
+      }),
+    ).toBe(0);
+
+    const card = page.locator('[data-kanban-column="todo"] [data-card-row]').first();
+    await card.hover();
+    const layers = await card.evaluate((node) => {
+      const win = globalThis as unknown as {
+        getComputedStyle: (target: unknown) => { zIndex: string };
+      };
+      const headerEl = node.closest('[data-kanban-column-scroll]')?.firstElementChild ?? null;
+      return {
+        cardZ: Number(win.getComputedStyle(node).zIndex),
+        headerZ: headerEl ? Number(win.getComputedStyle(headerEl).zIndex) : 0,
+      };
+    });
+    expect(layers.cardZ).toBeGreaterThan(layers.headerZ);
+
+    await page
+      .getByRole('navigation', { name: 'Board' })
+      .getByRole('button', { name: 'Schedule' })
+      .click();
+    const schedule = page.getByRole('dialog', { name: 'Schedule' });
+    await expect(schedule).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+    await schedule.getByRole('button', { name: 'Close' }).click();
+    await expect(schedule).toHaveCount(0);
+    await expect(page.locator('[data-kanban-scroll]')).toBeVisible();
+
+    await page.getByRole('heading', { level: 1, name: 'Board' }).click();
+    await page.keyboard.press('g');
+    await page.keyboard.press('r');
+    await expect(schedule).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(schedule).toHaveCount(0);
+    expect(page.url()).not.toContain('about:blank');
+
+    await page.getByRole('button', { name: 'Shortcuts help' }).click();
+    const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(help).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(help).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+    expect(page.url()).not.toContain('about:blank');
+    await expect(page).toHaveURL(/\/$/);
+
     expect(consoleErrors).toEqual([]);
   });
 });

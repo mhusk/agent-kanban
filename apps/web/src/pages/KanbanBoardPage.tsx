@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isCardDeferred, type Card, type CardStatus, type User } from '@agent-kanban/shared';
 import { useLocation } from 'react-router-dom';
 import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
 import { CardRow, cardRowSelection } from '../components/CardRow.js';
-import { FilterBar } from '../components/FilterBar.js';
+import { CardSearchField, FilterBar } from '../components/FilterBar.js';
 import { KanbanBoardDnd } from '../components/KanbanBoardDnd.js';
 import { ColumnCardComposer, KanbanColumn } from '../components/KanbanColumn.js';
 import { QuickAddModal } from '../components/QuickAddModal.js';
@@ -107,6 +108,25 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const [showRemainingTodos, setShowRemainingTodos] = useState(false);
   const [moreOptions, setMoreOptions] = useState<MoreOptionsDraft | null>(null);
   const [wakingId, setWakingId] = useState<string | null>(null);
+  const searchSlot = useDesktopSearchSlot();
+  const scrollerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const node = scrollerRef.current;
+    if (!node) {
+      return;
+    }
+    const remember = () => {
+      if (node.scrollLeft > 0) {
+        node.dataset.boardScroll = String(node.scrollLeft);
+      }
+    };
+    remember();
+    node.addEventListener('scroll', remember);
+    return () => {
+      node.removeEventListener('scroll', remember);
+    };
+  }, []);
 
   useEffect(() => {
     const trimmed = searchText.trim();
@@ -386,9 +406,12 @@ export function KanbanBoardPage({ user }: { user: User }) {
 
   useKanbanKeyboardNav({ columns: kanbanColumns, moveCards });
 
+  const searchField = <CardSearchField searchText={searchText} onSearchChange={setSearchText} />;
+
   return (
-    <section className="space-y-3">
-      <div className="sticky top-[calc(3.5rem+var(--safe-area-top))] z-10 -mx-4 space-y-2 bg-slate-50/95 px-4 py-2 backdrop-blur">
+    <section className="flex min-h-0 flex-1 flex-col gap-3">
+      {searchSlot ? createPortal(searchField, searchSlot) : null}
+      <div className="shrink-0 space-y-2">
         <div className="flex items-center justify-between gap-3">
           <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
             Board
@@ -419,6 +442,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
           availableTags={availableTags}
           users={users}
           currentUserId={user.id}
+          showSearch={searchSlot === null}
         />
       </div>
 
@@ -442,7 +466,11 @@ export function KanbanBoardPage({ user }: { user: User }) {
           void applyDrop(dropped, target, origin);
         }}
       >
-        <div data-kanban-scroll className="flex h-[calc(100dvh-14rem)] gap-4 overflow-x-auto pb-4">
+        <div
+          ref={scrollerRef}
+          data-kanban-scroll
+          className="flex min-h-0 flex-1 gap-4 overflow-x-auto"
+        >
           <KanbanColumn
             columnId="todo"
             title="To-Do"
@@ -555,6 +583,14 @@ export function KanbanBoardPage({ user }: { user: User }) {
       ) : null}
     </section>
   );
+}
+
+function useDesktopSearchSlot(): HTMLElement | null {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setSlot(document.getElementById('desktop-search-slot'));
+  }, []);
+  return slot;
 }
 
 function TodoColumnBody({
