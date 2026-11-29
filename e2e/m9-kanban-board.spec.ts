@@ -334,7 +334,19 @@ test.describe('M9.1 desktop kanban board', () => {
     await expect(schedule).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
     await expect(page).toHaveURL(/\/$/);
-    await schedule.getByRole('button', { name: 'Close' }).click();
+    const selectButton = schedule.getByRole('button', { name: 'Select' });
+    const closeButton = schedule.getByRole('button', { name: 'Close' });
+    await expect(selectButton).toBeVisible();
+    await expect(closeButton).toBeVisible();
+    const selectBox = await selectButton.boundingBox();
+    const closeBox = await closeButton.boundingBox();
+    expect(selectBox).not.toBeNull();
+    expect(closeBox).not.toBeNull();
+    if (selectBox && closeBox) {
+      expect(Math.abs(closeBox.y - selectBox.y)).toBeLessThan(4);
+      expect(closeBox.x).toBeGreaterThanOrEqual(selectBox.x + selectBox.width + 6);
+    }
+    await closeButton.click();
     await expect(schedule).toHaveCount(0);
     await expect(page.locator('[data-kanban-scroll]')).toBeVisible();
 
