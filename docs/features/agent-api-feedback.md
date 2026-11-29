@@ -118,8 +118,8 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] Add `list_users` returning id, handle, and display name.
-- [ ] Accept handles in `assignedUserIds` on create and update, and store the real ids.
+- [x] Add `list_users` returning id, handle, and display name.
+- [x] Accept handles in `assignedUserIds` on create and update, and store the real ids.
 
 **Validation Gate 7:**
 

@@ -127,16 +127,17 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(deleteRes.status).toBe(405);
   });
 
-  it('authenticates via JWT (OAuth path) and API key, lists 24 tools, enforces visibility, and stamps actorType: agent', async () => {
+  it('authenticates via JWT (OAuth path) and API key, lists 25 tools, enforces visibility, and stamps actorType: agent', async () => {
     // 1. JWT path (Alex)
     const alexClient = await connectMcpClient(alexToken);
     const toolsList = await alexClient.listTools();
     const toolNames = toolsList.tools.map((t) => t.name);
-    expect(toolNames).toHaveLength(24);
+    expect(toolNames).toHaveLength(25);
     for (const expected of [
       'list_cards',
       'list_recurring_cards',
       'list_tags',
+      'list_users',
       'get_card',
       'get_card_by_trello',
       'search_cards',
@@ -592,6 +593,59 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     });
     expect((managedAdd as { isError?: boolean }).isError).not.toBe(true);
     expect(parseToolText<{ card: Card }>(managedAdd).card.links).toHaveLength(2);
+
+    // Phase 7: list_users and handle resolution in assignedUserIds/awareUserIds
+    const usersRes = await samClient.callTool({
+      name: 'list_users',
+      arguments: {},
+    });
+    expect((usersRes as { isError?: boolean }).isError).not.toBe(true);
+    const usersList = parseToolText<{
+      users: Array<{ id: string; handle: string; displayName: string }>;
+    }>(usersRes).users;
+    expect(usersList).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'user-alex', handle: 'alex' }),
+        expect.objectContaining({ id: 'user-sam', handle: 'sam' }),
+      ]),
+    );
+
+    const handleAssignedCreate = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Assign by handle test',
+        assignedUserIds: ['alex'],
+        awareUserIds: ['@sam'],
+      },
+    });
+    expect((handleAssignedCreate as { isError?: boolean }).isError).not.toBe(true);
+    const handleCard = parseToolText<{ card: Card }>(handleAssignedCreate).card;
+    expect(handleCard.assignedUserIds).toEqual(['user-alex']);
+    expect(handleCard.awareUserIds).toEqual(['user-sam']);
+
+    const handleAssignedUpdate = await samClient.callTool({
+      name: 'update_card',
+      arguments: {
+        cardId: handleCard.id,
+        assignedUserIds: ['@sam'],
+      },
+    });
+    expect((handleAssignedUpdate as { isError?: boolean }).isError).not.toBe(true);
+    expect(parseToolText<{ card: Card }>(handleAssignedUpdate).card.assignedUserIds).toEqual([
+      'user-sam',
+    ]);
+
+    const badHandleCreate = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Unknown handle card',
+        assignedUserIds: ['nonexistent_handle'],
+      },
+    });
+    expect((badHandleCreate as { isError?: boolean }).isError).toBe(true);
+    expect(parseToolText<{ error: { code: string } }>(badHandleCreate).error.code).toBe(
+      'UNKNOWN_USER',
+    );
 
     await samClient.close();
   });

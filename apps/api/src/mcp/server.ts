@@ -60,6 +60,7 @@ import {
   updateSubscriptionHandler,
 } from '../handlers/subscriptions.js';
 import { listTagsHandler } from '../handlers/tags.js';
+import { listUsersHandler } from '../handlers/users.js';
 import { AppError } from '../lib/errors.js';
 import type { AuthContext } from '../types/express.js';
 
@@ -310,6 +311,26 @@ export function createMcpServer(
     async (args) => invokeTool(() => listTagsHandler(agentAuth(), args)),
   );
 
+  server.registerTool(
+    'list_users',
+    {
+      description:
+        'List household members with their user id, handle, and displayName (handles can also be passed to assignedUserIds and awareUserIds).',
+      inputSchema: {},
+    },
+    async () =>
+      invokeTool(async () => {
+        const { users } = await listUsersHandler();
+        return {
+          users: users.map((u) => ({
+            id: u.id,
+            handle: u.handle,
+            displayName: u.displayName,
+          })),
+        };
+      }),
+  );
+
   // 6. smart_query_cards
   server.registerTool(
     'smart_query_cards',
@@ -359,8 +380,8 @@ export function createMcpServer(
         description: z.string().max(20000).optional(),
         status: CardStatusSchema.optional(),
         tags: NormalizedTagsSchema.optional(),
-        assignedUserIds: z.array(EntityIdSchema).optional(),
-        awareUserIds: z.array(EntityIdSchema).optional(),
+        assignedUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
+        awareUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
         priorityScore: z.number().min(0).max(100).nullable().optional(),
         priorityReason: z.string().trim().min(1).max(500).nullable().optional(),
         due: CardDueSchema.nullable().optional(),
@@ -403,8 +424,8 @@ export function createMcpServer(
           description: z.string().max(20000).optional(),
           status: CardStatusSchema.optional(),
           tags: NormalizedTagsSchema.optional(),
-          assignedUserIds: z.array(EntityIdSchema).optional(),
-          awareUserIds: z.array(EntityIdSchema).optional(),
+          assignedUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
+          awareUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
           priorityScore: z.number().min(0).max(100).nullable().optional(),
           priorityReason: z.string().trim().min(1).max(500).nullable().optional(),
           due: CardDueSchema.nullable().optional(),

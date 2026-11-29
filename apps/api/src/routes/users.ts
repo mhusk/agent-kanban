@@ -7,20 +7,10 @@ import {
   type User,
 } from '@agent-kanban/shared';
 import type { AppConfig } from '../config.js';
+import { listUsersHandler, parseStoredUser } from '../handlers/users.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import { createAuthMiddleware, requireAdmin, requireHumanAuth } from '../middleware/auth.js';
-
-function parseStoredUser(id: string, rawData: Record<string, unknown>): User {
-  const parsed = UserSchema.safeParse({
-    ...rawData,
-    id,
-  });
-  if (!parsed.success) {
-    throw new AppError(500, 'INVALID_USER_RECORD', `Invalid user document "${id}"`);
-  }
-  return parsed.data;
-}
 
 export function createUsersRouter(configOverride?: AppConfig): Router {
   const router = Router();
@@ -58,15 +48,8 @@ export function createUsersRouter(configOverride?: AppConfig): Router {
   router.get('/users', requireAuth, (_req: Request, res: Response, next: NextFunction) => {
     void (async () => {
       try {
-        const snap = await getDb().collection('users').get();
-        const users = snap.docs
-          .map((doc) => parseStoredUser(doc.id, doc.data()))
-          .sort((a, b) => {
-            const byCreated = a.createdAt.localeCompare(b.createdAt);
-            return byCreated !== 0 ? byCreated : a.displayName.localeCompare(b.displayName);
-          });
-
-        res.status(200).json({ users });
+        const result = await listUsersHandler();
+        res.status(200).json(result);
       } catch (error) {
         next(error);
       }

@@ -45,6 +45,7 @@ import {
 import { writeEventInTransaction } from '../services/events.js';
 import { runIdempotentTransaction } from '../services/idempotency.js';
 import type { AuthContext } from '../types/express.js';
+import { resolveUserIdentifiers } from './users.js';
 
 export interface HandlerDeps {
   db?: Firestore;
@@ -445,6 +446,11 @@ export async function createCardHandler(
   const input = parseWithSchema(CreateCardInputSchema, rawInput, 'Invalid card creation payload');
   const db = options.db ?? getDb();
   const now = (options.now ?? (() => new Date()))();
+  const resolvedAssignedUserIds =
+    input.assignedUserIds !== undefined
+      ? await resolveUserIdentifiers(input.assignedUserIds, db)
+      : [auth.userId];
+  const resolvedAwareUserIds = await resolveUserIdentifiers(input.awareUserIds, db);
 
   return runIdempotentTransaction(db, {
     scope: 'cards.create',
@@ -455,10 +461,8 @@ export async function createCardHandler(
       const nowIso = now.toISOString();
       const cardId = `card-${crypto.randomUUID()}`;
 
-      const assignedUserIds = dedupeStrings(
-        input.assignedUserIds !== undefined ? input.assignedUserIds : [auth.userId],
-      );
-      const awareUserIds = dedupeStrings(input.awareUserIds);
+      const assignedUserIds = dedupeStrings(resolvedAssignedUserIds);
+      const awareUserIds = dedupeStrings(resolvedAwareUserIds);
       const visibleToUserIds = dedupeStrings([...assignedUserIds, ...awareUserIds]);
 
       if (visibleToUserIds.length === 0) {
@@ -635,6 +639,14 @@ export async function listCardsHandler(
   const updatedSinceMs =
     query.updatedSince !== undefined ? parseDateFilterMs(query.updatedSince, 'start') : undefined;
   const tagFilter = query.tag !== undefined ? normalizeTag(query.tag) : undefined;
+  const assignedToFilter =
+    query.assignedTo !== undefined
+      ? (await resolveUserIdentifiers([query.assignedTo], db))[0]
+      : undefined;
+  const awareOfFilter =
+    query.awareOf !== undefined
+      ? (await resolveUserIdentifiers([query.awareOf], db))[0]
+      : undefined;
   const queryingTodoOnly = statusFilter?.length === 1 && statusFilter[0] === 'todo';
   const includeDeferred =
     query.includeDeferred !== undefined ? query.includeDeferred === 'true' : !queryingTodoOnly;
@@ -657,10 +669,10 @@ export async function listCardsHandler(
       if (tagFilter !== undefined && !card.tags.some((tag) => normalizeTag(tag) === tagFilter)) {
         return false;
       }
-      if (query.assignedTo !== undefined && !card.assignedUserIds.includes(query.assignedTo)) {
+      if (assignedToFilter !== undefined && !card.assignedUserIds.includes(assignedToFilter)) {
         return false;
       }
-      if (query.awareOf !== undefined && !card.awareUserIds.includes(query.awareOf)) {
+      if (awareOfFilter !== undefined && !card.awareUserIds.includes(awareOfFilter)) {
         return false;
       }
       if (dueBeforeMs !== undefined) {
@@ -848,6 +860,14 @@ export async function updateCardHandler(
   const input = parseWithSchema(UpdateCardInputSchema, rawInput, 'Invalid card update payload');
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
+  const resolvedAssignedUserIds =
+    input.assignedUserIds !== undefined
+      ? await resolveUserIdentifiers(input.assignedUserIds, db)
+      : undefined;
+  const resolvedAwareUserIds =
+    input.awareUserIds !== undefined
+      ? await resolveUserIdentifiers(input.awareUserIds, db)
+      : undefined;
 
   const cardRef = db.collection('cards').doc(cardId);
 
@@ -871,11 +891,13 @@ export async function updateCardHandler(
     const status = input.status ?? existing.status;
     const tags = input.tags !== undefined ? normalizeTags(input.tags) : existing.tags;
     const assignedUserIds =
-      input.assignedUserIds !== undefined
-        ? dedupeStrings(input.assignedUserIds)
+      resolvedAssignedUserIds !== undefined
+        ? dedupeStrings(resolvedAssignedUserIds)
         : existing.assignedUserIds;
     const awareUserIds =
-      input.awareUserIds !== undefined ? dedupeStrings(input.awareUserIds) : existing.awareUserIds;
+      resolvedAwareUserIds !== undefined
+        ? dedupeStrings(resolvedAwareUserIds)
+        : existing.awareUserIds;
     const visibleToUserIds = dedupeStrings([...assignedUserIds, ...awareUserIds]);
 
     if (visibleToUserIds.length === 0) {
