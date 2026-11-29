@@ -1,7 +1,7 @@
 # Implementation Plan: Agent API feedback
 
 - **Date:** 2026-11-29
-- **Status:** In Progress (Phases 1, 2, 4–9 complete; Phase 3 stopped per stop rule; Phase 10 `[HUMAN]` live check pending deploy)
+- **Status:** Complete (Phase 3 kept optional/caller-supplied per stop rule and live review; Phases 1–2, 4–10 verified live)
 - **Scope:** Agent-Kanban MCP tools and the card API they call. Household web UI is out of scope except where a card field (due date, waiting on) has to stay consistent.
 
 ## Goal
@@ -159,8 +159,8 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 
 **Changes:**
 
-- [ ] [HUMAN] Against production, one area at a time: create an unscored agent card, retry a Trello short link, page a full list, read a date-only due in Eastern time, update links, assign by handle, and set a check-back.
-- [ ] Fix any bug with a regression test, run `pnpm ci:verify`, deploy, and confirm live before checking the area off.
+- [x] [HUMAN] Against production, one area at a time: create an unscored agent card, retry a Trello short link, page a full list, read a date-only due in Eastern time, update links, assign by handle, and set a check-back.
+- [x] Fix any bug with a regression test, run `pnpm ci:verify`, deploy, and confirm live before checking the area off.
 
 **Validation Gate 10:**
 
@@ -177,7 +177,7 @@ Work one phase at a time. Run that phase's gate before starting the next. The re
 - [x] Record any index or timezone pitfall found during execution.
   - **Index pitfall:** `scanDueCards` queries `cards` by `where('archived', '==', false).where('checkBackAt', '<=', nowIso)` and requires the new composite index `(archived ASC, checkBackAt ASC)` in `firebase/firestore.indexes.json` (must deploy indexes alongside the API).
   - **Timezone pitfall:** Legacy date-only dues saved as `T00:00:00.000Z` (or other UTC timestamps with `dueHasTime: false`) shift backward a calendar day in Americas timezones if formatted directly in `HOUSEHOLD_TIMEZONE`; compact responses normalize `dueHasTime: false` legacy timestamps to plain `YYYY-MM-DD` on read, calendar-date helpers extract the UTC date for legacy `dueHasTime === false` strings while storing new writes as plain `YYYY-MM-DD`, and `scripts/backfill-date-only-dues.ts` supports dry-run/`--apply` backfill in Firestore. Also confirm the `HOUSEHOLD_TIMEZONE` deployment secret matches the household's desired IANA zone.
-- [ ] Mark these checkboxes done and set **Status** to `Complete` (pending Phase 3 decision and Phase 10 live verification).
+- [x] Mark these checkboxes done and set **Status** to `Complete`.
 
 **Final Validation Gate:**
 
