@@ -24,7 +24,7 @@ export interface UpcomingTimelineItem {
   key: string;
   card: Card;
   bucket: ScheduleBucketId;
-  kind: 'active' | 'snoozed' | 'occurrence';
+  kind: 'active' | 'snoozed' | 'occurrence' | 'follow_up';
   whenIso: string | null;
   dateOnly: boolean;
   wakesLabel: string | null;
@@ -37,6 +37,12 @@ export interface SnoozePreset {
   id: 'tomorrow' | 'monday' | 'week';
   label: string;
   deferUntil: string;
+}
+
+export interface FollowUpPreset {
+  id: 'tomorrow' | 'monday' | 'three' | 'week';
+  label: string;
+  followUpAt: string;
 }
 
 export function isDateOnlyInstant(iso: string): boolean {
@@ -174,6 +180,7 @@ export function buildUpcomingTimeline(
     timezone: string;
     recurring: readonly ScheduleCardRef[];
     deferredCards: readonly Card[];
+    followUpCards?: readonly Card[];
   },
   now: Date = new Date(),
 ): UpcomingTimelineItem[] {
@@ -223,6 +230,13 @@ export function buildUpcomingTimeline(
     items.push(snoozedItem(card, card.deferUntil, null, zone, now));
   }
 
+  for (const card of input.followUpCards ?? []) {
+    if (card.followUpAt === null) {
+      continue;
+    }
+    items.push(followUpItem(card, card.followUpAt, zone, now));
+  }
+
   items.sort((a, b) => {
     if (a.sortOffset !== b.sortOffset) {
       return a.sortOffset - b.sortOffset;
@@ -254,6 +268,31 @@ export function buildSnoozePresets(now: Date = new Date()): SnoozePreset[] {
   ];
 }
 
+export function buildFollowUpPresets(now: Date = new Date()): FollowUpPreset[] {
+  return [
+    { id: 'tomorrow', label: 'Tomorrow 9 AM', followUpAt: localMorning(now, 1) },
+    { id: 'monday', label: 'Next Monday', followUpAt: nextMondayMorning(now) },
+    { id: 'three', label: '+3 days', followUpAt: localMorning(now, 3) },
+    { id: 'week', label: '+7 days', followUpAt: localMorning(now, 7) },
+  ];
+}
+
+export function formatFollowUpLabel(followUpAt: string, timeZone: string, now: Date): string {
+  const zone = safeTimeZone(timeZone);
+  const offset = dayOffset(followUpAt, zone, now, false);
+  if (offset <= 0) {
+    return 'Follow up today';
+  }
+  if (offset === 1) {
+    return 'Follow up tomorrow';
+  }
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    weekday: 'short',
+  }).format(new Date(followUpAt));
+  return `Follow up ${weekday}`;
+}
+
 function safeTimeZone(timeZone: string): string {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone }).format(new Date());
@@ -267,6 +306,27 @@ function dayOffset(iso: string, timeZone: string, now: Date, dateOnly: boolean):
   const todayKey = calendarDayKey(now.toISOString(), timeZone, false);
   const targetKey = calendarDayKey(iso, timeZone, dateOnly);
   return calendarDayOffset(targetKey, todayKey);
+}
+
+function followUpItem(
+  card: Card,
+  followUpAt: string,
+  timeZone: string,
+  now: Date,
+): UpcomingTimelineItem {
+  const offset = dayOffset(followUpAt, timeZone, now, false);
+  return {
+    key: `${card.id}:follow-up`,
+    card,
+    bucket: bucketForDayOffset(offset),
+    kind: 'follow_up',
+    whenIso: followUpAt,
+    dateOnly: false,
+    wakesLabel: formatFollowUpLabel(followUpAt, timeZone, now),
+    snoozedLabel: null,
+    cadence: null,
+    sortOffset: offset,
+  };
 }
 
 function snoozedItem(

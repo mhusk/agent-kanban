@@ -44,6 +44,7 @@ import {
   normalizeDueWrite,
   paginateItemsByCursorAndBytes,
   parseStoredCard,
+  resolveFollowUpAt,
   toCompactCard,
   toPublicCard,
   type CompleteCardHandlerDeps,
@@ -63,6 +64,7 @@ const BULK_TRACKED_DIFF_FIELDS = [
   'visibleToUserIds',
   'pinned',
   'deferUntil',
+  'followUpAt',
   'priorityScore',
   'priorityReason',
 ] as const;
@@ -274,6 +276,13 @@ export async function bulkUpdateCardsHandler(
           normalizedDue.due !== existing.due || normalizedDue.dueHasTime !== existing.dueHasTime;
         const due = normalizedDue.due;
         const rescoreRequested = update.rescoreRequested === true;
+        const archived = update.archived !== undefined ? update.archived : existing.archived;
+        const followUpAt = resolveFollowUpAt({
+          status,
+          archived,
+          followUpAt: update.followUpAt,
+          existingFollowUpAt: existing.followUpAt,
+        });
 
         const nextCard = CardSchema.parse({
           ...existing,
@@ -285,9 +294,10 @@ export async function bulkUpdateCardsHandler(
           due,
           dueFirm: update.dueFirm !== undefined ? update.dueFirm : existing.dueFirm,
           dueHasTime: normalizedDue.dueHasTime,
-          archived: update.archived !== undefined ? update.archived : existing.archived,
+          archived,
           pinned: update.pinned !== undefined ? update.pinned : existing.pinned,
           deferUntil: update.deferUntil !== undefined ? update.deferUntil : existing.deferUntil,
+          followUpAt,
           priorityScore: rescoreRequested ? null : existing.priorityScore,
           priorityReason: rescoreRequested ? null : existing.priorityReason,
           enteredStatusAt: status !== existing.status ? nowIso : existing.enteredStatusAt,
@@ -355,11 +365,18 @@ function planBulkCompletion(
   const nowIso = nextMonotonicIso(existing.updatedAt, now);
 
   if (existing.recurrence === null) {
+    const followUpAt = resolveFollowUpAt({
+      status: 'done',
+      archived: existing.archived,
+      followUpAt: undefined,
+      existingFollowUpAt: existing.followUpAt,
+    });
     const nextCard = CardSchema.parse({
       ...existing,
       status: 'done',
       pinned: false,
       deferUntil: null,
+      followUpAt,
       lastCompletedAt: nowIso,
       enteredStatusAt: existing.status !== 'done' ? nowIso : existing.enteredStatusAt,
       lastTouchedAt: nowIso,
@@ -406,6 +423,12 @@ function planBulkCompletion(
     })),
   }));
 
+  const followUpAt = resolveFollowUpAt({
+    status: 'todo',
+    archived: existing.archived,
+    followUpAt: undefined,
+    existingFollowUpAt: existing.followUpAt,
+  });
   const nextCard = CardSchema.parse({
     ...existing,
     status: 'todo',
@@ -415,6 +438,7 @@ function planBulkCompletion(
     priorityReason: null,
     pinned: false,
     deferUntil,
+    followUpAt,
     lastCompletedAt: nowIso,
     dueSoonNotifiedAt: null,
     overdueNotifiedAt: null,
@@ -476,12 +500,14 @@ export async function bulkCompleteCardsHandler(
               'checklists',
               'pinned',
               'deferUntil',
+              'followUpAt',
               'lastCompletedAt',
             ])
           : computeFieldDiff(plan.existing, plan.nextCard, [
               'status',
               'pinned',
               'deferUntil',
+              'followUpAt',
               'lastCompletedAt',
             ]);
         if (plan.recurringReset) {

@@ -1,7 +1,7 @@
 # Implementation Plan: Follow-up on blocked cards
 
 - **Date:** 2026-11-28
-- **Status:** Draft
+- **Status:** In Progress
 - **Scope:** Card field `followUpAt`, status and archive writes, the 15-minute `scanDueCards` job, one new webhook event, Card Detail, the Active Blocked section, and Schedule Upcoming. No new tab and no keyboard shortcut. Building waits until asked. The next unchecked implementation step remains M6.3 `[HUMAN]`. This plan does not check off M6.3.
 
 ## Goal
@@ -36,9 +36,9 @@ This is separate from a due date and from snooze. A due date means the task itse
 
 **Changes:**
 
-- [ ] Add `followUpAt: IsoDateTimeSchema.nullable().default(null)` on `CardSchema`. Accept it on `CreateCardInputSchema`, `UpdateCardInputSchema`, and `BulkCardUpdateItemSchema`.
-- [ ] Add `'card.follow_up_due'` to `EventTypeSchema`.
-- [ ] Lock the field in `packages/shared/src/__tests__/schemas.test.ts`: a blocked card may carry a datetime, a card object that omits `followUpAt` parses as `null`, and `EventTypeSchema` accepts `card.follow_up_due`.
+- [x] Add `followUpAt: IsoDateTimeSchema.nullable().default(null)` on `CardSchema`. Accept it on `CreateCardInputSchema`, `UpdateCardInputSchema`, and `BulkCardUpdateItemSchema`.
+- [x] Add `'card.follow_up_due'` to `EventTypeSchema`.
+- [x] Lock the field in `packages/shared/src/__tests__/schemas.test.ts`: a blocked card may carry a datetime, a card object that omits `followUpAt` parses as `null`, and `EventTypeSchema` accepts `card.follow_up_due`.
 
 **Validation Gate 1:**
 
@@ -50,10 +50,10 @@ This is separate from a due date and from snooze. A due date means the task itse
 
 **Changes:**
 
-- [ ] One helper used by create, update, status change, archive, complete, and bulk update. Non-blocked or archived result stores `followUpAt: null`. An explicit datetime on a result that is not blocked returns `400` with a message that a follow-up can only be set on a blocked card.
-- [ ] Include `followUpAt` in `TRACKED_CARD_DIFF_FIELDS` in `apps/api/src/handlers/cards.ts`.
-- [ ] Add `followUpAt` to the MCP create, update, and bulk tool schemas in `apps/api/src/mcp/server.ts`. Handlers stay shared. No new MCP tool.
-- [ ] Emulator tests: create and update a blocked card with `followUpAt`; reject a follow-up on a `todo` card; `POST /api/cards/:id/status` from `blocked` to `todo` clears the date and writes `card.status_changed` only; an agent status change clears the date and writes no event; complete and archive clear the date; a bulk status change off `blocked` clears it.
+- [x] One helper used by create, update, status change, archive, complete, and bulk update. Non-blocked or archived result stores `followUpAt: null`. An explicit datetime on a result that is not blocked returns `400` with a message that a follow-up can only be set on a blocked card.
+- [x] Include `followUpAt` in `TRACKED_CARD_DIFF_FIELDS` in `apps/api/src/handlers/cards.ts`.
+- [x] Add `followUpAt` to the MCP create, update, and bulk tool schemas in `apps/api/src/mcp/server.ts`. Handlers stay shared. No new MCP tool.
+- [x] Emulator tests: create and update a blocked card with `followUpAt`; reject a follow-up on a `todo` card; `POST /api/cards/:id/status` from `blocked` to `todo` clears the date and writes `card.status_changed` only; an agent status change clears the date and writes no event; complete and archive clear the date; a bulk status change off `blocked` clears it.
 
 **Validation Gate 2:**
 
@@ -65,12 +65,12 @@ This is separate from a due date and from snooze. A due date means the task itse
 
 **Changes:**
 
-- [ ] In `firebase/firestore.indexes.json`, add a `cards` composite index: `archived ASC`, `status ASC`, `followUpAt ASC`.
-- [ ] In `apps/api/src/jobs/dueScanner.ts`, after the snooze wake pass and before the due pass, query `archived == false`, `status == 'blocked'`, `followUpAt > ''`, `followUpAt <= nowIso`.
-- [ ] In a transaction, re-read the card and skip it when it is archived, not blocked, or the stored `followUpAt` is null or still in the future. Otherwise set `status: 'todo'`, `followUpAt: null`, `enteredStatusAt`, `lastTouchedAt`, and `updatedAt`. Leave `priorityScore`, `priorityReason`, `pinned`, `due`, and `deferUntil` unchanged.
-- [ ] Write the system activity row and one `card.follow_up_due` event. Do not write a second event.
-- [ ] Extend `DueScannerResult` with `followUpsReleased`.
-- [ ] Extend `apps/api/tests/jobs.test.ts`: a blocked card whose `followUpAt` has passed becomes `todo`, emits `card.follow_up_due` once, and a second `runDueScanner` emits nothing; a card moved to `doing` before the scan is left alone; `priorityScore` is unchanged.
+- [x] In `firebase/firestore.indexes.json`, add a `cards` composite index: `archived ASC`, `status ASC`, `followUpAt ASC`.
+- [x] In `apps/api/src/jobs/dueScanner.ts`, after the snooze wake pass and before the due pass, query `archived == false`, `status == 'blocked'`, `followUpAt > ''`, `followUpAt <= nowIso`.
+- [x] In a transaction, re-read the card and skip it when it is archived, not blocked, or the stored `followUpAt` is null or still in the future. Otherwise set `status: 'todo'`, `followUpAt: null`, `enteredStatusAt`, `lastTouchedAt`, and `updatedAt`. Leave `priorityScore`, `priorityReason`, `pinned`, `due`, and `deferUntil` unchanged.
+- [x] Write the system activity row and one `card.follow_up_due` event. Do not write a second event.
+- [x] Extend `DueScannerResult` with `followUpsReleased`.
+- [x] Extend `apps/api/tests/jobs.test.ts`: a blocked card whose `followUpAt` has passed becomes `todo`, emits `card.follow_up_due` once, and a second `runDueScanner` emits nothing; a card moved to `doing` before the scan is left alone; `priorityScore` is unchanged.
 
 **Validation Gate 3:**
 
@@ -82,13 +82,13 @@ This is separate from a due date and from snooze. A due date means the task itse
 
 **Changes:**
 
-- [ ] `apps/web/src/lib/api.ts`: client helper to patch `followUpAt`, parallel to `updateCardDeferUntil`. Parse `followUpCards` on the recurring schedule response.
-- [ ] `apps/api/src/handlers/cards.ts` `listRecurringCardsHandler`: add `followUpCards` for visible, non-archived, `blocked` cards with `followUpAt !== null`, including cards that are also recurring or snoozed. Sort by `followUpAt`.
-- [ ] `apps/web/src/lib/scheduleUi.ts`: presets `Tomorrow 9 AM`, `Next Monday`, `+3 days`, `+7 days`. Upcoming items with `kind: 'follow_up'` and a “Follow up …” label, bucketed by the follow-up day. Do not reuse the snooze chip text.
-- [ ] `apps/web/src/pages/CardDetailPage.tsx`: a Follow-up section only when `card.status === 'blocked'`, with those presets, a custom datetime, and clear.
-- [ ] `apps/web/src/pages/ActivePage.tsx` Blocked rows: show the chip when `followUpAt` is set, and a control with the same presets and clear. The control must not navigate via the card link.
-- [ ] `apps/web/src/pages/SchedulePage.tsx`: Upcoming shows follow-up rows from `followUpCards`. All Recurring stays the recurring master list.
-- [ ] Unit tests in `apps/web/src/__tests__/scheduleUi.test.ts` for the Monday preset and a follow-up timeline item landing in Next 7 Days with a follow-up label.
+- [x] `apps/web/src/lib/api.ts`: client helper to patch `followUpAt`, parallel to `updateCardDeferUntil`. Parse `followUpCards` on the recurring schedule response.
+- [x] `apps/api/src/handlers/cards.ts` `listRecurringCardsHandler`: add `followUpCards` for visible, non-archived, `blocked` cards with `followUpAt !== null`, including cards that are also recurring or snoozed. Sort by `followUpAt`.
+- [x] `apps/web/src/lib/scheduleUi.ts`: presets `Tomorrow 9 AM`, `Next Monday`, `+3 days`, `+7 days`. Upcoming items with `kind: 'follow_up'` and a “Follow up …” label, bucketed by the follow-up day. Do not reuse the snooze chip text.
+- [x] `apps/web/src/pages/CardDetailPage.tsx`: a Follow-up section only when `card.status === 'blocked'`, with those presets, a custom datetime, and clear.
+- [x] `apps/web/src/pages/ActivePage.tsx` Blocked rows: show the chip when `followUpAt` is set, and a control with the same presets and clear. The control must not navigate via the card link.
+- [x] `apps/web/src/pages/SchedulePage.tsx`: Upcoming shows follow-up rows from `followUpCards`. All Recurring stays the recurring master list.
+- [x] Unit tests in `apps/web/src/__tests__/scheduleUi.test.ts` for the Monday preset and a follow-up timeline item landing in Next 7 Days with a follow-up label.
 
 **Validation Gate 4:**
 
@@ -101,9 +101,9 @@ This is separate from a due date and from snooze. A due date means the task itse
 
 **Changes:**
 
-- [ ] `docs/PRD.md`: in the event-type list, add `card.follow_up_due`. In section 10, add a short bullet for blocked follow-up: one `followUpAt` on a blocked card, release to `todo` from `scanDueCards`, separate from `due` and `deferUntil`.
-- [ ] `docs/DEPLOYMENT_SETUP.md`: record the new `cards` index (`archived`, `status`, `followUpAt`) next to the existing composite indexes.
-- [ ] Mark the completed checkboxes in this file. Leave **Status** as `In Progress` until Phase 6 passes, then set it to `Complete`.
+- [x] `docs/PRD.md`: in the event-type list, add `card.follow_up_due`. In section 10, add a short bullet for blocked follow-up: one `followUpAt` on a blocked card, release to `todo` from `scanDueCards`, separate from `due` and `deferUntil`.
+- [x] `docs/DEPLOYMENT_SETUP.md`: record the new `cards` index (`archived`, `status`, `followUpAt`) next to the existing composite indexes.
+- [x] Mark the completed checkboxes in this file. Leave **Status** as `In Progress` until Phase 6 passes, then set it to `Complete`.
 
 **Validation Gate 5:**
 

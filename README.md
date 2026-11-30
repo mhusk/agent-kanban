@@ -132,14 +132,14 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
 
 v1.1 REST routes and the MCP tools that call the same handlers:
 
-| REST                            | MCP                    | What it does                                                                                                         |
-| :------------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/tags`                 | `list_tags`            | Visibility-scoped tags, sorted by open-card count, then total count. Also returned on `GET /api/workspace/snapshot`. |
-| `GET /api/users`                | `list_users`           | Household members (`{ id, handle, displayName }`) for resolving `@handle` assignments and awareness.                 |
-| `POST /api/tags/rename`         | —                      | Rename, merge, or delete a tag on visible cards. The Settings Tag Manager calls this route.                          |
-| `GET /api/cards/recurring`      | `list_recurring_cards` | Non-archived recurring cards plus currently deferred non-recurring cards. Optional `horizonDays` (default 60).       |
-| `POST /api/cards/:id/rescore`   | `request_card_rescore` | Clear score and reason. Human callers emit `card.rescore_requested`.                                                 |
-| `POST /api/cards/bulk/complete` | `bulk_complete_cards`  | Complete many cards. Recurring cards reset in place and auto-defer.                                                  |
+| REST                            | MCP                    | What it does                                                                                                                                    |
+| :------------------------------ | :--------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/tags`                 | `list_tags`            | Visibility-scoped tags, sorted by open-card count, then total count. Also returned on `GET /api/workspace/snapshot`.                            |
+| `GET /api/users`                | `list_users`           | Household members (`{ id, handle, displayName }`) for resolving `@handle` assignments and awareness.                                            |
+| `POST /api/tags/rename`         | —                      | Rename, merge, or delete a tag on visible cards. The Settings Tag Manager calls this route.                                                     |
+| `GET /api/cards/recurring`      | `list_recurring_cards` | Non-archived recurring cards, currently deferred non-recurring cards, and blocked cards with `followUpAt`. Optional `horizonDays` (default 60). |
+| `POST /api/cards/:id/rescore`   | `request_card_rescore` | Clear score and reason. Human callers emit `card.rescore_requested`.                                                                            |
+| `POST /api/cards/bulk/complete` | `bulk_complete_cards`  | Complete many cards. Recurring cards reset in place and auto-defer.                                                                             |
 
 ### 2. Custom Agents via REST API Key
 
@@ -165,6 +165,7 @@ Event types include the v1 set (`card.created`, `card.updated`, `card.status_cha
 | :----------------------- | :----------------------------------------------------------------------------------------------- |
 | `card.unsnoozed`         | `scanDueCards` clears an elapsed `deferUntil`.                                                   |
 | `card.check_back_due`    | `scanDueCards` sees a non-archived card's `checkBackAt` has elapsed (leaves `status` unchanged). |
+| `card.follow_up_due`     | `scanDueCards` releases an elapsed blocked `followUpAt` to `todo`.                               |
 | `card.rescore_requested` | A human asks for a new `priorityScore`.                                                          |
 | `cards.bulk_updated`     | A human bulk update, one event per distinct `visibleToUserIds` set.                              |
 

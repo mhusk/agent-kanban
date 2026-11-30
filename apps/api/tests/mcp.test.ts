@@ -762,6 +762,52 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(updatedWaiting.checkBackAt).toBe('2026-12-12T15:00:00.000Z');
     expect(updatedWaiting.status).toBe('blocked');
 
+    const followUpAt = '2026-06-01T13:00:00.000Z';
+    const followUpCreate = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'MCP blocked follow-up',
+        status: 'blocked',
+        followUpAt,
+        assignedUserIds: ['sam'],
+      },
+    });
+    expect((followUpCreate as { isError?: boolean }).isError).not.toBe(true);
+    const followUpCard = parseToolText<{ card: Card }>(followUpCreate).card;
+    expect(followUpCard.followUpAt).toBe(followUpAt);
+
+    const followUpUpdate = await samClient.callTool({
+      name: 'update_card',
+      arguments: {
+        cardId: followUpCard.id,
+        followUpAt: '2026-06-08T13:00:00.000Z',
+      },
+    });
+    expect((followUpUpdate as { isError?: boolean }).isError).not.toBe(true);
+    expect(parseToolText<{ card: Card }>(followUpUpdate).card.followUpAt).toBe(
+      '2026-06-08T13:00:00.000Z',
+    );
+
+    const rejectedFollowUp = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'MCP todo follow-up',
+        status: 'todo',
+        followUpAt,
+        assignedUserIds: ['sam'],
+      },
+    });
+    expect((rejectedFollowUp as { isError?: boolean }).isError).toBe(true);
+
+    const bulkFollowUp = await samClient.callTool({
+      name: 'bulk_update_cards',
+      arguments: {
+        updates: [{ cardId: followUpCard.id, followUpAt: null }],
+      },
+    });
+    expect((bulkFollowUp as { isError?: boolean }).isError).not.toBe(true);
+    expect(parseToolText<{ cards: Card[] }>(bulkFollowUp).cards[0]?.followUpAt).toBeNull();
+
     // waitingOn object { person, reason? } normalization on MCP create_card & update_card + handle & @handle assignees
     const waitingObjCreate = await samClient.callTool({
       name: 'create_card',

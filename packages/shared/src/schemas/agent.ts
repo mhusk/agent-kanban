@@ -57,6 +57,7 @@ export const EventTypeSchema = z.enum([
   'card.overdue',
   'card.unsnoozed',
   'card.check_back_due',
+  'card.follow_up_due',
   'card.rescore_requested',
   'cards.bulk_updated',
 ]);

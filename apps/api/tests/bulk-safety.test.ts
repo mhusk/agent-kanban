@@ -703,4 +703,50 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     expect(allowed.status).toBe(200);
     expect(allowed.data.cards[0]!.status).toBe('done');
   });
+
+  it('clears followUpAt on a bulk status change off blocked and rejects a follow-up that would not stay blocked', async () => {
+    const followUpAt = '2026-06-01T13:00:00.000Z';
+    const blocked = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Bulk blocked follow-up',
+        status: 'blocked',
+        followUpAt,
+      },
+    });
+    const todo = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Bulk todo cannot take a follow-up' },
+    });
+    expect(blocked.status).toBe(201);
+    expect(todo.status).toBe(201);
+
+    const rejected = await apiRequest<ApiErrorBody>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: alexToken,
+      body: {
+        updates: [{ cardId: todo.data.card.id, followUpAt }],
+      },
+    });
+    expect(rejected.status).toBe(400);
+    expect(rejected.data.error.message).toContain('follow-up can only be set on a blocked card');
+    const todoAfter = await apiRequest<{ card: Card }>(`/api/cards/${todo.data.card.id}`, {
+      token: alexToken,
+    });
+    expect(todoAfter.data.card.followUpAt).toBeNull();
+    expect(todoAfter.data.card.updatedAt).toBe(todo.data.card.updatedAt);
+
+    const cleared = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: alexToken,
+      body: {
+        updates: [{ cardId: blocked.data.card.id, status: 'doing' }],
+      },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.data.cards[0]!.status).toBe('doing');
+    expect(cleared.data.cards[0]!.followUpAt).toBeNull();
+  });
 });

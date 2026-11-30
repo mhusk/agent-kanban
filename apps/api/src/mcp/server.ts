@@ -224,7 +224,7 @@ export function createMcpServer(
     'list_recurring_cards',
     {
       description:
-        'List visible non-archived recurring cards with projected occurrences, cadence, and effective lead days, plus currently deferred non-recurring cards.',
+        'List visible non-archived recurring cards with projected occurrences, cadence, and effective lead days, plus currently deferred non-recurring cards. Also returns followUpCards: visible blocked cards with followUpAt set, including cards that are also recurring or snoozed.',
       inputSchema: {
         horizonDays: z.number().int().min(1).max(366).optional(),
       },
@@ -411,6 +411,7 @@ export function createMcpServer(
         recurrence: RecurrenceSchema.nullable().optional(),
         pinned: z.boolean().optional(),
         deferUntil: IsoDateTimeSchema.nullable().optional(),
+        followUpAt: IsoDateTimeSchema.nullable().optional(),
         waitingOn: WaitingOnInputSchema.optional(),
         checkBackAt: CardDueSchema.nullable().optional(),
         links: z
@@ -458,6 +459,7 @@ export function createMcpServer(
           recurrence: RecurrenceSchema.nullable().optional(),
           pinned: z.boolean().optional(),
           deferUntil: IsoDateTimeSchema.nullable().optional(),
+          followUpAt: IsoDateTimeSchema.nullable().optional(),
           waitingOn: WaitingOnInputSchema.optional(),
           checkBackAt: CardDueSchema.nullable().optional(),
           archived: z.boolean().optional(),
@@ -576,7 +578,7 @@ export function createMcpServer(
     'bulk_update_cards',
     {
       description:
-        'Atomically update status, tags, due, archive, assignees, deferUntil, pinned, or rescore across visible cards. Recurring cards cannot be set to done; use bulk_complete_cards.',
+        'Atomically update status, tags, due, archive, assignees, deferUntil, followUpAt, pinned, or rescore across visible cards. Recurring cards cannot be set to done; use bulk_complete_cards. A follow-up datetime can only be set on a blocked card.',
       inputSchema: {
         updates: z.array(BulkCardUpdateItemSchema).min(1).max(200),
         idempotencyKey: z.string().optional(),
