@@ -24,6 +24,7 @@ describe('pushClient state helpers', () => {
     const unconfigured = describePushUiState({
       configured: false,
       capabilities: caps({ permission: 'default' }),
+      hasLocalSubscription: false,
       subscriptionCount: 0,
       unreadCount: 0,
     });
@@ -39,6 +40,7 @@ describe('pushClient state helpers', () => {
         pushSupported: false,
         permission: 'unsupported',
       }),
+      hasLocalSubscription: false,
       subscriptionCount: 0,
       unreadCount: 0,
     });
@@ -55,6 +57,7 @@ describe('pushClient state helpers', () => {
         pushSupported: false,
         permission: 'default',
       }),
+      hasLocalSubscription: false,
       subscriptionCount: 0,
       unreadCount: 0,
     });
@@ -64,6 +67,7 @@ describe('pushClient state helpers', () => {
     const prompt = describePushUiState({
       configured: true,
       capabilities: caps({ permission: 'default' }),
+      hasLocalSubscription: false,
       subscriptionCount: 0,
       unreadCount: 0,
     });
@@ -75,6 +79,7 @@ describe('pushClient state helpers', () => {
     const grantedOne = describePushUiState({
       configured: true,
       capabilities: caps({ permission: 'granted' }),
+      hasLocalSubscription: true,
       subscriptionCount: 1,
       unreadCount: 2,
     });
@@ -88,6 +93,7 @@ describe('pushClient state helpers', () => {
     const grantedTwo = describePushUiState({
       configured: true,
       capabilities: caps({ permission: 'granted' }),
+      hasLocalSubscription: true,
       subscriptionCount: 2,
       unreadCount: 0,
     });
@@ -97,6 +103,7 @@ describe('pushClient state helpers', () => {
     const denied = describePushUiState({
       configured: true,
       capabilities: caps({ permission: 'denied' }),
+      hasLocalSubscription: false,
       subscriptionCount: 0,
       unreadCount: 0,
     });
@@ -105,8 +112,51 @@ describe('pushClient state helpers', () => {
     expect(denied.description).toContain('iOS Settings');
     expect(denied.primaryActionLabel).toBeUndefined();
     expect(
-      resolvePushUiState({ configured: true, capabilities: caps({ permission: 'denied' }) }),
+      resolvePushUiState({
+        configured: true,
+        capabilities: caps({ permission: 'denied' }),
+        hasLocalSubscription: false,
+        subscriptionCount: 0,
+      }),
     ).toBe('denied');
+  });
+
+  it('requires both a local subscription and server subscriptionCount > 0 before showing Notifications on', () => {
+    const grantedWithoutSub = describePushUiState({
+      configured: true,
+      capabilities: caps({ permission: 'granted' }),
+      hasLocalSubscription: false,
+      subscriptionCount: 0,
+      unreadCount: 0,
+    });
+    expect(grantedWithoutSub.state).toBe('prompt');
+    expect(grantedWithoutSub.statusLabel).toBe('Off');
+    expect(grantedWithoutSub.primaryActionLabel).toBe('Enable notifications');
+    expect(grantedWithoutSub.showTestButton).toBe(false);
+
+    const grantedWithoutServerRow = describePushUiState({
+      configured: true,
+      capabilities: caps({ permission: 'granted' }),
+      hasLocalSubscription: true,
+      subscriptionCount: 0,
+      unreadCount: 0,
+    });
+    expect(grantedWithoutServerRow.state).toBe('prompt');
+    expect(grantedWithoutServerRow.primaryActionLabel).toBe('Enable notifications');
+    expect(grantedWithoutServerRow.showTestButton).toBe(false);
+
+    const grantedOnOtherDeviceOnly = describePushUiState({
+      configured: true,
+      capabilities: caps({ permission: 'granted' }),
+      hasLocalSubscription: false,
+      subscriptionCount: 1,
+      unreadCount: 0,
+    });
+    expect(grantedOnOtherDeviceOnly.state).toBe('prompt');
+    expect(grantedOnOtherDeviceOnly.statusLabel).toBe('Off on this device');
+    expect(grantedOnOtherDeviceOnly.description).toContain('1 device');
+    expect(grantedOnOtherDeviceOnly.primaryActionLabel).toBe('Enable notifications');
+    expect(grantedOnOtherDeviceOnly.showTestButton).toBe(false);
   });
 
   it('formats singular and plural device counts', () => {

@@ -11,6 +11,7 @@ import {
 import {
   describePushUiState,
   detectPushCapabilities,
+  hasLocalPushSubscription,
   subscribeCurrentDevice,
   unsubscribeCurrentDevice,
   type PushCapabilities,
@@ -25,6 +26,7 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
   const [capabilities, setCapabilities] = useState<PushCapabilities>(() =>
     detectPushCapabilities(),
   );
+  const [hasLocalSubscription, setHasLocalSubscription] = useState(false);
   const [busyAction, setBusyAction] = useState<'enable' | 'test' | 'turn_off' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -36,14 +38,22 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
   });
 
   useEffect(() => {
-    const refreshCapabilities = () => {
+    let active = true;
+    const refreshState = () => {
       setCapabilities(detectPushCapabilities());
+      void hasLocalPushSubscription().then((present) => {
+        if (active) {
+          setHasLocalSubscription(present);
+        }
+      });
     };
-    document.addEventListener('visibilitychange', refreshCapabilities);
+    refreshState();
+    document.addEventListener('visibilitychange', refreshState);
     return () => {
-      document.removeEventListener('visibilitychange', refreshCapabilities);
+      active = false;
+      document.removeEventListener('visibilitychange', refreshState);
     };
-  }, []);
+  }, [pushConfigQuery.dataUpdatedAt]);
 
   const configured = pushConfigQuery.data?.configured ?? false;
   const publicKey = pushConfigQuery.data?.publicKey ?? null;
@@ -53,6 +63,7 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
   const copy = describePushUiState({
     configured,
     capabilities,
+    hasLocalSubscription,
     subscriptionCount,
     unreadCount,
   });
@@ -67,6 +78,7 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
 
     void subscribeCurrentDevice(publicKey, getAccessToken)
       .then((result) => {
+        setHasLocalSubscription(true);
         setCapabilities(detectPushCapabilities());
         void queryClient.invalidateQueries({ queryKey: PUSH_CONFIG_QUERY_KEY });
         if (result.testSent) {
@@ -80,6 +92,7 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
         }
       })
       .catch((error: unknown) => {
+        void hasLocalPushSubscription().then(setHasLocalSubscription);
         setCapabilities(detectPushCapabilities());
         void queryClient.invalidateQueries({ queryKey: PUSH_CONFIG_QUERY_KEY });
         const message = isApiError(error)
@@ -113,7 +126,28 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
           );
         }
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        if (isApiError(error) && error.code === 'NO_PUSH_SUBSCRIPTION' && publicKey) {
+          try {
+            const recovered = await subscribeCurrentDevice(publicKey, getAccessToken);
+            setHasLocalSubscription(true);
+            setCapabilities(detectPushCapabilities());
+            void queryClient.invalidateQueries({ queryKey: PUSH_CONFIG_QUERY_KEY });
+            if (recovered.testSent) {
+              setStatusMessage('Test notification sent.');
+              return;
+            }
+          } catch (recoveryError: unknown) {
+            setErrorMessage(
+              isApiError(recoveryError)
+                ? recoveryError.message
+                : recoveryError instanceof Error
+                  ? recoveryError.message
+                  : 'Failed to re-register push subscription.',
+            );
+            return;
+          }
+        }
         const message = isApiError(error)
           ? error.message
           : error instanceof Error
@@ -136,11 +170,13 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
 
     void unsubscribeCurrentDevice(getAccessToken)
       .then(() => {
+        setHasLocalSubscription(false);
         setCapabilities(detectPushCapabilities());
         void queryClient.invalidateQueries({ queryKey: PUSH_CONFIG_QUERY_KEY });
         setStatusMessage('Notifications turned off for this device.');
       })
       .catch((error: unknown) => {
+        void hasLocalPushSubscription().then(setHasLocalSubscription);
         const message = isApiError(error)
           ? error.message
           : error instanceof Error

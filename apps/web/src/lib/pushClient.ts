@@ -29,8 +29,35 @@ export interface PushSectionCopy {
   showTurnOffButton: boolean;
 }
 
+const PUSH_OPT_OUT_KEY = 'agent-kanban:push-opted-out';
+
 interface NavigatorWithStandalone extends Navigator {
   standalone?: boolean;
+}
+
+export function isLocalPushOptedOut(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' && window.localStorage.getItem(PUSH_OPT_OUT_KEY) === 'true'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function setLocalPushOptedOut(optedOut: boolean): void {
+  try {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (optedOut) {
+      window.localStorage.setItem(PUSH_OPT_OUT_KEY, 'true');
+    } else {
+      window.localStorage.removeItem(PUSH_OPT_OUT_KEY);
+    }
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
 }
 
 export function formatDeviceCount(count: number): string {
@@ -60,6 +87,8 @@ export function urlBase64ToUint8Array(base64Url: string): Uint8Array<ArrayBuffer
 export function resolvePushUiState(params: {
   configured: boolean;
   capabilities: PushCapabilities;
+  hasLocalSubscription: boolean;
+  subscriptionCount: number;
 }): PushUiState {
   if (!params.configured) {
     return 'unconfigured';
@@ -70,11 +99,15 @@ export function resolvePushUiState(params: {
   if (!params.capabilities.pushSupported) {
     return 'unsupported';
   }
-  if (params.capabilities.permission === 'granted') {
-    return 'granted';
-  }
   if (params.capabilities.permission === 'denied') {
     return 'denied';
+  }
+  if (
+    params.capabilities.permission === 'granted' &&
+    params.hasLocalSubscription &&
+    params.subscriptionCount > 0
+  ) {
+    return 'granted';
   }
   return 'prompt';
 }
@@ -82,12 +115,15 @@ export function resolvePushUiState(params: {
 export function describePushUiState(params: {
   configured: boolean;
   capabilities: PushCapabilities;
+  hasLocalSubscription: boolean;
   subscriptionCount: number;
   unreadCount: number;
 }): PushSectionCopy {
   const state = resolvePushUiState({
     configured: params.configured,
     capabilities: params.capabilities,
+    hasLocalSubscription: params.hasLocalSubscription,
+    subscriptionCount: params.subscriptionCount,
   });
 
   switch (state) {
@@ -121,16 +157,22 @@ export function describePushUiState(params: {
         showTestButton: false,
         showTurnOffButton: false,
       };
-    case 'prompt':
+    case 'prompt': {
+      const activeElsewhere =
+        params.capabilities.permission === 'granted' &&
+        !params.hasLocalSubscription &&
+        params.subscriptionCount > 0;
       return {
         state,
-        statusLabel: 'Off',
-        description:
-          'Receive due, overdue, unsnooze, follow-up, check-back, and @mention alerts on this device.',
+        statusLabel: activeElsewhere ? 'Off on this device' : 'Off',
+        description: activeElsewhere
+          ? `Notifications are active on ${formatDeviceCount(params.subscriptionCount)}, but off on this device.`
+          : 'Receive due, overdue, unsnooze, follow-up, check-back, and @mention alerts on this device.',
         primaryActionLabel: 'Enable notifications',
         showTestButton: false,
         showTurnOffButton: false,
       };
+    }
     case 'granted':
       return {
         state,
@@ -240,6 +282,38 @@ async function getActiveRegistration(): Promise<ServiceWorkerRegistration | null
   }
 }
 
+export async function hasLocalPushSubscription(): Promise<boolean> {
+  const registration = await getActiveRegistration();
+  if (!registration?.pushManager) {
+    return false;
+  }
+  try {
+    const subscription = await registration.pushManager.getSubscription();
+    return subscription !== null;
+  } catch {
+    return false;
+  }
+}
+
+function applicationServerKeysMatch(
+  existingKey: ArrayBuffer | null | undefined,
+  expectedKey: Uint8Array,
+): boolean {
+  if (!existingKey) {
+    return true;
+  }
+  const existingBytes = new Uint8Array(existingKey);
+  if (existingBytes.length !== expectedKey.length) {
+    return false;
+  }
+  for (let i = 0; i < expectedKey.length; i += 1) {
+    if (existingBytes[i] !== expectedKey[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export interface SubscribeDeviceResult {
   subscribed: boolean;
   testSent: boolean;
@@ -259,12 +333,23 @@ export async function subscribeCurrentDevice(
     throw new Error('Service worker is not supported in this browser.');
   }
 
+  setLocalPushOptedOut(false);
   const applicationServerKey = urlBase64ToUint8Array(publicKey);
   const registration = await navigator.serviceWorker.ready;
-  const subscription = await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey,
-  });
+  let subscription = await registration.pushManager.getSubscription();
+  if (
+    subscription &&
+    !applicationServerKeysMatch(subscription.options?.applicationServerKey, applicationServerKey)
+  ) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey,
+    });
+  }
 
   const payload = extractPushSubscriptionInput(subscription.toJSON());
   if (!payload) {
@@ -287,6 +372,7 @@ export async function subscribeCurrentDevice(
 }
 
 export async function unsubscribeCurrentDevice(getAccessToken: AccessTokenProvider): Promise<void> {
+  setLocalPushOptedOut(true);
   const registration = await getActiveRegistration();
   const subscription = await registration?.pushManager?.getSubscription();
   if (subscription) {
@@ -368,11 +454,22 @@ export async function resyncPushOnLaunch(getAccessToken: AccessTokenProvider): P
   }
 
   const registration = await navigator.serviceWorker.ready;
+  const applicationServerKey = urlBase64ToUint8Array(config.publicKey);
   let subscription = await registration.pushManager.getSubscription();
+  if (!subscription && isLocalPushOptedOut()) {
+    return;
+  }
+  if (
+    subscription &&
+    !applicationServerKeysMatch(subscription.options?.applicationServerKey, applicationServerKey)
+  ) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
   if (!subscription) {
     subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(config.publicKey),
+      applicationServerKey,
     });
   }
 
