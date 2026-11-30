@@ -1,7 +1,7 @@
 # Implementation Plan: iPhone Home Screen push and icon badges
 
 - **Date:** 2026-11-30
-- **Status:** Draft
+- **Status:** In Progress
 - **Scope:** Home Screen web push and the Badging API for the existing PWA. Covers `apps/web` (manifest, service worker, Settings), `apps/api` (subscription storage and sending), one new Secret Manager value (`VAPID_PRIVATE_KEY`), and `.github/workflows/deploy.yml` env wiring (`VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `PUBLIC_APP_ORIGIN`). Building waits until asked. V1 (`M0`–`M4`) and v1.1 (`M5`–`M10`) milestones are complete; upcoming work is tracked in `docs/features/` and linked from `docs/IMPLEMENTATION_PLAN.md`. `docs/PRD.md` still lists push notifications as out of scope until this feature ships.
 
 ## Goal
@@ -245,11 +245,11 @@ Do not build a notification inbox or per-type toggles in this slice. Settings is
 
 **Changes:**
 
-- [ ] Add `id: '/'`, `scope: '/'`, and `name: 'Agent Kanban'` in `apps/web/vite.config.ts`.
-- [ ] Add `Cache-Control: no-cache` for `/sw.js` and `/manifest.webmanifest` in `firebase.json`.
-- [ ] Add `apps/web/src/lib/pushMessage.ts` that builds and parses the declarative JSON, truncates the body to stay under 3993 bytes, and rejects a non-absolute `navigate`.
-- [ ] Unit tests in `apps/web/src/__tests__/pushMessage.test.ts` covering declarative JSON parsing, fallback on malformed payloads, and UTF-8 byte-length truncation under 3993 bytes.
-- [ ] Update the manifest name assertions in `e2e/m0-auth.spec.ts` and `e2e/m4-pwa-polish.spec.ts`. Assert `id` and `scope`.
+- [x] Add `id: '/'`, `scope: '/'`, and `name: 'Agent Kanban'` in `apps/web/vite.config.ts`.
+- [x] Add `Cache-Control: no-cache` for `/sw.js` and `/manifest.webmanifest` in `firebase.json`.
+- [x] Add `apps/web/src/lib/pushMessage.ts` that builds and parses the declarative JSON, truncates the body to stay under 3993 bytes, and rejects a non-absolute `navigate`.
+- [x] Unit tests in `apps/web/src/__tests__/pushMessage.test.ts` covering declarative JSON parsing, fallback on malformed payloads, and UTF-8 byte-length truncation under 3993 bytes.
+- [x] Update the manifest name assertions in `e2e/m0-auth.spec.ts` and `e2e/m4-pwa-polish.spec.ts`. Assert `id` and `scope`.
 
 **Validation Gate 1:**
 

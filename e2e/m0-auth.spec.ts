@@ -5,12 +5,16 @@ test.describe('M0.6 PWA shell, Hosting rewrites & Dev User Switcher', () => {
     const manifestRes = await request.get('/manifest.webmanifest');
     expect(manifestRes.status()).toBe(200);
     const manifest = (await manifestRes.json()) as {
+      id: string;
+      scope: string;
       name: string;
       short_name: string;
       display: string;
       start_url: string;
     };
-    expect(manifest.name).toBe('agent-kanban');
+    expect(manifest.id).toBe('/');
+    expect(manifest.scope).toBe('/');
+    expect(manifest.name).toBe('Agent Kanban');
     expect(manifest.display).toBe('standalone');
     expect(manifest.start_url).toBe('/');
 

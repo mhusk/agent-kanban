@@ -58,11 +58,15 @@ test.describe('M4.3 PWA Installability, Manifest, Icons, Offline Banner & Polish
     const manifestRes = await request.get('/manifest.webmanifest');
     expect(manifestRes.status()).toBe(200);
     const manifest = (await manifestRes.json()) as {
+      id: string;
+      scope: string;
       name: string;
       display: string;
       icons: Array<{ src: string; sizes?: string; purpose?: string }>;
     };
-    expect(manifest.name).toBe('agent-kanban');
+    expect(manifest.id).toBe('/');
+    expect(manifest.scope).toBe('/');
+    expect(manifest.name).toBe('Agent Kanban');
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
 

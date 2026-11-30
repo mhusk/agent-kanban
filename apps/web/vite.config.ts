@@ -17,7 +17,9 @@ export default defineConfig({
         'pwa-maskable-512x512.png',
       ],
       manifest: {
-        name: 'agent-kanban',
+        id: '/',
+        scope: '/',
+        name: 'Agent Kanban',
         short_name: 'Kanban',
         description: 'Agent-first household task board',
         theme_color: '#0f172a',
