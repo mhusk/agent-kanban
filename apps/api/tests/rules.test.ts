@@ -24,6 +24,8 @@ const PROTECTED_COLLECTIONS = [
   'agentConnections',
   'subscriptions',
   'events',
+  'pushSubscriptions',
+  'pushState',
 ] as const;
 
 function parseHostPort(

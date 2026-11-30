@@ -9,6 +9,10 @@ export interface AppConfig {
   workosIssuer: string | null;
   webhookEncryptionKey: string | null;
   backupBucket: string | null;
+  vapidPublicKey: string | null;
+  vapidPrivateKey: string | null;
+  vapidSubject: string | null;
+  publicAppOrigin: string | null;
   isEmulator: boolean;
   isTest: boolean;
 }
@@ -90,6 +94,29 @@ export function assertEmulatorAuthAllowed(
   }
 }
 
+function parsePublicAppOrigin(raw: string | undefined): string | null {
+  const trimmed = optionalEnv(raw);
+  if (trimmed === null) {
+    return null;
+  }
+  const stripped = trimmed.replace(/\/+$/, '');
+  return stripped.length > 0 ? stripped : null;
+}
+
+export function isPushConfigured(
+  config: Pick<
+    AppConfig,
+    'vapidPublicKey' | 'vapidPrivateKey' | 'vapidSubject' | 'publicAppOrigin'
+  >,
+): boolean {
+  return (
+    config.vapidPublicKey !== null &&
+    config.vapidPrivateKey !== null &&
+    config.vapidSubject !== null &&
+    config.publicAppOrigin !== null
+  );
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const isEmulator = env.FUNCTIONS_EMULATOR === 'true';
   const isTest = env.NODE_ENV === 'test';
@@ -104,6 +131,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     workosIssuer: optionalEnv(env.WORKOS_ISSUER),
     webhookEncryptionKey: optionalEnv(env.WEBHOOK_ENCRYPTION_KEY),
     backupBucket: optionalEnv(env.BACKUP_BUCKET),
+    vapidPublicKey: optionalEnv(env.VAPID_PUBLIC_KEY),
+    vapidPrivateKey: optionalEnv(env.VAPID_PRIVATE_KEY),
+    vapidSubject: optionalEnv(env.VAPID_SUBJECT),
+    publicAppOrigin: parsePublicAppOrigin(env.PUBLIC_APP_ORIGIN),
     isEmulator,
     isTest,
   };

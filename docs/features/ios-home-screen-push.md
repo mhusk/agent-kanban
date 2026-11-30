@@ -261,10 +261,10 @@ Do not build a notification inbox or per-type toggles in this slice. Settings is
 
 **Changes:**
 
-- [ ] Add Zod schemas in `packages/shared` for the subscribe body, delete body, and config response (`{ configured, publicKey, subscriptionCount, unreadCount }`).
-- [ ] Add `pushSubscriptions` and `pushState` writes in `apps/api/src/routes/push.ts` and `apps/api/src/services/webPush.ts`.
-- [ ] `GET /api/push/config`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions`, `POST /api/push/ack`.
-- [ ] Emulator tests: a user can save and delete only their endpoint; a second user posting the same endpoint becomes the owner; `subscriptionCount` reflects active devices for the caller; the config response contains no endpoint and no keys and degrades gracefully (`configured: false`, `publicKey: null`) when VAPID env vars are unset; ack sets `unreadCount` to 0; Firestore client SDK still cannot read the collection.
+- [x] Add Zod schemas in `packages/shared` for the subscribe body, delete body, and config response (`{ configured, publicKey, subscriptionCount, unreadCount }`).
+- [x] Add `pushSubscriptions` and `pushState` writes in `apps/api/src/routes/push.ts` and `apps/api/src/services/webPush.ts`.
+- [x] `GET /api/push/config`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions`, `POST /api/push/ack`.
+- [x] Emulator tests: a user can save and delete only their endpoint; a second user posting the same endpoint becomes the owner; `subscriptionCount` reflects active devices for the caller; the config response contains no endpoint and no keys and degrades gracefully (`configured: false`, `publicKey: null`) when VAPID env vars are unset; ack sets `unreadCount` to 0; Firestore client SDK still cannot read the collection.
 
 **Validation Gate 2:**
 

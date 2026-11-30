@@ -21,6 +21,7 @@ import { createCardsRouter } from './routes/cards.js';
 import { createDevAuthRouter } from './routes/devAuth.js';
 import { createEventsRouter } from './routes/events.js';
 import { createMcpRouter } from './routes/mcp.js';
+import { createPushRouter } from './routes/push.js';
 import { createSubscriptionsRouter } from './routes/subscriptions.js';
 import { createTagsRouter } from './routes/tags.js';
 import { createUsersRouter } from './routes/users.js';
@@ -209,6 +210,7 @@ export function createApp(configOverride?: AppConfig): Application {
   app.use('/api', createCardsRouter(configOverride));
   app.use('/api', createEventsRouter(configOverride));
   app.use('/api', createSubscriptionsRouter(configOverride));
+  app.use('/api', createPushRouter(configOverride));
   app.use('/api', createTagsRouter(configOverride));
   app.use(createMcpRouter(configOverride));
 

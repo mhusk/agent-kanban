@@ -18,13 +18,16 @@ import {
   CreateAgentConnectionSchema,
   CreateCardInputSchema,
   CreateCommentInputSchema,
+  CreatePushSubscriptionInputSchema,
   CreateSubscriptionEmulatorSchema,
   CreateSubscriptionSchema,
   CreateUserInputSchema,
+  DeletePushSubscriptionInputSchema,
   EventSchema,
   EventTypeSchema,
   LinkAttachmentSchema,
   MAX_ATTACHMENT_SIZE_BYTES,
+  PushConfigResponseSchema,
   RecurrenceSchema,
   RenameTagInputSchema,
   RescoreCardInputSchema,
@@ -1024,5 +1027,63 @@ describe('Agent connection, Subscription & Event schemas', () => {
         filters: { eventTypes: [] },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('Push schemas', () => {
+  it('validates subscribe, delete, and config response shapes', () => {
+    expect(
+      CreatePushSubscriptionInputSchema.parse({
+        endpoint: 'https://push.example.test/sub/abc123',
+        keys: {
+          p256dh: 'test-p256dh-key',
+          auth: 'test-auth-key',
+        },
+      }),
+    ).toEqual({
+      endpoint: 'https://push.example.test/sub/abc123',
+      keys: {
+        p256dh: 'test-p256dh-key',
+        auth: 'test-auth-key',
+      },
+      expirationTime: null,
+    });
+
+    expect(
+      CreatePushSubscriptionInputSchema.safeParse({
+        endpoint: 'http://push.example.test/sub/insecure',
+        keys: { p256dh: 'test-p256dh-key', auth: 'test-auth-key' },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreatePushSubscriptionInputSchema.safeParse({
+        endpoint: 'https://push.example.test/sub/abc123',
+        keys: { p256dh: 'test-p256dh-key', auth: 'test-auth-key' },
+        extraField: 'not-allowed',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      DeletePushSubscriptionInputSchema.parse({
+        endpoint: 'https://push.example.test/sub/abc123',
+      }),
+    ).toEqual({
+      endpoint: 'https://push.example.test/sub/abc123',
+    });
+
+    expect(
+      PushConfigResponseSchema.parse({
+        configured: false,
+        publicKey: null,
+        subscriptionCount: 0,
+        unreadCount: 0,
+      }),
+    ).toEqual({
+      configured: false,
+      publicKey: null,
+      subscriptionCount: 0,
+      unreadCount: 0,
+    });
   });
 });

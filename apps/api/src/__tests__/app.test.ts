@@ -52,6 +52,10 @@ describe('API config & emulator auth guard', () => {
       workosIssuer: null,
       webhookEncryptionKey: null,
       backupBucket: null,
+      vapidPublicKey: null,
+      vapidPrivateKey: null,
+      vapidSubject: null,
+      publicAppOrigin: null,
       isEmulator: false,
       isTest: false,
     });
