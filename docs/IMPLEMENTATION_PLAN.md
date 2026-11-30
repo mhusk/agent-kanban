@@ -19,6 +19,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`ios-home-screen-push.md`](features/ios-home-screen-push.md) | In Progress | Home Screen web push notifications and unread-count icon badge for due, overdue, unsnooze, follow-up, check-back, and @mention alerts. |
 | [`card-drag-reordering.md`](features/card-drag-reordering.md) | Draft | Animated desktop Kanban drag-and-drop (`@dnd-kit` lifted hover preview and live card-parting), persisted manual `sortOrder` in To-Do, Doing, and Blocked, and `Shift+↑/↓` keyboard reordering. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
+| [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
 
 ---
 
