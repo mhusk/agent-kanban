@@ -17,6 +17,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -62,6 +63,13 @@ class KanbanPointerSensor extends PointerSensor {
   ];
 }
 
+function rectsOverlapHorizontally(
+  left: { left: number; right: number },
+  right: { left: number; right: number },
+): boolean {
+  return left.left < right.right && left.right > right.left;
+}
+
 function detectKanbanCollision(
   args: Parameters<CollisionDetection>[0],
   movingIds: readonly string[],
@@ -76,6 +84,29 @@ function detectKanbanCollision(
   const pointerCard = pointerHits.find((hit) => !isKanbanGroupId(String(hit.id)));
   if (pointerCard) {
     return [pointerCard];
+  }
+  const pointerGroup = pointerHits.find((hit) => isKanbanGroupId(String(hit.id)));
+  if (pointerGroup) {
+    const groupRect = args.droppableRects.get(pointerGroup.id);
+    const cardsInGroup = [];
+    for (const container of nextArgs.droppableContainers) {
+      if (isKanbanGroupId(String(container.id)) || moving.has(String(container.id))) {
+        continue;
+      }
+      const rect = args.droppableRects.get(container.id);
+      if (!groupRect || !rect || !rectsOverlapHorizontally(rect, groupRect)) {
+        continue;
+      }
+      cardsInGroup.push(container);
+    }
+    if (cardsInGroup.length === 0) {
+      return [pointerGroup];
+    }
+    const cardHit = closestCorners({ ...nextArgs, droppableContainers: cardsInGroup })[0];
+    if (cardHit) {
+      return [cardHit];
+    }
+    return [pointerGroup];
   }
   const corners = closestCorners(nextArgs);
   const cornerCard = corners.find((hit) => !isKanbanGroupId(String(hit.id)));
@@ -105,11 +136,15 @@ interface DragSession {
 interface KanbanDndContextValue {
   projection: KanbanDragProjection | null;
   cardsById: ReadonlyMap<string, Card>;
+  draggingIds: readonly string[];
+  draggingColumn: KanbanColumnId | null;
 }
 
 const KanbanDndContext = createContext<KanbanDndContextValue>({
   projection: null,
   cardsById: new Map(),
+  draggingIds: [],
+  draggingColumn: null,
 });
 
 export function useKanbanBoardDnd(): KanbanDndContextValue {
@@ -142,9 +177,12 @@ export function usePrefersReducedMotion(): boolean {
 
 function suppressNextClick(): void {
   const suppress = (clickEvent: MouseEvent) => {
+    const target = clickEvent.target;
+    if (!(target instanceof Element) || target.closest('[data-card-row]') === null) {
+      return;
+    }
     clickEvent.preventDefault();
     clickEvent.stopPropagation();
-    document.removeEventListener('click', suppress, true);
   };
   document.addEventListener('click', suppress, true);
   window.setTimeout(() => {
@@ -199,12 +237,16 @@ export function KanbanBoardDnd({
   const [overlayCard, setOverlayCard] = useState<Card | null>(null);
   const [overlayWidth, setOverlayWidth] = useState(320);
   const [overlayCount, setOverlayCount] = useState(1);
+  const [draggingIds, setDraggingIds] = useState<readonly string[]>([]);
+  const [draggingColumn, setDraggingColumn] = useState<KanbanColumnId | null>(null);
   const cardsRef = useRef(cards);
   const groupsRef = useRef(groups);
   const selectedIdsRef = useRef(selectedIds);
   const onDropRef = useRef(onDrop);
   const sessionRef = useRef<DragSession | null>(null);
   const projectionRef = useRef<KanbanDragProjection | null>(null);
+  const boardScrollRef = useRef(0);
+  const dragScrollLockRef = useRef<number | null>(null);
   cardsRef.current = cards;
   groupsRef.current = groups;
   selectedIdsRef.current = selectedIds;
@@ -218,10 +260,38 @@ export function KanbanBoardDnd({
   const cardsById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
 
   useEffect(() => {
+    const onScroll = (event: Event) => {
+      const node = event.target;
+      if (!(node instanceof HTMLElement) || !node.hasAttribute('data-kanban-scroll')) {
+        return;
+      }
+      const lock = dragScrollLockRef.current;
+      if (lock !== null && node.scrollLeft < lock - 16) {
+        node.scrollLeft = lock;
+        return;
+      }
+      boardScrollRef.current = node.scrollLeft;
+    };
+    document.addEventListener('scroll', onScroll, true);
     return () => {
+      document.removeEventListener('scroll', onScroll, true);
       document.documentElement.classList.remove('kanban-dragging');
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!sessionRef.current) {
+      return;
+    }
+    const node = document.querySelector('[data-kanban-scroll]');
+    if (!(node instanceof HTMLElement)) {
+      return;
+    }
+    const lock = dragScrollLockRef.current;
+    if (lock !== null && node.scrollLeft < lock - 16) {
+      node.scrollLeft = lock;
+    }
+  });
 
   const publishProjection = (next: KanbanDragProjection | null) => {
     projectionRef.current = next;
@@ -231,7 +301,10 @@ export function KanbanBoardDnd({
   const clearDrag = () => {
     document.documentElement.classList.remove('kanban-dragging');
     sessionRef.current = null;
+    dragScrollLockRef.current = null;
     publishProjection(null);
+    setDraggingIds([]);
+    setDraggingColumn(null);
     setOverlayCard(null);
   };
 
@@ -273,6 +346,13 @@ export function KanbanBoardDnd({
       width,
       title: card.title,
     };
+    const scroller = document.querySelector('[data-kanban-scroll]');
+    if (scroller instanceof HTMLElement) {
+      boardScrollRef.current = scroller.scrollLeft;
+      dragScrollLockRef.current = scroller.scrollLeft;
+    }
+    setDraggingIds(movingIds);
+    setDraggingColumn(columnForGroup(located.group));
     document.documentElement.classList.add('kanban-dragging');
     setOverlayCard(card);
     setOverlayWidth(width);
@@ -307,13 +387,19 @@ export function KanbanBoardDnd({
 
   const finish = (event: DragEndEvent | null) => {
     const session = sessionRef.current;
+    const scroller = document.querySelector('[data-kanban-scroll]');
+    const lock = dragScrollLockRef.current;
+    if (scroller instanceof HTMLElement && lock !== null && scroller.scrollLeft < lock - 16) {
+      scroller.scrollLeft = lock;
+    }
     const overId = event?.over ? String(event.over.id) : null;
     const overPlaceholder = session !== null && overId !== null && session.cardIds.includes(overId);
+    const placement = event ? placementFor(event.active, event.over) : 'before';
     const next =
       event && session
         ? overPlaceholder
           ? projectionRef.current
-          : projectFrom(overId, placementFor(event.active, event.over))
+          : projectFrom(overId, placement)
         : null;
     clearDrag();
     if (!event || !session || !next) {
@@ -334,11 +420,11 @@ export function KanbanBoardDnd({
   };
 
   return (
-    <KanbanDndContext.Provider value={{ projection, cardsById }}>
+    <KanbanDndContext.Provider value={{ projection, cardsById, draggingIds, draggingColumn }}>
       <DndContext
         sensors={sensors}
         collisionDetection={collisionDetection}
-        autoScroll
+        autoScroll={{ layoutShiftCompensation: false, threshold: { x: 0.05, y: 0.1 } }}
         accessibility={{
           announcements: {
             onDragStart: () => {
@@ -372,9 +458,17 @@ export function KanbanBoardDnd({
         }}
       >
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-        <DragOverlay dropAnimation={reducedMotion ? null : DROP_ANIMATION} zIndex={60}>
+        <DragOverlay
+          dropAnimation={reducedMotion ? null : DROP_ANIMATION}
+          style={{ pointerEvents: 'none' }}
+          zIndex={60}
+        >
           {overlayCard ? (
-            <div className="kanban-drag-overlay relative" style={{ width: overlayWidth }}>
+            <div
+              className="kanban-drag-overlay relative"
+              style={{ width: overlayWidth }}
+              aria-hidden="true"
+            >
               <CardRow element="div" card={overlayCard} usersById={usersById} />
               {overlayCount > 1 ? (
                 <div className="kanban-drag-badge">{`Moving ${overlayCount} cards`}</div>

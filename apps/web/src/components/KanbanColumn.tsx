@@ -9,7 +9,7 @@ import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { Card, User } from '@agent-kanban/shared';
-import type { KanbanColumnId, KanbanGroupId } from '../lib/kanbanBoard.js';
+import { columnForGroup, type KanbanColumnId, type KanbanGroupId } from '../lib/kanbanBoard.js';
 import {
   useKanbanBoardDnd,
   useKanbanDropColumn,
@@ -41,11 +41,24 @@ export function KanbanColumn({
   renderExtra?: (card: Card) => ReactNode;
 }) {
   const dropColumn = useKanbanDropColumn();
-  const { projection, cardsById } = useKanbanBoardDnd();
+  const { projection, cardsById, draggingIds, draggingColumn } = useKanbanBoardDnd();
+  const columnIsDroppable = columnId !== 'todo';
+  const { setNodeRef: setColumnDropRef } = useDroppable({
+    id: columnId,
+    disabled: !columnIsDroppable,
+  });
   const headingId = `kanban-column-${title.replace(/\s+/g, '-').toLowerCase()}`;
-  const renderedCards = projectedColumnCards(columnId, projection, cardsById, cards);
+  const renderedCards = projectedColumnCards(
+    columnId,
+    projection,
+    cardsById,
+    cards,
+    draggingIds,
+    draggingColumn,
+  );
   return (
     <section
+      ref={columnIsDroppable ? setColumnDropRef : undefined}
       aria-labelledby={headingId}
       data-kanban-column={columnId}
       data-drop-active={dropColumn === columnId ? 'true' : 'false'}
@@ -92,21 +105,32 @@ function projectedColumnCards(
   projection: ReturnType<typeof useKanbanBoardDnd>['projection'],
   cardsById: ReadonlyMap<string, Card>,
   cards: readonly Card[],
+  draggingIds: readonly string[],
+  draggingColumn: KanbanColumnId | null,
 ): readonly Card[] {
   if (!projection || columnId === 'todo') {
     return cards;
   }
-  switch (columnId) {
-    case 'doing':
-    case 'blocked':
-    case 'done':
-    case 'snoozed':
-      return idsToCards(projection.groups[columnId], cardsById);
-    default: {
-      const neverColumn: never = columnId;
-      return neverColumn;
+  const projected = (() => {
+    switch (columnId) {
+      case 'doing':
+      case 'blocked':
+      case 'done':
+      case 'snoozed':
+        return idsToCards(projection.groups[columnId], cardsById);
+      default: {
+        const neverColumn: never = columnId;
+        return neverColumn;
+      }
     }
-  }
+  })();
+  const moving = new Set(draggingIds);
+  const draggedAway =
+    draggingColumn === columnId &&
+    cards.some((card) => moving.has(card.id) && !projected.some((item) => item.id === card.id));
+  // Keep the captured row mounted in its source column. Reparenting it into the
+  // destination resets the board scroll and drops the pointer mid-drag.
+  return draggedAway ? cards : projected;
 }
 
 export function idsToCards(ids: readonly string[], cardsById: ReadonlyMap<string, Card>): Card[] {
@@ -118,14 +142,16 @@ export function idsToCards(ids: readonly string[], cardsById: ReadonlyMap<string
 
 export function KanbanGroupFrame({
   groupId,
+  droppable = true,
   children,
 }: {
   groupId: KanbanGroupId;
+  droppable?: boolean;
   children: ReactNode;
 }) {
-  const { setNodeRef } = useDroppable({ id: groupId });
+  const { setNodeRef } = useDroppable({ id: groupId, disabled: !droppable });
   return (
-    <div ref={setNodeRef} data-kanban-group={groupId} className="min-h-8">
+    <div ref={droppable ? setNodeRef : undefined} data-kanban-group={groupId} className="min-h-8">
       {children}
     </div>
   );
@@ -149,6 +175,10 @@ export function SortableCardRow({
   const reducedMotion = usePrefersReducedMotion();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: card.id,
+    attributes: {
+      role: 'listitem',
+      roleDescription: 'card',
+    },
   });
   return (
     <CardRow
@@ -189,24 +219,37 @@ export function KanbanCardList({
   renderExtra?: (card: Card) => ReactNode;
   showArchivedBadge?: boolean;
 }) {
+  const { draggingIds, draggingColumn } = useKanbanBoardDnd();
+  const moving = new Set(draggingIds);
+  const displaced = (cardId: string) =>
+    moving.has(cardId) && draggingColumn !== columnForGroup(groupId);
+  const sortableIds = cards.filter((card) => !displaced(card.id)).map((card) => card.id);
   return (
-    <SortableContext items={cards.map((card) => card.id)} strategy={verticalListSortingStrategy}>
-      <KanbanGroupFrame groupId={groupId}>
+    <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
+      <KanbanGroupFrame groupId={groupId} droppable={false}>
         {cards.length === 0 ? (
           <p className="px-1 py-4 text-center text-xs text-slate-500">No cards</p>
         ) : (
           <ul className="space-y-2">
-            {cards.map((card) => (
-              <SortableCardRow
-                key={card.id}
-                card={card}
-                usersById={usersById}
-                selection={selectionFor(card.id)}
-                linkState={linkState}
-                extra={renderExtra?.(card)}
-                showArchivedBadge={showArchivedBadge}
-              />
-            ))}
+            {cards.map((card) =>
+              displaced(card.id) ? (
+                <li
+                  key={card.id}
+                  aria-hidden="true"
+                  className="min-h-16 rounded-xl border border-dashed border-slate-300"
+                />
+              ) : (
+                <SortableCardRow
+                  key={card.id}
+                  card={card}
+                  usersById={usersById}
+                  selection={selectionFor(card.id)}
+                  linkState={linkState}
+                  extra={renderExtra?.(card)}
+                  showArchivedBadge={showArchivedBadge}
+                />
+              ),
+            )}
           </ul>
         )}
       </KanbanGroupFrame>

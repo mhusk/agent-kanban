@@ -66,6 +66,7 @@ dialog.card-detail-drawer:modal {
 [data-kanban-scroll],
 [data-kanban-column-scroll] {
   scroll-behavior: auto;
+  overflow-anchor: none;
 }
 
 .kanban-drop-placeholder {
@@ -80,6 +81,7 @@ dialog.card-detail-drawer:modal {
 
 .kanban-drag-overlay {
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
 }
 
 .kanban-drag-badge {

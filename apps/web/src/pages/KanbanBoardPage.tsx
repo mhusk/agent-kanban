@@ -114,6 +114,16 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const showToast = useToast();
   const openQuickEdit = useOpenQuickEdit();
   const moveBusyRef = useRef(false);
+  const pendingDropRef = useRef<KanbanDropResult | null>(null);
+  const applyPositionalDropRef = useRef<(result: KanbanDropResult) => void>(() => {});
+  const finishMove = () => {
+    moveBusyRef.current = false;
+    const pending = pendingDropRef.current;
+    pendingDropRef.current = null;
+    if (pending) {
+      applyPositionalDropRef.current(pending);
+    }
+  };
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -406,7 +416,11 @@ export function KanbanBoardPage({ user }: { user: User }) {
   };
 
   const applyPositionalDrop = (result: KanbanDropResult) => {
-    if (moveBusyRef.current || result.cards.length === 0) {
+    if (result.cards.length === 0) {
+      return;
+    }
+    if (moveBusyRef.current) {
+      pendingDropRef.current = result;
       return;
     }
     if (result.target === 'snoozed') {
@@ -438,9 +452,10 @@ export function KanbanBoardPage({ user }: { user: User }) {
     }
     moveBusyRef.current = true;
     void persistBoardPatches(updates).finally(() => {
-      moveBusyRef.current = false;
+      finishMove();
     });
   };
+  applyPositionalDropRef.current = applyPositionalDrop;
 
   const applyDrop = async (
     dropped: readonly Card[],
@@ -465,7 +480,6 @@ export function KanbanBoardPage({ user }: { user: User }) {
           createIdempotencyKey('kanban-complete'),
         );
         const undoUpdates = completeUndoUpdates(dropped, result.recurringResetCardIds);
-        moveBusyRef.current = false;
         await invalidateCardsAndTags(queryClient);
         showToast({
           message: completeMessage(dropped, result.recurringResetCardIds),
@@ -489,7 +503,6 @@ export function KanbanBoardPage({ user }: { user: User }) {
         return;
       }
       await bulkUpdateCards(getAccessToken, { updates }, createIdempotencyKey('kanban-move'));
-      moveBusyRef.current = false;
       await invalidateCardsAndTags(queryClient);
     } catch (error) {
       showToast({
@@ -497,7 +510,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
           isApiError(error) || error instanceof Error ? error.message : 'Unable to move the cards.',
       });
     } finally {
-      moveBusyRef.current = false;
+      finishMove();
     }
   };
 
@@ -565,7 +578,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
     reorderScrollIdRef.current = card.id;
     moveBusyRef.current = true;
     void persistBoardPatches(updates).finally(() => {
-      moveBusyRef.current = false;
+      finishMove();
     });
   };
 
@@ -778,29 +791,52 @@ function TodoColumnBody({
   selectionFor: (cardId: string) => ReturnType<typeof cardRowSelection>;
   linkState: unknown;
 }) {
-  const { projection, cardsById } = useKanbanBoardDnd();
+  const { projection, cardsById, draggingIds, draggingColumn } = useKanbanBoardDnd();
   const serverCards = [...above, ...remaining];
   const serverPinned = serverCards.filter((card) => card.pinned);
   const serverUnpinned = serverCards.filter((card) => !card.pinned);
-  const pinned = projection
-    ? idsToCards(projection.groups['todo-pinned'], cardsById)
-    : serverPinned;
-  const visibleUnpinned = projection
-    ? idsToCards(projection.groups['todo-unpinned'], cardsById)
-    : expanded
-      ? serverUnpinned
-      : serverUnpinned.slice(0, TOP_TODO_LIMIT);
+  const keepDraggedCards = (server: readonly Card[], projected: Card[]): Card[] => {
+    if (draggingColumn !== 'todo') {
+      return projected;
+    }
+    const moving = new Set(draggingIds);
+    const stayed = server.filter(
+      (card) => moving.has(card.id) && !projected.some((item) => item.id === card.id),
+    );
+    return stayed.length > 0 ? [...stayed, ...projected] : projected;
+  };
+  const pinned = keepDraggedCards(
+    serverPinned,
+    projection ? idsToCards(projection.groups['todo-pinned'], cardsById) : serverPinned,
+  );
+  const visibleUnpinned = keepDraggedCards(
+    serverUnpinned,
+    projection
+      ? idsToCards(projection.groups['todo-unpinned'], cardsById)
+      : expanded
+        ? serverUnpinned
+        : serverUnpinned.slice(0, TOP_TODO_LIMIT),
+  );
   const topUnpinned = visibleUnpinned.slice(0, TOP_TODO_LIMIT);
   const restUnpinned = expanded || projection ? visibleUnpinned.slice(TOP_TODO_LIMIT) : [];
-  const row = (card: Card) => (
-    <SortableCardRow
-      key={card.id}
-      card={card}
-      usersById={usersById}
-      selection={selectionFor(card.id)}
-      linkState={linkState}
-    />
-  );
+  const moving = new Set(draggingIds);
+  const sortableId = (card: Card) => !moving.has(card.id) || draggingColumn === 'todo';
+  const row = (card: Card) =>
+    moving.has(card.id) && draggingColumn !== 'todo' ? (
+      <li
+        key={card.id}
+        aria-hidden="true"
+        className="min-h-16 rounded-xl border border-dashed border-slate-300"
+      />
+    ) : (
+      <SortableCardRow
+        key={card.id}
+        card={card}
+        usersById={usersById}
+        selection={selectionFor(card.id)}
+        linkState={linkState}
+      />
+    );
 
   if (!projection && serverCards.length === 0) {
     return (
@@ -814,13 +850,16 @@ function TodoColumnBody({
 
   return (
     <div className="space-y-2">
-      <SortableContext items={pinned.map((card) => card.id)} strategy={verticalListSortingStrategy}>
+      <SortableContext
+        items={pinned.filter(sortableId).map((card) => card.id)}
+        strategy={verticalListSortingStrategy}
+      >
         <KanbanGroupFrame groupId="todo-pinned">
           {pinned.length > 0 ? <ul className="space-y-2">{pinned.map(row)}</ul> : null}
         </KanbanGroupFrame>
       </SortableContext>
       <SortableContext
-        items={visibleUnpinned.map((card) => card.id)}
+        items={visibleUnpinned.filter(sortableId).map((card) => card.id)}
         strategy={verticalListSortingStrategy}
       >
         <KanbanGroupFrame groupId="todo-unpinned">
