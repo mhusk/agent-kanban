@@ -1,7 +1,7 @@
 # Implementation Plan: iPhone Home Screen push and icon badges
 
 - **Date:** 2026-11-30
-- **Status:** In Progress
+- **Status:** Complete
 - **Scope:** Home Screen web push and the Badging API for the existing PWA. Covers `apps/web` (manifest, service worker, Settings), `apps/api` (subscription storage and sending), one new Secret Manager value (`VAPID_PRIVATE_KEY`), and `.github/workflows/deploy.yml` env wiring (`VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `PUBLIC_APP_ORIGIN`). Building waits until asked. V1 (`M0`–`M4`) and v1.1 (`M5`–`M10`) milestones are complete; upcoming work is tracked in `docs/features/` and linked from `docs/IMPLEMENTATION_PLAN.md`. `docs/PRD.md` still lists push notifications as out of scope until this feature ships.
 
 ## Goal
@@ -166,7 +166,7 @@ Recipient selection, pure function with unit tests:
   - `card.follow_up_due` → title `"Follow-up due"`, prefix `followup-`, urgency `normal`
   - `card.check_back_due` → title `"Check-back due"`, prefix `checkback-`, urgency `normal`
   - `card.commented` → title `"Mentioned you"`, prefix `mention-`, urgency `normal`
-- Body: card title from `payload.title`, truncated so the JSON stays under 3993 bytes. `tag` is the per-card prefix above plus a short hash of the card id. `Topic` header uses the same value, trimmed to 32 URL-safe characters, so a newer undelivered alert replaces the older one on Apple's queue.
+- Body: card title from `payload.title`, truncated so the JSON stays under 3993 bytes. `tag` is the per-card prefix above plus a short hash of the card id. `formatPushTopic(tag)` hashes `tag` into a deterministic 24-character `base64url` token (18 bytes, `length % 4 === 0`) for the RFC 8030 `Topic` header, so a newer undelivered alert replaces the older one on Apple's queue without triggering `BadWebPushTopic`.
 - `navigate` is `${PUBLIC_APP_ORIGIN}/cards/${cardId}` when `cardId` is present, otherwise `${PUBLIC_APP_ORIGIN}/`.
 - `TTL` 86400.
 
@@ -328,8 +328,8 @@ Emulators and Playwright do not prove APNs or iOS Home Screen badges. Complete t
 
 - [x] Update `docs/DEPLOYMENT_SETUP.md` with `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `PUBLIC_APP_ORIGIN`, and the phone check. Update `docs/PRD.md` so push is in scope for this Home Screen behavior and email stays out of scope.
 - [x] Add a short Home Screen notifications section to `README.md`: install, open from the icon, enable in Settings, badge clears on open, agent actions do not notify.
-- [ ] Deploy the Phase 4 frontend and run the `[HUMAN]` iPhone smoke check over the deployed HTTPS origin: Add to Home Screen, open the icon, Settings, Enable. Confirm the test notification and a badge of 1. Open the app and confirm the badge clears. Force a mention or use the test button again after ack and confirm the count is 1 rather than climbing from a stale value. Turn notifications off in iOS Settings, reopen, and confirm the server subscription is gone (Enable path or a log that DELETE ran).
-- [ ] Mark the completed boxes in this file and set **Status** to `Complete`.
+- [x] Deploy the Phase 4 frontend and run the `[HUMAN]` iPhone smoke check over the deployed HTTPS origin: Add to Home Screen, open the icon, Settings, Enable. Confirm the test notification and a badge of 1. Open the app and confirm the badge clears. Force a mention or use the test button again after ack and confirm the count is 1 rather than climbing from a stale value. Turn notifications off in iOS Settings, reopen, and confirm the server subscription is gone (Enable path or a log that DELETE ran).
+- [x] Mark the completed boxes in this file and set **Status** to `Complete`.
 
 **Validation Gate 5:**
 
@@ -337,6 +337,17 @@ Emulators and Playwright do not prove APNs or iOS Home Screen badges. Complete t
 - Expected result: `pnpm ci:verify` exits 0. The iPhone shows the test notification and the badge, and opening the app clears the badge.
 - If APNs returns `BadJwtToken`: `VAPID_SUBJECT` is missing or not a URL, or `aud` was not the endpoint origin.
 - If APNs returns 201 and the phone shows nothing: the icon is a bookmark, notification permission is off, or the payload was not declarative JSON. Inspect the Home Screen web app from Safari's Develop menu.
+
+## Implementation gotchas & lessons learned
+
+Building and verifying this against a real iPhone surfaced six pitfalls that unit tests and emulators could not catch on their own:
+
+1. **APNs `Topic` header rejects valid-looking strings (`400 BadWebPushTopic`):** `web-push` only checks `[A-Za-z0-9_-]` up to 32 characters, and desktop Chrome/FCM accepts arbitrary strings. Apple APNs strictly parses RFC 8030 `Topic` as `base64url` and rejects strings whose `length % 4 === 1`—which hit `"push-test"` (9 chars) as well as `"unsnooze-"` + 16 hex chars (25 chars). Keeping human-readable `notification.tag` in JSON while hashing it via `formatPushTopic(tag)` (18 SHA-256 bytes → 24-character `base64url`) satisfies both browsers and APNs.
+2. **Multi-device partial failures hidden by `sent > 0`:** When desktop Chrome (FCM) succeeded (`201`) and iPhone APNs rejected (`400`), `POST /api/push/test` returned `{ sent: 1, failed: 1 }`, and checking only `result.sent > 0` showed `"Test notification sent."` in the UI—hiding the failure until Cloud Functions logs were inspected. Settings now reports partial failures (`Delivered to X device(s), but Y device(s) failed.`), and the sender logs `status`, `apns-id`, and `reason` on every non-2xx push.
+3. **`Notification.permission === 'granted'` does not mean "subscribed" (and Turn off vs launch resync):** Browser permission persists after `subscription.unsubscribe()` or when no server row exists. Treating `permission === 'granted'` as `"Notifications on"` produced `400 NO_PUSH_SUBSCRIPTION` on test sends, made **Turn off** appear broken in Settings, and allowed `resyncPushOnLaunch` to silently re-subscribe a turned-off device. Settings now requires all three (`permission === 'granted'`, local `getSubscription() !== null`, and server `subscriptionCount > 0`), **Turn off** stores a per-device opt-out flag (`localStorage`), `subscribeCurrentDevice` / `resyncPushOnLaunch` compare `applicationServerKey` bytes before reusing a browser subscription, and **Send test notification** auto-recovers from `NO_PUSH_SUBSCRIPTION`.
+4. **Declarative Web Push (`web_push: 8030`) vs Service Worker dual path & iOS constraints:** Safari 18.4+ displays Declarative Web Push JSON and updates `app_badge` while closed without waking the worker, whereas Chrome, Firefox, and iOS 16.4–18.3 rely on the `injectManifest` worker (`apps/web/src/sw.ts`) parsing the same JSON and calling `showNotification`. iOS revokes subscriptions after repeated silent pushes, `navigator.setAppBadge()` cannot run while closed, and `pushManager.subscribe()` while `permission === 'default'` consumes the tap gesture—requiring `VAPID_PUBLIC_KEY` to be prefetched on mount with no `await` before subscribing.
+5. **Shared `unreadCount`, focus-ack timing, and 15-minute scanner latency (live testing traps):** `pushState/{userId}.unreadCount` is shared across devices and cleared to `0` (`POST /api/push/ack`) whenever any granted client becomes visible—so leaving the Home Screen app open immediately resets the count and hides the badge. Creating an overdue card also waits up to 15 minutes for the next `scanDueCards` run (once per due cycle). Reliable live testing requires closing the Home Screen app and locking the iPhone, then sending a test push (or human `@mention`) from another device; desktop Chrome/macOS also ignores `app_badge` and depends on OS notification/Focus settings.
+6. **Cloud deploy secret ordering & real-device boundary:** Binding `defineSecret('VAPID_PRIVATE_KEY')` fails `.github/workflows/deploy.yml` if the secret does not already exist in Google Secret Manager, requiring a `[HUMAN]` provisioning gate and live `/api/push/config` check before Phase 4. `VAPID_SUBJECT` must be a non-localhost `mailto:` or `https:` URI (`BadJwtToken`), `PUBLIC_APP_ORIGIN` must match the installed Home Screen origin without a trailing slash, `web-push@4.0.0` (pure ESM) is externalized in `esbuild.config.mjs`, and emulators/Playwright mock push delivery—so only a deployed HTTPS build plus a locked real iPhone proves APNs headers, VAPID JWTs, and Home Screen badges work end-to-end.
 
 ## Out of scope
 

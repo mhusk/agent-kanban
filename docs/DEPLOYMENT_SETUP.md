@@ -204,15 +204,19 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 
 1. Confirm `GET /api/push/config` (signed in) returns `{ configured: true, publicKey: "..." }`.
 2. On an iPhone over `PUBLIC_APP_ORIGIN` (`https://<FIREBASE_PROJECT_ID>.web.app`): **Share → Add to Home Screen** (leave **Open as Web App** on), open the app from the Home Screen icon, sign in, and go to **Settings → Notifications → Enable notifications**.
-3. Confirm the automatic test notification arrives and the Home Screen icon badge displays `1`.
-4. Reopen the Home Screen app and confirm the icon badge clears (`POST /api/push/ack`). Tap **Send test notification** (or trigger an `@mention`) and confirm the badge shows `1` again.
+3. Close the Home Screen app and **lock the iPhone**, then trigger **Send test notification** from another signed-in device (or force an `@mention`)—leaving the Home Screen app open immediately fires `POST /api/push/ack` on focus and clears `unreadCount` to `0`. Confirm the lock-screen notification arrives and the Home Screen icon badge displays `1`. *(Note: creating an overdue card waits up to 15 minutes for the `scanDueCards` schedule rather than alerting immediately.)*
+4. Reopen the Home Screen app and confirm the icon badge clears (`POST /api/push/ack`). Close and lock again, trigger another test push or `@mention`, and confirm the badge returns to `1`.
 5. Turn off notifications for the Home Screen web app in **iOS Settings**, reopen the app, and confirm the Settings section updates to **Blocked** and deletes the stale server subscription.
 
 **Push troubleshooting:**
+- `Delivered to X device(s), but Y device(s) failed.` in Settings: at least one subscribed browser succeeded while another (typically APNs or an expired endpoint) rejected delivery; inspect `firebase functions:log --only api,onEventCreated` for `status`, `apns-id`, and `reason`.
 - `BadJwtToken` from APNs: confirm `VAPID_SUBJECT` is a non-localhost `mailto:` or `https:` URL.
 - `BadWebPushTopic` from APNs: APNs requires RFC 8030 `Topic` values to be valid URL-safe base64 (`length % 4 !== 1`, max 32 chars); `formatPushTopic` hashes logical tags into a 24-char `base64url` token so collapse headers never fail validation.
+- `400 NO_PUSH_SUBSCRIPTION` or **Turn off** appearing stuck: `Notification.permission === 'granted'` persists independently of local `PushSubscription` and server `subscriptionCount`; Settings requires all three plus a per-device opt-out flag before showing **Notifications on** or auto-resyncing on launch.
+- Unread count resets to `0` immediately or overdue cards don't alert right away: any visible granted client calls `POST /api/push/ack` (clearing the shared `unreadCount` across devices), and `scanDueCards` checks due/overdue/unsnooze/follow-up cards on its 15-minute schedule (once per due cycle). Desktop Chrome/macOS also ignores `app_badge` and respects macOS Focus settings.
 - `201` accepted by APNs with nothing shown on iPhone: ensure the Home Screen copy was added with **Open as Web App** on from the exact `PUBLIC_APP_ORIGIN`, or attach Safari's **Develop** Web Inspector from macOS to inspect the Home Screen web app.
 - Rotating `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` invalidates existing subscriptions (`VapidPkHashMismatch`); signed-in devices resync on launch or via **Turn off** → **Enable notifications**.
+- See [`docs/features/ios-home-screen-push.md`](features/ios-home-screen-push.md) for the full list of iOS and multi-device implementation gotchas.
 
 ---
 
