@@ -283,7 +283,7 @@ test.describe('M9.1 desktop kanban board', () => {
     }
     await expect(header.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
     await expect(header.getByRole('button', { name: 'Keyboard shortcuts' })).toHaveCount(0);
-    await expect(header.getByRole('link', { name: 'Settings' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Settings' })).toBeVisible();
 
     const columnScroll = page.locator('[data-kanban-column="todo"] [data-kanban-column-scroll]');
     const scrollMetrics = await columnScroll.evaluate((node) => {
@@ -415,5 +415,138 @@ test.describe('M9.1 desktop kanban board', () => {
     await primary.getByRole('checkbox', { name: `Select ${title}` }).click();
     await expect(schedule.getByText('1 selected')).toBeVisible();
     await expect(schedule.getByRole('checkbox', { name: `Select ${title}` })).toHaveCount(1);
+  });
+
+  test('opens Settings in a dismissible modal dialog on desktop and returns home via header link', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const consoleErrors = trackConsoleErrors(page);
+    await prepareDesktopBoard(page);
+
+    const search = page.getByRole('searchbox', { name: 'Search cards' });
+    await search.fill('Board Todo 1');
+
+    // 1. Header gear opens Settings dialog over the board without leaving '/'
+    await page
+      .getByRole('navigation', { name: 'Board' })
+      .getByRole('button', { name: 'Settings' })
+      .click();
+    const settingsDialog = page.getByRole('dialog', { name: 'Settings' });
+    await expect(settingsDialog).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(search).toHaveValue('Board Todo 1');
+
+    // 2. Sticky header keeps Close button visible while scrolling dialog body
+    const closeButton = settingsDialog.getByRole('button', { name: 'Close' });
+    await expect(closeButton).toBeVisible();
+    await settingsDialog.locator('.overflow-y-auto').evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const closeBox = await closeButton.boundingBox();
+    const dialogBox = await settingsDialog.boundingBox();
+    expect(closeBox).not.toBeNull();
+    expect(dialogBox).not.toBeNull();
+    if (closeBox && dialogBox) {
+      expect(closeBox.y).toBeGreaterThanOrEqual(dialogBox.y);
+      expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(dialogBox.y + 80);
+    }
+    await closeButton.click();
+    await expect(settingsDialog).toHaveCount(0);
+    await expect(search).toHaveValue('Board Todo 1');
+
+    // 3. 'g then s' opens Settings dialog and Escape closes it without about:blank
+    await page.getByRole('heading', { level: 1, name: 'Board' }).click();
+    await page.keyboard.press('g');
+    await page.keyboard.press('s');
+    await expect(settingsDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog).toHaveCount(0);
+    expect(page.url()).not.toContain('about:blank');
+
+    // 4. Direct /settings URL in desktop Board mode opens Settings dialog and replaces URL on close
+    await page.goto('/settings');
+    await expect(settingsDialog).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+    await settingsDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(settingsDialog).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+
+    // 5a. Layered Escape: focused input blurs first, second Escape closes Settings
+    await page
+      .getByRole('navigation', { name: 'Board' })
+      .getByRole('button', { name: 'Settings' })
+      .click();
+    await expect(settingsDialog).toBeVisible();
+    const platformInput = settingsDialog.getByLabel('Platform name');
+    await platformInput.fill('Draft Bot');
+    await expect(platformInput).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog).toBeVisible();
+    await expect(platformInput).not.toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog).toHaveCount(0);
+
+    // 5b. Layered Escape: webhook form closes first, second Escape closes Settings
+    await page
+      .getByRole('navigation', { name: 'Board' })
+      .getByRole('button', { name: 'Settings' })
+      .click();
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole('button', { name: 'Add webhook' }).click();
+    await expect(
+      settingsDialog.getByRole('heading', { name: 'New webhook subscription' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog).toBeVisible();
+    await expect(
+      settingsDialog.getByRole('heading', { name: 'New webhook subscription' }),
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog).toHaveCount(0);
+
+    // 5c. Layered Escape & backdrop protection: copy-once API key modal blocks backdrop dismiss
+    await page
+      .getByRole('navigation', { name: 'Board' })
+      .getByRole('button', { name: 'Settings' })
+      .click();
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByLabel('Platform name').fill('Modal Escape Bot');
+    await settingsDialog.getByRole('button', { name: 'Create API key' }).click();
+    const revealDialog = page.getByRole('dialog', { name: /API key for Modal Escape Bot/i });
+    await expect(revealDialog).toBeVisible();
+    await page.mouse.click(10, 10);
+    await expect(revealDialog).toBeVisible();
+    await expect(settingsDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(revealDialog).toHaveCount(0);
+    await expect(settingsDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog).toHaveCount(0);
+    expect(page.url()).not.toContain('about:blank');
+
+    // 6. Backdrop light-dismiss closes Settings dialog
+    await page
+      .getByRole('navigation', { name: 'Board' })
+      .getByRole('button', { name: 'Settings' })
+      .click();
+    await expect(settingsDialog).toBeVisible();
+    await page.mouse.click(10, 10);
+    await expect(settingsDialog).toHaveCount(0);
+
+    // 7. Header brand link navigates back to '/' from another route
+    await page.getByRole('heading', { level: 1, name: 'Board' }).click();
+    await page.keyboard.press('g');
+    await page.keyboard.press('a');
+    await expect(page).toHaveURL(/\/active$/);
+    await page
+      .getByRole('banner')
+      .getByRole('link', { name: /agent-kanban/i })
+      .click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
   });
 });

@@ -38,6 +38,7 @@ import { QuickActionPopover } from './QuickActionPopover.js';
 import { QuickAddModal } from './QuickAddModal.js';
 import { ShortcutChromeProvider } from './ShortcutChrome.js';
 import { ScheduleDialog } from './ScheduleDialog.js';
+import { SettingsDialog } from './SettingsDialog.js';
 import { ShortcutsHelpModal } from './ShortcutsHelpModal.js';
 import { ToastProvider } from './ToastProvider.js';
 
@@ -79,7 +80,10 @@ function AppShellLayout({ user }: AppShellProps) {
   const backgroundLocation = readBackgroundLocation(location.state);
   const routeLocation = backgroundLocation ?? location;
   const boardViewActive =
-    view === 'board' && (routeLocation.pathname === '/' || routeLocation.pathname === '/schedule');
+    view === 'board' &&
+    (routeLocation.pathname === '/' ||
+      routeLocation.pathname === '/schedule' ||
+      routeLocation.pathname === '/settings');
   const drawerOpen = backgroundLocation !== null && location.pathname.startsWith('/cards/');
   cursor.openCardStateRef.current = boardViewActive
     ? { backgroundLocation: backgroundLocation ?? location }
@@ -87,12 +91,19 @@ function AppShellLayout({ user }: AppShellProps) {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickEdit, setQuickEdit] = useState<QuickEditKind | null>(null);
   const [editCards, setEditCards] = useState<readonly Card[]>([]);
   const instantActionRef = useRef<(action: InstantCardAction) => void>(() => undefined);
+  const settingsEscapeRef = useRef<(() => void) | null>(null);
   const overlayOpen =
-    quickAddOpen || cheatsheetOpen || paletteOpen || scheduleOpen || quickEdit !== null;
+    quickAddOpen ||
+    cheatsheetOpen ||
+    paletteOpen ||
+    scheduleOpen ||
+    settingsOpen ||
+    quickEdit !== null;
   const overlayWasOpen = useRef(false);
 
   const closeQuickEdit = () => setQuickEdit(null);
@@ -103,20 +114,37 @@ function AppShellLayout({ user }: AppShellProps) {
       navigate('/', { replace: true });
     }
   };
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    if (location.pathname === '/settings') {
+      navigate('/', { replace: true });
+    }
+  };
   const openAppPath = (path: string) => {
     if (path === '/schedule' && isDesktop && view === 'board') {
+      setSettingsOpen(false);
       setScheduleOpen(true);
       if (location.pathname !== '/') {
         navigate('/');
       }
       return;
     }
+    if (path === '/settings' && isDesktop && view === 'board') {
+      setScheduleOpen(false);
+      setSettingsOpen(true);
+      if (location.pathname !== '/') {
+        navigate('/');
+      }
+      return;
+    }
     setScheduleOpen(false);
+    setSettingsOpen(false);
     navigate(path);
   };
   const chooseDesktopView = (next: DesktopViewPreference) => {
     setView(next);
     setScheduleOpen(false);
+    setSettingsOpen(false);
     if (location.pathname !== '/') {
       navigate('/');
     }
@@ -126,6 +154,7 @@ function AppShellLayout({ user }: AppShellProps) {
     setQuickAddOpen(false);
     setCheatsheetOpen(false);
     setScheduleOpen(false);
+    setSettingsOpen(false);
     setEditCards(cards);
     setQuickEdit(kind);
   };
@@ -134,11 +163,19 @@ function AppShellLayout({ user }: AppShellProps) {
     quickAddOpen,
     cheatsheetOpen,
     scheduleOpen,
+    settingsOpen,
     paletteOpen,
     quickEditOpen: quickEdit !== null,
     closeQuickAdd: () => setQuickAddOpen(false),
     closeCheatsheet: () => setCheatsheetOpen(false),
     closeSchedule,
+    closeSettings: () => {
+      if (settingsEscapeRef.current) {
+        settingsEscapeRef.current();
+        return;
+      }
+      closeSettings();
+    },
     closePalette: () => setPaletteOpen(false),
     closeQuickEdit,
     drawerOpen,
@@ -163,6 +200,7 @@ function AppShellLayout({ user }: AppShellProps) {
         setQuickAddOpen(false);
         setCheatsheetOpen(false);
         setScheduleOpen(false);
+        setSettingsOpen(false);
         return true;
       });
     },
@@ -187,6 +225,11 @@ function AppShellLayout({ user }: AppShellProps) {
   useEffect(() => {
     if (view === 'board' && location.pathname === '/schedule') {
       setScheduleOpen(true);
+    }
+    if (view === 'board' && location.pathname === '/settings') {
+      setSettingsOpen(true);
+    } else if (view !== 'board') {
+      setSettingsOpen(false);
     }
   }, [location.pathname, view]);
 
@@ -233,6 +276,7 @@ function AppShellLayout({ user }: AppShellProps) {
                 to="/"
                 onClick={() => {
                   setScheduleOpen(false);
+                  setSettingsOpen(false);
                 }}
                 className="-my-1 flex min-h-11 min-w-0 items-center gap-2.5 rounded-xl py-1 pr-1 transition hover:opacity-80"
               >
@@ -277,18 +321,27 @@ function AppShellLayout({ user }: AppShellProps) {
                 <nav aria-label="Board" className="hidden items-center gap-1 lg:flex">
                   <button
                     type="button"
-                    onClick={() => setScheduleOpen(true)}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setScheduleOpen(true);
+                    }}
                     className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
                   >
                     Schedule
                   </button>
-                  <NavLink
-                    to="/settings"
+                  <button
+                    type="button"
                     aria-label="Settings"
+                    aria-expanded={settingsOpen}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setScheduleOpen(false);
+                      setSettingsOpen(true);
+                    }}
                     className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
                   >
                     <Settings className="h-5 w-5" aria-hidden="true" />
-                  </NavLink>
+                  </button>
                   <button
                     type="button"
                     aria-label="Shortcuts help"
@@ -332,7 +385,12 @@ function AppShellLayout({ user }: AppShellProps) {
               element={view === 'board' ? <KanbanBoardPage user={user} /> : <SchedulePage />}
             />
             <Route path="/done" element={<DonePage user={user} />} />
-            <Route path="/settings" element={<SettingsPage user={user} />} />
+            <Route
+              path="/settings"
+              element={
+                view === 'board' ? <KanbanBoardPage user={user} /> : <SettingsPage user={user} />
+              }
+            />
             <Route path="/cards/:id" element={<CardDetailPage user={user} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
@@ -368,6 +426,12 @@ function AppShellLayout({ user }: AppShellProps) {
         />
         <ShortcutsHelpModal open={cheatsheetOpen} onClose={() => setCheatsheetOpen(false)} />
         <ScheduleDialog open={scheduleOpen} onClose={closeSchedule} />
+        <SettingsDialog
+          open={settingsOpen}
+          onClose={closeSettings}
+          user={user}
+          onEscapeRef={settingsEscapeRef}
+        />
         <CommandPalette
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}

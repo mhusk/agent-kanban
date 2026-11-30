@@ -39,11 +39,13 @@ export interface PopoverControls {
   quickAddOpen: boolean;
   cheatsheetOpen: boolean;
   scheduleOpen: boolean;
+  settingsOpen: boolean;
   paletteOpen: boolean;
   quickEditOpen: boolean;
   closeQuickAdd: () => void;
   closeCheatsheet: () => void;
   closeSchedule: () => void;
+  closeSettings: () => void;
   closePalette: () => void;
   closeQuickEdit: () => void;
   drawerOpen: boolean;
@@ -90,11 +92,13 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
     quickAddOpen: false,
     cheatsheetOpen: false,
     scheduleOpen: false,
+    settingsOpen: false,
     paletteOpen: false,
     quickEditOpen: false,
     closeQuickAdd: () => undefined,
     closeCheatsheet: () => undefined,
     closeSchedule: () => undefined,
+    closeSettings: () => undefined,
     closePalette: () => undefined,
     closeQuickEdit: () => undefined,
     drawerOpen: false,
@@ -214,6 +218,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
               controls.quickAddOpen ||
               controls.cheatsheetOpen ||
               controls.scheduleOpen ||
+              controls.settingsOpen ||
               controls.paletteOpen ||
               controls.quickEditOpen ||
               controls.drawerOpen,
@@ -222,12 +227,13 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
           });
           switch (step) {
             case 'close-popover':
-              controls.closeQuickAdd();
-              controls.closeCheatsheet();
-              controls.closeSchedule();
-              controls.closePalette();
-              controls.closeQuickEdit();
-              controls.closeDrawer();
+              if (controls.quickAddOpen) controls.closeQuickAdd();
+              if (controls.cheatsheetOpen) controls.closeCheatsheet();
+              if (controls.scheduleOpen) controls.closeSchedule();
+              if (controls.settingsOpen) controls.closeSettings();
+              if (controls.paletteOpen) controls.closePalette();
+              if (controls.quickEditOpen) controls.closeQuickEdit();
+              if (controls.drawerOpen) controls.closeDrawer();
               return;
             case 'clear-selection':
               list?.clearSelection();
