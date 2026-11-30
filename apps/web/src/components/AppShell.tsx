@@ -10,7 +10,7 @@ import {
   Settings,
   type LucideIcon,
 } from 'lucide-react';
-import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { fetchHouseholdUsers } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
 import { useDesktopBoardMode, type DesktopViewPreference } from '../hooks/useDesktopBoardMode.js';
@@ -229,13 +229,21 @@ function AppShellLayout({ user }: AppShellProps) {
             }`}
           >
             <div className="flex min-w-0 items-center gap-2.5">
-              <img src="/icon.svg" alt="" width={28} height={28} className="h-7 w-7 rounded-lg" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-slate-900">{APP_NAME}</p>
-                <p className="truncate text-xs text-slate-600">
-                  {user.displayName} (@{user.handle})
-                </p>
-              </div>
+              <Link
+                to="/"
+                onClick={() => {
+                  setScheduleOpen(false);
+                }}
+                className="-my-1 flex min-h-11 min-w-0 items-center gap-2.5 rounded-xl py-1 pr-1 transition hover:opacity-80"
+              >
+                <img src="/icon.svg" alt="" width={28} height={28} className="h-7 w-7 rounded-lg" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-slate-900">{APP_NAME}</p>
+                  <p className="truncate text-xs text-slate-600">
+                    {user.displayName} (@{user.handle})
+                  </p>
+                </div>
+              </Link>
               <Select
                 aria-label="View"
                 value={view}
