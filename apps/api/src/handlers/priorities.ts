@@ -716,6 +716,9 @@ export interface WorkspaceSnapshotResult {
   tags: WorkspaceSnapshotTagSummary[];
   cards: Array<SnapshotCardSummary | CompactSnapshotCard>;
   deferredCards: Array<SnapshotCardSummary | CompactSnapshotCard>;
+  compact: boolean;
+  returned: number;
+  limit: number | null;
   nextCursor: string | null;
   hasMore: boolean;
   totalOpenCount: number;
@@ -874,10 +877,15 @@ export async function workspaceSnapshotHandler(
     deferredCards: projectedDeferredCards,
   };
 
+  const compact = view === 'compact';
+
   if (!shouldPaginate) {
     return {
       ...baseEnvelope,
       cards: projectedOpenCards,
+      compact,
+      returned: projectedOpenCards.length,
+      limit: null,
       nextCursor: null,
       hasMore: false,
       totalOpenCount: projectedOpenCards.length,
@@ -889,6 +897,9 @@ export async function workspaceSnapshotHandler(
       JSON.stringify({
         ...baseEnvelope,
         cards: [],
+        compact,
+        returned: 0,
+        limit: effectiveLimit ?? null,
         nextCursor: null,
         hasMore: false,
         totalOpenCount: projectedOpenCards.length,
@@ -906,6 +917,9 @@ export async function workspaceSnapshotHandler(
   return {
     ...baseEnvelope,
     cards: page.items,
+    compact,
+    returned: page.items.length,
+    limit: effectiveLimit ?? null,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
     totalOpenCount: page.totalCount,

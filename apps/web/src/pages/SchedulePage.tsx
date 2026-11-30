@@ -65,7 +65,13 @@ function isSelectionTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function SchedulePage({ embedded = false }: { embedded?: boolean }) {
+export function SchedulePage({
+  embedded = false,
+  onClose,
+}: {
+  embedded?: boolean;
+  onClose?: () => void;
+}) {
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<ScheduleMode>('upcoming');
@@ -134,20 +140,31 @@ export function SchedulePage({ embedded = false }: { embedded?: boolean }) {
 
   return (
     <section className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1
-          id={embedded ? 'schedule-dialog-title' : 'main-content'}
-          tabIndex={-1}
-          className="text-2xl font-semibold tracking-tight"
-        >
-          Schedule
-        </h1>
-        <div className="flex items-center gap-2">
-          <SelectModeButton pressed={selection.selectMode} onClick={selection.toggleSelectMode} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <h1
+            id={embedded ? 'schedule-dialog-title' : 'main-content'}
+            tabIndex={-1}
+            className="text-2xl font-semibold tracking-tight"
+          >
+            Schedule
+          </h1>
           {schedule ? (
             <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
               {schedule.recurring.length}
             </span>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2">
+          <SelectModeButton pressed={selection.selectMode} onClick={selection.toggleSelectMode} />
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-11 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Close
+            </button>
           ) : null}
         </div>
       </div>

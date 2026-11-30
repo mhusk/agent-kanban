@@ -17,6 +17,7 @@ import {
   buildSearchTokens,
   computeNextDueDate,
   computeRecurrenceDeferUntil,
+  extractDueCalendarDate,
   isCardDeferred,
   isIsoDateOnly,
   matchesSearchQuery,
@@ -264,7 +265,10 @@ export function toCompactCard(card: Card | PublicCard): CompactCard {
     title: card.title,
     status: card.status,
     priorityScore: card.priorityScore,
-    due: card.due,
+    due:
+      card.due !== null && !card.dueHasTime
+        ? extractDueCalendarDate(card.due, false, 'UTC')
+        : card.due,
     dueHasTime: card.dueHasTime,
     dueFirm: card.dueFirm,
     pinned: card.pinned,
@@ -686,6 +690,9 @@ export async function listCardsHandler(
   deps: ListCardsHandlerDeps = {},
 ): Promise<{
   cards: Array<PublicCard | CompactCard>;
+  compact: boolean;
+  returned: number;
+  limit: number | null;
   nextCursor: string | null;
   hasMore: boolean;
   totalCount: number;
@@ -783,7 +790,8 @@ export async function listCardsHandler(
   cards.sort(usePrioritySort ? compareTodoCards : compareUpdatedDesc);
 
   const view = query.view ?? deps.defaultView ?? 'full';
-  const projected = view === 'compact' ? cards.map(toCompactCard) : cards.map(toPublicCard);
+  const compact = view === 'compact';
+  const projected = compact ? cards.map(toCompactCard) : cards.map(toPublicCard);
   const effectiveLimit = query.limit ?? deps.defaultLimit;
   const shouldPaginate =
     effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
@@ -791,6 +799,9 @@ export async function listCardsHandler(
   if (!shouldPaginate) {
     return {
       cards: projected,
+      compact,
+      returned: projected.length,
+      limit: null,
       nextCursor: null,
       hasMore: false,
       totalCount: projected.length,
@@ -801,11 +812,14 @@ export async function listCardsHandler(
     limit: effectiveLimit,
     cursor: query.cursor,
     maxBytes: deps.maxPageBytes,
-    baseOverheadBytes: 180,
+    baseOverheadBytes: 240,
   });
 
   return {
     cards: page.items,
+    compact,
+    returned: page.items.length,
+    limit: effectiveLimit ?? null,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
     totalCount: page.totalCount,

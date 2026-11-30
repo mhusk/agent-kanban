@@ -12,8 +12,6 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 | Feature | Status | Summary |
 | :--- | :--- | :--- |
-| [`agent-api-feedback.md`](features/agent-api-feedback.md) | In Progress | Agent create, list, and update improvements for morning-brief workflows (Trello dedupe, compact/paged responses, household-timezone date-only dues, `list_users`, `waitingOn`/`checkBackAt`; Phase 3 auto-score stopped on external-scorer rule; Phase 10 live verification pending). |
-| [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`blocked-follow-up.md`](features/blocked-follow-up.md) | In Progress | Optional `followUpAt` datetime on blocked cards; `scanDueCards` returns the card to To-Do and emits `card.follow_up_due` when due. |
 | [`card-detail-inline-edit.md`](features/card-detail-inline-edit.md) | Draft | Click-to-edit Card Detail title and description (`Cmd/Ctrl+Return` saves, `Esc`/click-outside discards), per-section metadata saves, and keyboard comment submit. |
 | [`markdown-description.md`](features/markdown-description.md) | Draft | Render markdown in Card Detail description with paste formatting, `Cmd/Ctrl+B`, `* ` bullets, and a desktop focus toolbar while storing raw markdown. |
@@ -21,6 +19,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`comment-at-agent.md`](features/comment-at-agent.md) | Draft | Address user-owned agent connections via `@handle` in card comments with matching `card.commented` webhook filters. |
 | [`ios-home-screen-push.md`](features/ios-home-screen-push.md) | Draft | Home Screen web push notifications and unread-count icon badge for due, overdue, unsnooze, and `@mention` alerts. |
 | [`card-drag-reordering.md`](features/card-drag-reordering.md) | Draft | Animated desktop Kanban drag-and-drop (`@dnd-kit` lifted hover preview and live card-parting), persisted manual `sortOrder` in To-Do, Doing, and Blocked, and `Shift+↑/↓` keyboard reordering. |
+| [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 
 ---
 
@@ -28,6 +27,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
+- [`agent-api-feedback.md`](features/agent-api-feedback.md) — **Complete.** Agent MCP/API reliability improvements: stripped `searchTokens`, `create_card` `{ id, cardUrl, card }`, compact/paged `list_cards` & `get_workspace_snapshot` (`compact`, `returned`, `limit`, `nextCursor`), duplicate `trelloShortLink` guard, plain `YYYY-MM-DD` date-only dues + webhook timezone metadata + backfill script, strict `update_card` (`links` + unknown-key rejection), `list_users` & `@handle` resolution, schema aliases (`query`, `trelloUrl`, `trelloShortLink`, `id`), `waitingOn` (string or `{ person, reason? }`) + `checkBackAt` (`card.check_back_due`), and MCP `0.2.0` + `no-store` headers (Phase 3 scoring kept optional per external-scorer rule and confirmed live).
 - [`readable-schedule-cadence.md`](features/readable-schedule-cadence.md) — **Complete.** Schedule tab (`Upcoming` and `All Recurring`) displays human-readable cadence sentences matching the card editor while keeping API `cadence` raw.
 
 ### v1.1 Milestones (M5–M10)

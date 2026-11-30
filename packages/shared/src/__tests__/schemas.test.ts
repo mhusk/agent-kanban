@@ -240,6 +240,33 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(waitingCreated.waitingOn).toBe('Clinic callback');
     expect(waitingCreated.checkBackAt).toBe('2026-12-01');
     expect(UpdateCardInputSchema.parse({ waitingOn: '   ' }).waitingOn).toBeNull();
+    expect(
+      CreateCardInputSchema.parse({
+        title: 'Waiting object test',
+        waitingOn: { person: 'External vendor', reason: 'Quote confirmation' },
+      }).waitingOn,
+    ).toBe('External vendor — Quote confirmation');
+    expect(
+      UpdateCardInputSchema.parse({
+        waitingOn: { person: 'Inspector' },
+      }).waitingOn,
+    ).toBe('Inspector');
+    expect(
+      UpdateCardInputSchema.parse({
+        waitingOn: { person: 'Inspector', reason: null },
+      }).waitingOn,
+    ).toBe('Inspector');
+    expect(UpdateCardInputSchema.parse({ waitingOn: null }).waitingOn).toBeNull();
+    expect(
+      UpdateCardInputSchema.safeParse({
+        waitingOn: { person: '', reason: 'No person' },
+      }).success,
+    ).toBe(false);
+    expect(
+      UpdateCardInputSchema.safeParse({
+        waitingOn: { person: 'Inspector', extra: 'nope' },
+      }).success,
+    ).toBe(false);
 
     const statusChange = ChangeCardStatusInputSchema.parse({
       status: 'doing',

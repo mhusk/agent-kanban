@@ -58,20 +58,9 @@ export function ScheduleDialog({ open, onClose }: { open: boolean; onClose: () =
       className="m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-0 text-slate-900 shadow-xl"
     >
       {open ? (
-        <>
-          <div className="flex justify-end px-4 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
-            >
-              Close
-            </button>
-          </div>
-          <div className="px-4 pb-5">
-            <SchedulePage embedded />
-          </div>
-        </>
+        <div className="p-5">
+          <SchedulePage embedded onClose={onClose} />
+        </div>
       ) : null}
     </dialog>
   );

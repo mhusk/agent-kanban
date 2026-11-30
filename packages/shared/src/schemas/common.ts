@@ -30,9 +30,14 @@ export function isLegacyMidnightUtcDateOnly(value: string): boolean {
 export const IsoDateOnlySchema = z
   .string()
   .trim()
-  .refine(isValidIsoDateOnly, { message: 'Invalid calendar date (expected YYYY-MM-DD)' });
+  .refine(isValidIsoDateOnly, { message: 'Invalid calendar date (expected YYYY-MM-DD)' })
+  .describe('Calendar date YYYY-MM-DD');
 
-export const CardDueSchema = z.union([IsoDateOnlySchema, IsoDateTimeSchema]);
+export const CardDueSchema = z
+  .union([IsoDateOnlySchema, IsoDateTimeSchema])
+  .describe(
+    'Calendar date YYYY-MM-DD (preferred for date-only dues) or ISO-8601 datetime with offset',
+  );
 
 export const TagSchema = z.string().trim().min(1).max(50);
 
