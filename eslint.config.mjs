@@ -51,9 +51,18 @@ export default tseslint.config(
   },
   {
     files: ['apps/web/src/**/*.{ts,tsx,js,jsx}'],
+    ignores: ['apps/web/src/sw.ts'],
     languageOptions: {
       globals: {
         ...globals.browser,
+      },
+    },
+  },
+  {
+    files: ['apps/web/src/sw.ts'],
+    languageOptions: {
+      globals: {
+        ...globals.serviceworker,
       },
     },
   },

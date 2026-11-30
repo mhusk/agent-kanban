@@ -30,6 +30,7 @@ import {
   useSyncShortcutPopovers,
   type InstantCardAction,
 } from '../hooks/useGlobalShortcuts.js';
+import { usePushLifecycle } from '../hooks/usePushLifecycle.js';
 import { ListCursorProvider, useListKeyboardNav } from '../hooks/useListKeyboardNav.js';
 import { resolveActionCards, type QuickEditKind } from '../lib/shortcuts.js';
 import { OfflineBanner } from './OfflineBanner.js';
@@ -73,6 +74,7 @@ export function AppShell({ user }: AppShellProps) {
 
 function AppShellLayout({ user }: AppShellProps) {
   const { mode, getAccessToken } = useAppAuth();
+  usePushLifecycle(user.id, getAccessToken);
   const location = useLocation();
   const navigate = useNavigate();
   const cursor = useListKeyboardNav();

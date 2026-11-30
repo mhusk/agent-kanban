@@ -77,6 +77,12 @@ test.describe('M4.3 PWA Installability, Manifest, Icons, Offline Banner & Polish
     const appleIconRes = await request.get('/apple-touch-icon.png');
     expect(appleIconRes.status()).toBe(200);
 
+    const swRes = await request.get('/sw.js');
+    expect(swRes.status()).toBe(200);
+    const swBody = await swRes.text();
+    expect(swBody).toContain('push');
+    expect(swBody).toContain('notificationclick');
+
     // Load PWA at mobile viewport 390x844 and sign in
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
@@ -219,5 +225,52 @@ test.describe('M4.3 PWA Installability, Manifest, Icons, Offline Banner & Polish
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('renders Add to Home Screen instructions in Settings when Notification API is unavailable', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      const globalObj = globalThis as unknown as {
+        Notification?: unknown;
+      };
+      try {
+        delete globalObj.Notification;
+      } catch {
+        Object.defineProperty(globalObj, 'Notification', {
+          value: undefined,
+          configurable: true,
+        });
+      }
+    });
+    await page.route('**/api/push/config', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          configured: true,
+          publicKey: 'test-vapid-public-key',
+          subscriptionCount: 0,
+          unreadCount: 0,
+        }),
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Sign in as Alex \(@alex\)/i }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
+
+    await page.getByRole('link', { name: 'Settings' }).click();
+    const notificationsSection = page.getByRole('region', { name: 'Notifications' });
+    await expect(notificationsSection).toBeVisible();
+    await expect(
+      notificationsSection.getByText('Add to Home Screen', { exact: true }),
+    ).toBeVisible();
+    await expect(notificationsSection.getByText(/Open as Web App/i)).toBeVisible();
+    await expect(
+      notificationsSection.getByRole('button', { name: /Enable notifications/i }),
+    ).toHaveCount(0);
+    expect(await hasHorizontalOverflow(page)).toBe(false);
   });
 });

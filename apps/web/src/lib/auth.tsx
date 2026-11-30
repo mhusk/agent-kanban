@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AuthKitProvider, useAuth as useWorkOSAuth } from '@workos-inc/authkit-react';
 import { useNavigate } from 'react-router-dom';
 import { isApiError, requestDevToken, type DevTokenRequest } from './api.js';
+import { cleanupPushOnSignOut } from './pushClient.js';
 
 export type WebAuthMode = 'emulator' | 'workos';
 
@@ -193,11 +194,12 @@ function EmulatorAuthProvider({ children }: { children: ReactNode }) {
   }, [signInAsEmulatorUser]);
 
   const signOut = useCallback(async (): Promise<void> => {
+    await cleanupPushOnSignOut(getAccessToken);
     writeStoredEmulatorSession(null);
     setSession(null);
     setAuthError(null);
     queryClient.clear();
-  }, [queryClient]);
+  }, [getAccessToken, queryClient]);
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
@@ -255,9 +257,10 @@ function WorkOSAuthBridge({ children }: { children: ReactNode }) {
   }, [workos]);
 
   const signOut = useCallback(async (): Promise<void> => {
+    await cleanupPushOnSignOut(getAccessToken);
     queryClient.clear();
     await workos.signOut({ returnTo: window.location.origin });
-  }, [queryClient, workos]);
+  }, [getAccessToken, queryClient, workos]);
 
   const signInAsEmulatorUser = useCallback(async (): Promise<void> => {
     setAuthError('Dev user switcher is only available in local emulator mode.');

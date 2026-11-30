@@ -27,6 +27,7 @@ import {
   updateSubscription,
 } from '../lib/api.js';
 import { Select } from '../components/Select.js';
+import { PushNotificationsSection } from '../components/PushNotificationsSection.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { useAppAuth } from '../lib/auth.js';
 import { formatActorLabel } from '../lib/format.js';
@@ -1388,6 +1389,9 @@ export function SettingsPage({
           </ul>
         )}
       </section>
+
+      {/* Notifications */}
+      <PushNotificationsSection getAccessToken={getAccessToken} />
 
       {/* Webhook Subscriptions */}
       <section

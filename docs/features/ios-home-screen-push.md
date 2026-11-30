@@ -310,9 +310,9 @@ Cloud deploy boundary before binding `defineSecret`: `.github/workflows/deploy.y
 
 **Changes:**
 
-- [ ] Switch to `injectManifest` and add `apps/web/src/sw.ts` with `skipWaiting()`, `clientsClaim()`, `push`, and `notificationclick` (navigating an open same-origin client to `data.url` or opening a window).
-- [ ] Settings section (server unconfigured + 4 permission states, active device count, unread count, single-device **Turn off**, **Send test notification**), gesture-safe subscribe, launch resync, best-effort sign-out cleanup before clearing the auth token, install instructions, and visibility ack (`POST /api/push/ack` + `clearAppBadge?.()`) for any signed-in client with `Notification.permission === 'granted'`.
-- [ ] Vitest for the parser and for the permission-state copy helper (which sentence and which button for each state). Playwright asserts the Settings section renders the install instructions when `Notification` is missing. Chromium in CI will not grant real push permission. Do not click through a live subscribe in Playwright.
+- [x] Switch to `injectManifest` and add `apps/web/src/sw.ts` with `skipWaiting()`, `clientsClaim()`, `push`, and `notificationclick` (navigating an open same-origin client to `data.url` or opening a window).
+- [x] Settings section (server unconfigured + 4 permission states, active device count, unread count, single-device **Turn off**, **Send test notification**), gesture-safe subscribe, launch resync, best-effort sign-out cleanup before clearing the auth token, install instructions, and visibility ack (`POST /api/push/ack` + `clearAppBadge?.()`) for any signed-in client with `Notification.permission === 'granted'`.
+- [x] Vitest for the parser and for the permission-state copy helper (which sentence and which button for each state). Playwright asserts the Settings section renders the install instructions when `Notification` is missing. Chromium in CI will not grant real push permission. Do not click through a live subscribe in Playwright.
 
 **Validation Gate 4:**
 
