@@ -32,9 +32,12 @@ function parseStoredComment(id: string, rawData: Record<string, unknown>): Comme
   return parsed.data;
 }
 
-async function resolveMentionUserIds(db: Firestore, handles: readonly string[]): Promise<string[]> {
+async function resolveMentionUserIds(
+  db: Firestore,
+  handles: readonly string[],
+): Promise<{ mentions: string[]; remainingHandles: string[] }> {
   if (handles.length === 0) {
-    return [];
+    return { mentions: [], remainingHandles: [] };
   }
 
   const handleToUserId = new Map<string, string>();
@@ -49,13 +52,52 @@ async function resolveMentionUserIds(db: Firestore, handles: readonly string[]):
     }
   }
 
-  const resolved: string[] = [];
+  const mentions: string[] = [];
+  const remainingHandles: string[] = [];
   const seen = new Set<string>();
   for (const handle of handles) {
     const userId = handleToUserId.get(handle.toLowerCase());
-    if (userId !== undefined && !seen.has(userId)) {
+    if (userId === undefined) {
+      remainingHandles.push(handle);
+      continue;
+    }
+    if (!seen.has(userId)) {
       seen.add(userId);
-      resolved.push(userId);
+      mentions.push(userId);
+    }
+  }
+  return { mentions, remainingHandles };
+}
+
+async function resolveMentionAgentConnectionIds(
+  db: Firestore,
+  ownerUserId: string,
+  handles: readonly string[],
+): Promise<string[]> {
+  if (handles.length === 0) {
+    return [];
+  }
+
+  const snap = await db
+    .collection('agentConnections')
+    .where('ownerUserId', '==', ownerUserId)
+    .get();
+  const handleToConnectionId = new Map<string, string>();
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (data.revoked === true || typeof data.handle !== 'string' || data.handle.length === 0) {
+      continue;
+    }
+    handleToConnectionId.set(data.handle.toLowerCase(), doc.id);
+  }
+
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const handle of handles) {
+    const connectionId = handleToConnectionId.get(handle.toLowerCase());
+    if (connectionId !== undefined && !seen.has(connectionId)) {
+      seen.add(connectionId);
+      resolved.push(connectionId);
     }
   }
   return resolved;
@@ -102,7 +144,12 @@ export async function createCardCommentHandler(
   const getNow = deps.now ?? (() => new Date());
 
   const handles = extractMentionHandles(input.text);
-  const mentions = await resolveMentionUserIds(db, handles);
+  const { mentions, remainingHandles } = await resolveMentionUserIds(db, handles);
+  const mentionedAgentConnectionIds = await resolveMentionAgentConnectionIds(
+    db,
+    auth.ownerUserId,
+    remainingHandles,
+  );
 
   const cardRef = db.collection('cards').doc(cardId);
 
@@ -132,6 +179,7 @@ export async function createCardCommentHandler(
       platform: auth.platform ?? null,
       text: input.text,
       mentions,
+      mentionedAgentConnectionIds,
       createdAt: nowIso,
     });
 
@@ -153,6 +201,7 @@ export async function createCardCommentHandler(
             id: comment.id,
             text: comment.text,
             mentions: comment.mentions,
+            mentionedAgentConnectionIds: comment.mentionedAgentConnectionIds,
           },
         },
       },
@@ -171,6 +220,7 @@ export async function createCardCommentHandler(
         commentId: comment.id,
         text: comment.text,
         mentions: comment.mentions,
+        mentionedAgentConnectionIds: comment.mentionedAgentConnectionIds,
       },
       note: input.note ?? null,
       createdAt: nowIso,

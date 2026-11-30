@@ -85,7 +85,7 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, push/email no
 
 ### Comments, Attachments & Activity
 
-- **Comments:** Humans and agents read/write comments; each shows its author (e.g., `"Sam Rivera"` or `"Chief of Staff via Automation Bot (agent)"`). `@mentions` are parsed into `mentions[]` user IDs.
+- **Comments:** Humans and agents read/write comments; each shows its author (e.g., `"Sam Rivera"` or `"Chief of Staff via Automation Bot (agent)"`). `@mentions` of household users are parsed into `mentions[]`. `@mentions` of the commenter's own agent connections are parsed into `mentionedAgentConnectionIds`. A human mention wakes each active webhook subscription that connection owns, using the existing `card.commented` delivery (card fields, `commentId`, and `text`). Agent-authored comments store the ids and emit no webhook.
 - **Attachments:** Link attachments stored directly on the card (`links[]`). File uploads (images and PDFs, max 10 MB) stored in Cloud Storage via short-lived signed upload/download URLs minted by the API after verifying card visibility.
 - **Activity Log:** Records actor (`human` or `agent` + `agentName` + `platform`), action, field diff (`from`/`to`), optional `note` ("why"), and timestamp.
 
@@ -113,12 +113,12 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, push/email no
 ### Agent Events & Webhooks
 
 - **Trigger Policy:** Events publish **only on human actions** (all household users treated equally) and **scheduled time checks** (`card.due_soon`, `card.overdue`). Agent-initiated writes do **not** emit webhooks, preventing loops.
-- **Event Types:** `card.created` (triggers mid-day AI scoring), `card.updated`, `card.status_changed`, `card.commented` (includes `mentions[]`), `card.completed`, `card.due_soon` (default 2 days in `HOUSEHOLD_TIMEZONE`), `card.overdue` (fires once when past due, or configurable daily), `card.follow_up_due` (`scanDueCards` releases an elapsed blocked follow-up to `todo`).
+- **Event Types:** `card.created` (triggers mid-day AI scoring), `card.updated`, `card.status_changed`, `card.commented` (includes `mentions[]`, `mentionedAgentConnectionIds`, `commentId`, and `text`, plus the usual card fields), `card.completed`, `card.due_soon` (default 2 days in `HOUSEHOLD_TIMEZONE`), `card.overdue` (fires once when past due, or configurable daily), `card.follow_up_due` (`scanDueCards` releases an elapsed blocked follow-up to `todo`).
 - **Subscriptions (User-Owned):** Managed via API/MCP (listed in UI). Each subscription specifies:
   - `ownerUserId`, `webhookUrl` (HTTPS only)
   - `authType`: `standard_webhooks` (Standard Webhooks `whsec_` signing for Grok/standard receivers), `bearer` (for routine/bearer-authenticated triggers), or `hmac` (signed body + timestamp for custom harnesses)
   - Encrypted secret (envelope-encrypted via a master key in Secret Manager)
-  - **Filters:** `eventTypes[]`, plus optional `tags[]`, `statuses[]`, `assignedUserIds[]`, or `mentionedUserIds[]`.
+  - **Filters:** `eventTypes[]`, plus optional `tags[]`, `statuses[]`, `assignedUserIds[]`, `mentionedUserIds[]`, or `mentionedConnectionIds[]`. A `card.commented` event is also delivered to each active subscription whose `connectionId` is in `mentionedAgentConnectionIds`.
 - **Delivery & Fallback:** Retries with exponential backoff using the same `eventId` for receiver idempotency. Polling fallback `GET /events?since=<cursor>` retained for 30 days.
 
 ---
@@ -151,11 +151,11 @@ agent-kanban/
 
 - `users/{userId}`: `workosUserId`, `email`, `displayName`, `handle` (for `@mentions`), `role` (`admin` | `member`), `createdAt`
 - `cards/{cardId}`: `title`, `description`, `status` (`todo`|`doing`|`blocked`|`done`), `tags[]`, `assignedUserIds[]`, `awareUserIds[]`, `visibleToUserIds[]`, `priorityScore` (0–100 | null), `priorityReason`, `due`, `dueFirm`, `dueHasTime`, `recurrence` (`cron` or `interval_after_completion`, optional `timezone`, `autoDefer`, `leadDays` | null), `pinned`, `deferUntil`, `lastCompletedAt`, `links[]`, `checklists[]`, `archived`, `enteredStatusAt`, `lastTouchedAt`, `createdBy`, `updatedAt`, `searchTokens[]`, `trelloUrl`, `trelloShortLink`, `dueSoonNotifiedAt`, `overdueNotifiedAt`
-- `cards/{cardId}/comments/{commentId}`: `actorType`, `actorId`, `agentName`, `platform`, `text`, `mentions[]`, `createdAt`
+- `cards/{cardId}/comments/{commentId}`: `actorType`, `actorId`, `agentName`, `platform`, `text`, `mentions[]`, `mentionedAgentConnectionIds[]`, `createdAt`
 - `cards/{cardId}/attachments/{attachmentId}`: `storagePath`, `fileName`, `contentType`, `size`, `uploadedBy`, `createdAt`
 - `activity/{activityId}`: `cardId`, `visibleToUserIds[]`, `actorType`, `actorId`, `agentName`, `platform`, `action`, `diff`, `note`, `createdAt`
-- `agentConnections/{connectionId}`: `ownerUserId`, `platform`, `defaultAgentName`, `authType` (`oauth`|`api_key`), `keyPrefix`, `hashedKey`, `revoked`, `rotatedAt`, `createdAt`
-- `subscriptions/{subscriptionId}`: `ownerUserId`, `connectionId`, `webhookUrl`, `authType` (`bearer`|`hmac`|`standard_webhooks`), `encryptedSecret`, `filters` (`eventTypes`, `tags`, `statuses`, `assignedUserIds`, `mentionedUserIds`), `active`, `lastDelivery`
+- `agentConnections/{connectionId}`: `ownerUserId`, `platform`, `defaultAgentName`, `handle`, `authType` (`oauth`|`api_key`), `keyPrefix`, `hashedKey`, `revoked`, `rotatedAt`, `createdAt`
+- `subscriptions/{subscriptionId}`: `ownerUserId`, `connectionId`, `webhookUrl`, `authType` (`bearer`|`hmac`|`standard_webhooks`), `encryptedSecret`, `filters` (`eventTypes`, `tags`, `statuses`, `assignedUserIds`, `mentionedUserIds`, `mentionedConnectionIds`), `active`, `lastDelivery`
 - `events/{eventId}`: `type`, `cardId`, `visibleToUserIds[]`, `actor`, `note`, `payload`, `createdAt`, `deliveries`
 
 ### Firestore indexes

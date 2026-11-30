@@ -26,6 +26,7 @@ import {
   deleteCardLink,
   deleteChecklist,
   deleteChecklistItem,
+  fetchAgentConnections,
   fetchCard,
   fetchCardActivity,
   fetchCardComments,
@@ -331,6 +332,12 @@ export function CardDetailPage({ user }: { user: User }) {
     staleTime: 60_000,
   });
 
+  const connectionsQuery = useQuery({
+    queryKey: ['agent-connections', user.id],
+    queryFn: ({ signal }) => fetchAgentConnections(getAccessToken, signal),
+    staleTime: 60_000,
+  });
+
   const commentsQuery = useQuery({
     queryKey: ['card-comments', cardId],
     queryFn: ({ signal }) => fetchCardComments(getAccessToken, cardId, signal),
@@ -345,10 +352,16 @@ export function CardDetailPage({ user }: { user: User }) {
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
   const mentionUsers = useMemo(() => (users.length > 0 ? users : [user]), [users, user]);
-  const knownHandles = useMemo(
-    () => new Set(mentionUsers.map((u) => u.handle.toLowerCase())),
-    [mentionUsers],
-  );
+  const mentionConnections = useMemo(() => connectionsQuery.data ?? [], [connectionsQuery.data]);
+  const knownHandles = useMemo(() => {
+    const handles = mentionUsers.map((member) => member.handle.toLowerCase());
+    for (const connection of mentionConnections) {
+      if (!connection.revoked && connection.handle) {
+        handles.push(connection.handle.toLowerCase());
+      }
+    }
+    return new Set(handles);
+  }, [mentionUsers, mentionConnections]);
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const card = cardQuery.data;
 
@@ -1719,6 +1732,7 @@ export function CardDetailPage({ user }: { user: User }) {
             value={commentText}
             onChange={setCommentText}
             users={mentionUsers}
+            connections={mentionConnections}
             placeholder={`Write a comment… type @ to mention (signed in as @${user.handle})`}
           />
           <div className="flex justify-end">

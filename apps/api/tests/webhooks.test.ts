@@ -582,4 +582,89 @@ describe('Filtered webhook subscriptions, AES-GCM encryption, signed delivery & 
     expect(delRes.status).toBe(200);
     expect(delRes.data).toEqual({ deleted: true, id: retrySub.id });
   });
+
+  it('wakes the subscription owned by the mentioned connection with the card and comment', async () => {
+    const alexConn = await apiRequest<{ connection: AgentConnection; apiKey: string }>(
+      '/api/agent-connections',
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { platform: 'Grok', handle: 'grok' },
+      },
+    );
+    expect(alexConn.status).toBe(201);
+    const otherConn = await apiRequest<{ connection: AgentConnection; apiKey: string }>(
+      '/api/agent-connections',
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { platform: 'Relay', handle: 'relay' },
+      },
+    );
+    expect(otherConn.status).toBe(201);
+
+    const wakeSecret = 'wake-secret-test-value-123456';
+    const otherSecret = 'other-secret-test-value-654321';
+    const wakeSub = await apiRequest<{ subscription: Subscription }>('/api/subscriptions', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        connectionId: alexConn.data.connection.id,
+        webhookUrl: `${receiverBaseUrl}/mention-wake`,
+        authType: 'bearer',
+        secret: wakeSecret,
+        filters: { eventTypes: ['card.created'] },
+      },
+    });
+    expect(wakeSub.status).toBe(201);
+    const otherSub = await apiRequest<{ subscription: Subscription }>('/api/subscriptions', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        connectionId: otherConn.data.connection.id,
+        webhookUrl: `${receiverBaseUrl}/mention-other`,
+        authType: 'bearer',
+        secret: otherSecret,
+        filters: { eventTypes: ['card.created'] },
+      },
+    });
+    expect(otherSub.status).toBe(201);
+
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Wake grok', description: 'Bring the card' },
+    });
+    expect(created.status).toBe(201);
+    const cardId = created.data.card.id;
+
+    const commented = await apiRequest<{ comment: { id: string; text: string } }>(
+      `/api/cards/${cardId}/comments`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { text: 'Please take this @grok' },
+      },
+    );
+    expect(commented.status).toBe(201);
+
+    const wakeReq = await waitFor(() =>
+      captured.find((item) => item.path === '/mention-wake' && item.body.type === 'card.commented'),
+    );
+    expect(wakeReq.headers.authorization).toBe(`Bearer ${wakeSecret}`);
+    expect(wakeReq.headers['x-agent-name']).toBeUndefined();
+    expect(wakeReq.body.cardId).toBe(cardId);
+    expect(wakeReq.body.type).toBe('card.commented');
+    expect(wakeReq.body.payload.title).toBe('Wake grok');
+    expect(wakeReq.body.payload.commentId).toBe(commented.data.comment.id);
+    expect(wakeReq.body.payload.text).toBe('Please take this @grok');
+    expect(wakeReq.body.payload.mentionedAgentConnectionIds).toEqual([alexConn.data.connection.id]);
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(
+      captured.some(
+        (item) => item.path === '/mention-other' && item.body.type === 'card.commented',
+      ),
+    ).toBe(false);
+  });
 });

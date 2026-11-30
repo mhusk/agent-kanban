@@ -1,11 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
 import type { User } from '@agent-kanban/shared';
 import { getUserInitials } from '../lib/format.js';
+import {
+  listMentionSuggestions,
+  type MentionAgentConnection,
+  type MentionSuggestion,
+} from '../lib/mentionSuggestions.js';
 
 export interface MentionTextareaProps {
   value: string;
   onChange: (next: string) => void;
   users: readonly User[];
+  connections?: readonly MentionAgentConnection[];
   ariaLabel: string;
   placeholder?: string;
   rows?: number;
@@ -44,6 +50,7 @@ export function MentionTextarea({
   value,
   onChange,
   users,
+  connections = [],
   ariaLabel,
   placeholder,
   rows = 2,
@@ -64,15 +71,12 @@ export function MentionTextarea({
     if (!activeToken) {
       return [];
     }
-    if (activeToken.query.length === 0) {
-      return [...users];
-    }
-    return users.filter(
-      (u) =>
-        u.handle.toLowerCase().includes(activeToken.query) ||
-        u.displayName.toLowerCase().includes(activeToken.query),
-    );
-  }, [activeToken, users]);
+    return listMentionSuggestions({
+      users,
+      connections,
+      query: activeToken.query,
+    });
+  }, [activeToken, users, connections]);
 
   const isDismissed = activeToken !== null && dismissedTokenStart === activeToken.tokenStart;
   const isOpen = activeToken !== null && !isDismissed && suggestions.length > 0;
@@ -82,7 +86,7 @@ export function MentionTextarea({
       ? ((selectionState.index % suggestions.length) + suggestions.length) % suggestions.length
       : 0;
 
-  const insertMention = (member: User) => {
+  const insertMention = (member: MentionSuggestion) => {
     if (!activeToken) {
       return;
     }
@@ -113,7 +117,7 @@ export function MentionTextarea({
       {isOpen ? (
         <ul
           role="listbox"
-          aria-label="Mention a household member"
+          aria-label="Mention a household member or your agent"
           className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
         >
           {suggestions.map((member, index) => {
@@ -134,10 +138,13 @@ export function MentionTextarea({
                   ].join(' ')}
                 >
                   <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[11px] font-semibold text-white">
-                    {getUserInitials(member.displayName)}
+                    {getUserInitials(member.label)}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-medium">{member.displayName}</span>
-                  <span className="shrink-0 text-xs text-slate-500">@{member.handle}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{member.label}</span>
+                  <span className="shrink-0 text-xs text-slate-500">
+                    @{member.handle}
+                    {member.kind === 'agent' ? ' · Agent' : ''}
+                  </span>
                 </button>
               </li>
             );

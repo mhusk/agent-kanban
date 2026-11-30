@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { Firestore } from 'firebase-admin/firestore';
 import {
   CreateSubscriptionEmulatorSchema,
   CreateSubscriptionSchema,
@@ -45,6 +46,7 @@ function normalizeFilters(filters: SubscriptionFilters): SubscriptionFilters {
   const statuses = dedupeArray(filters.statuses);
   const assignedUserIds = dedupeArray(filters.assignedUserIds);
   const mentionedUserIds = dedupeArray(filters.mentionedUserIds);
+  const mentionedConnectionIds = dedupeArray(filters.mentionedConnectionIds);
 
   return {
     eventTypes: dedupeArray(filters.eventTypes) ?? filters.eventTypes,
@@ -52,7 +54,27 @@ function normalizeFilters(filters: SubscriptionFilters): SubscriptionFilters {
     ...(statuses !== undefined && statuses.length > 0 ? { statuses } : {}),
     ...(assignedUserIds !== undefined && assignedUserIds.length > 0 ? { assignedUserIds } : {}),
     ...(mentionedUserIds !== undefined && mentionedUserIds.length > 0 ? { mentionedUserIds } : {}),
+    ...(mentionedConnectionIds !== undefined && mentionedConnectionIds.length > 0
+      ? { mentionedConnectionIds }
+      : {}),
   };
+}
+
+async function assertMentionedConnectionsOwned(
+  db: Firestore,
+  ownerUserId: string,
+  connectionIds: readonly string[] | undefined,
+): Promise<void> {
+  if (connectionIds === undefined || connectionIds.length === 0) {
+    return;
+  }
+  for (const connectionId of connectionIds) {
+    const snap = await db.collection('agentConnections').doc(connectionId).get();
+    const data = snap.exists ? (snap.data() ?? {}) : null;
+    if (!data || data.ownerUserId !== ownerUserId || data.revoked === true) {
+      throw new AppError(404, 'CONNECTION_NOT_FOUND', 'Agent connection not found');
+    }
+  }
 }
 
 export function toPublicSubscription(
@@ -126,6 +148,8 @@ export async function createSubscriptionHandler(
     }
   }
 
+  await assertMentionedConnectionsOwned(db, auth.ownerUserId, input.filters.mentionedConnectionIds);
+
   const subscriptionId = `sub-${crypto.randomUUID()}`;
   const publicSchema = allowLocalWebhookUrls(config)
     ? SubscriptionEmulatorSchema
@@ -181,6 +205,13 @@ export async function updateSubscriptionHandler(
     }
 
     const existing = toPublicSubscription(snap.id, data, config);
+    if (input.filters !== undefined) {
+      await assertMentionedConnectionsOwned(
+        db,
+        auth.ownerUserId,
+        input.filters.mentionedConnectionIds,
+      );
+    }
     const publicSchema = allowLocalWebhookUrls(config)
       ? SubscriptionEmulatorSchema
       : SubscriptionSchema;

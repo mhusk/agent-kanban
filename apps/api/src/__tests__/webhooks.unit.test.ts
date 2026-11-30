@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { Event, Subscription } from '@agent-kanban/shared';
-import { computeHmacSignature, matchesSubscription } from '../services/webhookDispatcher.js';
+import {
+  computeHmacSignature,
+  isOwnedConnectionMentionWake,
+  matchesSubscription,
+  subscriptionReceivesEvent,
+} from '../services/webhookDispatcher.js';
 
 const BASE_EVENT: Event = {
   id: 'evt-1',
@@ -179,6 +184,60 @@ describe('Webhook filter matcher & HMAC signing', () => {
         ownerUserId: 'user-sam',
         filters: { eventTypes: ['cards.bulk_updated'], assignedUserIds: ['user-other'] },
       }),
+    ).toBe(false);
+  });
+
+  it('filters card.commented on mentionedConnectionIds and wakes the owning subscription', () => {
+    const mentionedEvent: Event = {
+      ...BASE_EVENT,
+      payload: {
+        ...BASE_EVENT.payload,
+        title: 'Library books',
+        commentId: 'cmt-1',
+        text: 'Please handle @grok',
+        mentionedAgentConnectionIds: ['conn-grok'],
+      },
+    };
+
+    expect(
+      matchesSubscription(mentionedEvent, {
+        ...BASE_SUB,
+        filters: { eventTypes: ['card.commented'], mentionedConnectionIds: ['conn-grok'] },
+      }),
+    ).toBe(true);
+    expect(
+      matchesSubscription(mentionedEvent, {
+        ...BASE_SUB,
+        filters: { eventTypes: ['card.commented'], mentionedConnectionIds: ['conn-other'] },
+      }),
+    ).toBe(false);
+    expect(matchesSubscription(mentionedEvent, BASE_SUB)).toBe(true);
+    expect(
+      matchesSubscription(BASE_EVENT, {
+        ...BASE_SUB,
+        filters: { eventTypes: ['card.created'], mentionedConnectionIds: ['conn-grok'] },
+      }),
+    ).toBe(false);
+
+    const ownedDueSoon = {
+      ...BASE_SUB,
+      connectionId: 'conn-grok',
+      filters: { eventTypes: ['card.due_soon' as const] },
+    };
+    expect(matchesSubscription(mentionedEvent, ownedDueSoon)).toBe(false);
+    expect(isOwnedConnectionMentionWake(mentionedEvent, ownedDueSoon)).toBe(true);
+    expect(subscriptionReceivesEvent(mentionedEvent, ownedDueSoon)).toBe(true);
+    expect(
+      subscriptionReceivesEvent(mentionedEvent, { ...ownedDueSoon, connectionId: 'conn-other' }),
+    ).toBe(false);
+    expect(subscriptionReceivesEvent(mentionedEvent, { ...ownedDueSoon, connectionId: null })).toBe(
+      false,
+    );
+    expect(
+      isOwnedConnectionMentionWake(
+        { ...mentionedEvent, actor: { ...mentionedEvent.actor, actorType: 'agent' } },
+        ownedDueSoon,
+      ),
     ).toBe(false);
   });
 

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { DocumentData, Firestore } from 'firebase-admin/firestore';
 import {
   AgentConnectionSchema,
   CreateAgentConnectionSchema,
@@ -11,6 +12,55 @@ import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import type { AuthContext } from '../types/express.js';
 import type { HandlerDeps } from './cards.js';
+
+function connectionOwnsHandle(data: DocumentData, handle: string): boolean {
+  return data.revoked !== true && typeof data.handle === 'string' && data.handle === handle;
+}
+
+/** Household user handles share one `@` namespace with non-revoked agent connections. */
+export async function assertUserHandleNotUsedByAgent(db: Firestore, handle: string): Promise<void> {
+  const snap = await db.collection('agentConnections').where('handle', '==', handle).get();
+  if (snap.docs.some((doc) => connectionOwnsHandle(doc.data(), handle))) {
+    throw new AppError(
+      409,
+      'USER_HANDLE_EXISTS',
+      `Handle "@${handle}" is already used by an agent connection`,
+    );
+  }
+}
+
+async function assertAgentHandleAvailable(
+  db: Firestore,
+  ownerUserId: string,
+  handle: string,
+  exceptConnectionId?: string,
+): Promise<void> {
+  const [ownerSnap, userSnap] = await Promise.all([
+    db.collection('agentConnections').where('ownerUserId', '==', ownerUserId).get(),
+    db.collection('users').where('handle', '==', handle).limit(1).get(),
+  ]);
+
+  if (!userSnap.empty) {
+    throw new AppError(
+      409,
+      'HANDLE_IN_USE',
+      `Handle "@${handle}" is already used by a household member`,
+    );
+  }
+
+  for (const doc of ownerSnap.docs) {
+    if (exceptConnectionId !== undefined && doc.id === exceptConnectionId) {
+      continue;
+    }
+    if (connectionOwnsHandle(doc.data(), handle)) {
+      throw new AppError(
+        409,
+        'HANDLE_IN_USE',
+        `Handle "@${handle}" is already used by one of your agent connections`,
+      );
+    }
+  }
+}
 
 export function toPublicAgentConnection(
   id: string,
@@ -64,11 +114,17 @@ export async function createAgentConnectionHandler(
   const connectionId = `conn-${crypto.randomUUID()}`;
   const { fullKey, keyPrefix, hashedKey } = generateApiKey();
 
+  const handle = input.handle ?? null;
+  if (handle !== null) {
+    await assertAgentHandleAvailable(db, auth.userId, handle);
+  }
+
   const connection = AgentConnectionSchema.parse({
     id: connectionId,
     ownerUserId: auth.userId,
     platform: input.platform,
     defaultAgentName: input.defaultAgentName ?? null,
+    handle,
     authType: 'api_key',
     keyPrefix,
     revoked: false,
@@ -117,12 +173,43 @@ export async function updateAgentConnectionHandler(
       throw new AppError(400, 'CONNECTION_REVOKED', 'Cannot update a revoked agent connection');
     }
 
-    const updates: Partial<Pick<AgentConnection, 'platform' | 'defaultAgentName'>> = {};
+    if (input.handle !== undefined && input.handle !== null && input.handle !== existing.handle) {
+      const ownerSnap = await tx.get(
+        db.collection('agentConnections').where('ownerUserId', '==', auth.userId),
+      );
+      const userSnap = await tx.get(
+        db.collection('users').where('handle', '==', input.handle).limit(1),
+      );
+      if (!userSnap.empty) {
+        throw new AppError(
+          409,
+          'HANDLE_IN_USE',
+          `Handle "@${input.handle}" is already used by a household member`,
+        );
+      }
+      for (const doc of ownerSnap.docs) {
+        if (doc.id === connectionId) {
+          continue;
+        }
+        if (connectionOwnsHandle(doc.data(), input.handle)) {
+          throw new AppError(
+            409,
+            'HANDLE_IN_USE',
+            `Handle "@${input.handle}" is already used by one of your agent connections`,
+          );
+        }
+      }
+    }
+
+    const updates: Partial<Pick<AgentConnection, 'platform' | 'defaultAgentName' | 'handle'>> = {};
     if (input.platform !== undefined) {
       updates.platform = input.platform;
     }
     if (input.defaultAgentName !== undefined) {
       updates.defaultAgentName = input.defaultAgentName;
+    }
+    if (input.handle !== undefined) {
+      updates.handle = input.handle;
     }
 
     const updated = AgentConnectionSchema.parse({

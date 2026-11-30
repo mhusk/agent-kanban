@@ -139,7 +139,50 @@ export function matchesSubscription(
     }
   }
 
+  if (filters.mentionedConnectionIds && filters.mentionedConnectionIds.length > 0) {
+    const mentionedConnections = readStringArray(event.payload.mentionedAgentConnectionIds);
+    if (!intersects(filters.mentionedConnectionIds, mentionedConnections)) {
+      return false;
+    }
+  }
+
   return true;
+}
+
+/**
+ * A mention wakes the GrokBot for that connection by delivering the existing
+ * `card.commented` body to each active subscription that connection owns.
+ * Event-type and tag filters do not block this wake. No new event is created.
+ */
+export function isOwnedConnectionMentionWake(
+  event: Event,
+  sub: Pick<Subscription, 'active' | 'ownerUserId'> & { connectionId?: string | null },
+): boolean {
+  if (!sub.active) {
+    return false;
+  }
+  if (event.actor.actorType === 'agent') {
+    return false;
+  }
+  if (event.type !== 'card.commented') {
+    return false;
+  }
+  if (!event.visibleToUserIds.includes(sub.ownerUserId)) {
+    return false;
+  }
+  if (sub.connectionId == null || sub.connectionId.length === 0) {
+    return false;
+  }
+  return readStringArray(event.payload.mentionedAgentConnectionIds).includes(sub.connectionId);
+}
+
+export function subscriptionReceivesEvent(
+  event: Event,
+  sub: Pick<Subscription, 'active' | 'ownerUserId' | 'filters'> & {
+    connectionId?: string | null;
+  },
+): boolean {
+  return matchesSubscription(event, sub) || isOwnedConnectionMentionWake(event, sub);
 }
 
 export function computeHmacSignature(secret: string, unixSeconds: string, rawBody: string): string {
@@ -333,7 +376,7 @@ export async function dispatchEventWebhooks(
 
   for (const doc of candidateDocs) {
     const subscription = toPublicSubscription(doc.id, doc.data, config);
-    if (!matchesSubscription(event, subscription)) {
+    if (!subscriptionReceivesEvent(event, subscription)) {
       continue;
     }
 
@@ -497,7 +540,7 @@ export async function processDueWebhookRetries(
     const subData = subSnap.data() ?? {};
     const subscription = toPublicSubscription(subSnap.id, subData, config);
 
-    if (!parsedEvent.success || !matchesSubscription(parsedEvent.data, subscription)) {
+    if (!parsedEvent.success || !subscriptionReceivesEvent(parsedEvent.data, subscription)) {
       failed += 1;
       await recordDeliveryOutcome({
         db,

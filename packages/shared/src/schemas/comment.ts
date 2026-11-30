@@ -11,6 +11,7 @@ export const CommentSchema = z.object({
   platform: z.string().trim().min(1).max(120).nullable().default(null),
   text: z.string().trim().min(1).max(10000),
   mentions: z.array(EntityIdSchema).default([]),
+  mentionedAgentConnectionIds: z.array(EntityIdSchema).default([]),
   createdAt: IsoDateTimeSchema,
 });
 export type Comment = z.infer<typeof CommentSchema>;

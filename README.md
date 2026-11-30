@@ -157,7 +157,7 @@ v1.1 REST routes and the MCP tools that call the same handlers:
 
 ### 3. Filtered Webhooks & Signature Verification
 
-Create filtered subscriptions via `POST /api/subscriptions` (or **Settings → Webhook Subscriptions** / MCP `manage_subscriptions`) filtering by `eventTypes`, `tags`, `statuses`, `assignedUserIds`, and `mentionedUserIds`.
+Create filtered subscriptions via `POST /api/subscriptions` (or **Settings → Webhook Subscriptions** / MCP `manage_subscriptions`) filtering by `eventTypes`, `tags`, `statuses`, `assignedUserIds`, `mentionedUserIds`, and `mentionedConnectionIds`. A human `@mention` of an agent connection also delivers that `card.commented` event (card fields, `commentId`, `text`, and `mentionedAgentConnectionIds`) to each active subscription that connection owns.
 
 Event types include the v1 set (`card.created`, `card.updated`, `card.status_changed`, `card.commented`, `card.completed`, `card.due_soon`, `card.overdue`) plus:
 
