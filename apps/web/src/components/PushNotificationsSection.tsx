@@ -118,8 +118,12 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
     void sendTestPushNotification(getAccessToken)
       .then((result) => {
         void queryClient.invalidateQueries({ queryKey: PUSH_CONFIG_QUERY_KEY });
-        if (result.sent > 0) {
+        if (result.sent > 0 && result.failed === 0) {
           setStatusMessage('Test notification sent.');
+        } else if (result.sent > 0 && result.failed > 0) {
+          setErrorMessage(
+            `Delivered to ${result.sent} device(s), but ${result.failed} device(s) failed.`,
+          );
         } else {
           setErrorMessage(
             'Could not deliver the test notification. Try turning notifications off and on again.',

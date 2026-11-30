@@ -12,6 +12,7 @@ import { dispatchEventWebhooks } from '../src/services/webhookDispatcher.js';
 import {
   clearVapidHeaderCache,
   dispatchEventPush,
+  formatPushTopic,
   sendTestPush,
   type PushSendFn,
 } from '../src/services/webPush.js';
@@ -445,13 +446,16 @@ describe('Push subscriptions, unread state, recipient selection & sender (Emulat
     expect(mentionDispatch.sent).toBe(1);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]?.endpoint).toBe('https://web.push.apple.com/sub/sam-iphone');
+    const sentTag = (delivered[0]?.payload.notification as { tag?: string } | undefined)?.tag ?? '';
+    expect(sentTag).toMatch(/^mention-[a-f0-9]{16}$/);
+    expect(delivered[0]?.topic).toBe(formatPushTopic(sentTag));
     expect(delivered[0]?.payload).toEqual({
       web_push: 8030,
       notification: {
         title: 'Mentioned you',
         body: 'Book dentist appointment',
         navigate: `https://app.example.test/cards/${cardId}`,
-        tag: delivered[0]?.topic,
+        tag: sentTag,
         lang: 'en',
       },
       app_badge: 1,

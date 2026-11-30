@@ -210,6 +210,7 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 
 **Push troubleshooting:**
 - `BadJwtToken` from APNs: confirm `VAPID_SUBJECT` is a non-localhost `mailto:` or `https:` URL.
+- `BadWebPushTopic` from APNs: APNs requires RFC 8030 `Topic` values to be valid URL-safe base64 (`length % 4 !== 1`, max 32 chars); `formatPushTopic` hashes logical tags into a 24-char `base64url` token so collapse headers never fail validation.
 - `201` accepted by APNs with nothing shown on iPhone: ensure the Home Screen copy was added with **Open as Web App** on from the exact `PUBLIC_APP_ORIGIN`, or attach Safari's **Develop** Web Inspector from macOS to inspect the Home Screen web app.
 - Rotating `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` invalidates existing subscriptions (`VapidPkHashMismatch`); signed-in devices resync on launch or via **Turn off** → **Enable notifications**.
 

@@ -63,6 +63,20 @@ export interface PushSendResult {
   body?: string;
 }
 
+/**
+ * Encodes an arbitrary notification collapse tag into a deterministic 24-char
+ * URL-safe base64 token (18 bytes) accepted by APNs as an RFC 8030 Topic header.
+ * Apple rejects Topic values with `length % 4 === 1` (`BadWebPushTopic`).
+ */
+export function formatPushTopic(tag: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(tag, 'utf8')
+    .digest()
+    .subarray(0, 18)
+    .toString('base64url');
+}
+
 export type PushSendFn = (
   subscription: {
     endpoint: string;
@@ -332,7 +346,7 @@ export function buildPushPlanForEvent(event: Event, publicAppOrigin: string): Pu
     .digest('hex')
     .slice(0, 16);
   const tag = `${template.tagPrefix}${shortHash}`;
-  const topic = tag.slice(0, 32);
+  const topic = formatPushTopic(tag);
   const body = typeof event.payload.title === 'string' ? event.payload.title.trim() : '';
 
   return {
@@ -715,7 +729,7 @@ export async function sendTestPush(
       body: 'Home Screen alerts are ready',
       navigate: `${origin}/`,
       tag: 'push-test',
-      topic: 'push-test',
+      topic: formatPushTopic('push-test'),
       urgency: 'normal',
     },
     subscriptionDocs: subsSnap.docs,

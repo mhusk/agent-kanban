@@ -8,6 +8,7 @@ import {
   buildPushPlanForEvent,
   buildServerDeclarativePushPayload,
   clearVapidHeaderCache,
+  formatPushTopic,
   getCachedVapidAuthorizationHeader,
   getPushConfig,
   hashPushEndpoint,
@@ -169,11 +170,15 @@ describe('Push recipient selection & declarative payload builder', () => {
       expect(plan?.urgency).toBe(c.urgency);
       expect(plan?.navigate).toBe('https://app.example.test/cards/card-123');
       expect(plan?.tag.startsWith(c.prefix)).toBe(true);
-      expect(plan?.topic).toBe(plan?.tag);
-      expect(plan?.topic.length).toBeLessThanOrEqual(32);
-      expect(plan?.topic).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(plan?.topic).toBe(formatPushTopic(plan!.tag));
+      expect(plan?.topic).toHaveLength(24);
+      expect(plan!.topic.length % 4).toBe(0);
+      expect(plan?.topic).toMatch(/^[A-Za-z0-9_-]{24}$/);
       expect(plan?.recipientUserIds).toEqual(['user-alex']);
     }
+    const testTopic = formatPushTopic('push-test');
+    expect(testTopic).toHaveLength(24);
+    expect(testTopic).toMatch(/^[A-Za-z0-9_-]{24}$/);
 
     const commentPlan = buildPushPlanForEvent(
       makeEvent({
