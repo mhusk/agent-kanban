@@ -6,10 +6,26 @@
 
 ## Goal
 
-A person can type `@handle` in a card comment and address one of their own agent connections. The comment records that connection. A webhook subscribed to `card.commented` can filter so it fires only when that agent is mentioned.
+A person types `@handle` in a card comment and addresses one of their own agent connections. Other members' agents do not resolve. The comment stores `mentionedAgentConnectionIds`. A human `card.commented` webhook includes those ids, and a subscription can filter so it fires only when that agent is mentioned.
+
+That mention wakes the one GrokBot tied to that connection. One handle is one bot. The wake does not pick a routine and does not send `X-Agent-Name` as a router. The woken bot reads the card and that comment, then takes action based on the comment.
+
+## Wake transport (not defined)
+
+How agent-kanban notifies that connection is not defined in this repo, so the wake cannot be built yet. Do not invent a protocol.
+
+What exists today is not that transport:
+
+- `agentConnections` stores an inbound API key (`keyPrefix` and a SHA-256 hash), `platform`, and `defaultAgentName`. It has no callback URL, Grok bot id, or outbound credential.
+- Outbound delivery is a webhook subscription the caller creates (`webhookUrl`, `authType`, filters). `subscriptions.connectionId` is an ownership stamp checked when the subscription is saved. `matchesSubscription` does not read it, so it is not an address for this connection's bot.
+- `bearer` deliveries are documented for GrokBot routine triggers. This wake does not pick a routine.
+- `X-Agent-Name` is an inbound attribution header on MCP and REST. This wake does not send it to choose a bot.
+
+The phases below stay as written. They are the handle, `mentionedAgentConnectionIds`, `card.commented` payload, subscription filter, Settings, and composer work. They do not notify the connection, so they are not the wake. An earlier reading of this draft treated the stored id plus that filter as the whole feature and said a mention does not call Grok. That reading is superseded. The call itself waits on a transport this repo does not define.
 
 ## Assumptions & Open Decisions
 
+- Confirmed (2026-11-29): a resolved mention wakes the one GrokBot tied to that connection (one handle, one bot). It does not pick a routine and does not send `X-Agent-Name` as a router. The woken bot reads the card and that comment, then takes action based on the comment. The transport for that wake is not defined; see Wake transport. No phase below implements the call.
 - Confirmed: keep the existing `card.commented` event. Add the mentioned connection ids to the comment and to that event's payload. Add an optional subscription filter. Do not add `card.agent_mentioned`.
 - Confirmed: each connection gets its own handle, using the same `HandleSchema` as household users (`a-z`, `0-9`, `_`, `-`, max 32, stored lowercase).
 - Confirmed: a comment resolves agent handles only against connections owned by the comment's `ownerUserId`. Another household member's agents are not suggested and do not resolve.
