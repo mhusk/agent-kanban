@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CardSchema, type Card } from '@agent-kanban/shared';
 import {
   bucketForDayOffset,
+  buildFollowUpPresets,
   buildUpcomingTimeline,
   calendarDayKey,
   countSnoozedCards,
@@ -123,6 +124,53 @@ describe('schedule timezone buckets', () => {
       formatScheduleCadence({ type: 'interval_after_completion', every: 30, unit: 'days' }),
     ).toBe('Every 30 days after completion');
     expect(formatScheduleCadence(null)).toBeNull();
+  });
+
+  it('sets Next Monday to the following Monday at 9:00 and buckets a follow-up in Next 7 Days', () => {
+    const now = new Date('2026-05-29T16:00:00.000Z');
+    const monday = buildFollowUpPresets(now).find((preset) => preset.id === 'monday');
+    expect(monday?.label).toBe('Next Monday');
+    const mondayDate = new Date(monday?.followUpAt ?? '');
+    expect(mondayDate.getDay()).toBe(1);
+    expect(mondayDate.getHours()).toBe(9);
+    expect(mondayDate.getMinutes()).toBe(0);
+    expect(mondayDate.getTime()).toBeGreaterThan(now.getTime());
+
+    const followUpAt = '2026-06-01T13:00:00.000Z';
+    const blocked = card({
+      id: 'card-follow',
+      title: 'Library print',
+      status: 'blocked',
+      followUpAt,
+    });
+    const items = buildUpcomingTimeline(
+      {
+        timezone: NY,
+        recurring: [
+          {
+            card: card({
+              ...blocked,
+              deferUntil: '2026-06-01T04:00:00.000Z',
+              recurrence: { type: 'interval_after_completion', every: 30, unit: 'days' },
+            }),
+            nextOccurrences: ['2026-07-01T00:00:00.000Z'],
+            cadence: 'every 30 days',
+            effectiveLeadDays: 3,
+          },
+        ],
+        deferredCards: [],
+        followUpCards: [blocked],
+      },
+      now,
+    );
+    const followUp = items.find((item) => item.kind === 'follow_up');
+    expect(followUp?.bucket).toBe('next7');
+    expect(followUp?.wakesLabel).toBe('Follow up Mon');
+    expect(followUp?.snoozedLabel).toBeNull();
+    expect(followUp?.wakesLabel).not.toMatch(/Snoozed|Wakes/);
+    expect(items.some((item) => item.kind === 'snoozed' && item.card.id === 'card-follow')).toBe(
+      true,
+    );
   });
 
   it('maps day offsets onto the four timeline windows', () => {

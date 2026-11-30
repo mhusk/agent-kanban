@@ -14,7 +14,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | :--- | :--- | :--- |
 | [`agent-api-feedback.md`](features/agent-api-feedback.md) | In Progress | Agent create, list, and update improvements for morning-brief workflows (Trello dedupe, compact/paged responses, household-timezone date-only dues, `list_users`, `waitingOn`/`checkBackAt`; Phase 3 auto-score stopped on external-scorer rule; Phase 10 live verification pending). |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
-| [`blocked-follow-up.md`](features/blocked-follow-up.md) | Draft | Optional `followUpAt` datetime on blocked cards; `scanDueCards` returns the card to To-Do and emits `card.follow_up_due` when due. |
+| [`blocked-follow-up.md`](features/blocked-follow-up.md) | In Progress | Optional `followUpAt` datetime on blocked cards; `scanDueCards` returns the card to To-Do and emits `card.follow_up_due` when due. |
 | [`card-detail-inline-edit.md`](features/card-detail-inline-edit.md) | Draft | Click-to-edit Card Detail title and description (`Cmd/Ctrl+Return` saves, `Esc`/click-outside discards), per-section metadata saves, and keyboard comment submit. |
 | [`markdown-description.md`](features/markdown-description.md) | Draft | Render markdown in Card Detail description with paste formatting, `Cmd/Ctrl+B`, `* ` bullets, and a desktop focus toolbar while storing raw markdown. |
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |

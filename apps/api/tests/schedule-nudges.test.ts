@@ -36,6 +36,7 @@ interface SchedulePayload {
   horizonDays: number;
   recurring: ScheduleEntry[];
   deferredCards: Card[];
+  followUpCards?: Card[];
 }
 
 interface SnapshotPayload {
@@ -605,5 +606,65 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
     expect(rescoreActivity).toHaveLength(2);
     expect(rescoreActivity.some((entry) => entry.actorType === 'human')).toBe(true);
     expect(rescoreActivity.some((entry) => entry.actorType === 'agent')).toBe(true);
+  });
+
+  it('lists blocked follow-ups, including cards that are also recurring or snoozed', async () => {
+    const early = '2026-06-01T13:00:00.000Z';
+    const later = '2026-06-08T13:00:00.000Z';
+    const plain = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Plain blocked follow-up',
+        status: 'blocked',
+        followUpAt: later,
+      },
+    });
+    const recurring = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Recurring blocked follow-up',
+        status: 'blocked',
+        followUpAt: early,
+        recurrence: {
+          type: 'interval_after_completion',
+          every: 14,
+          unit: 'days',
+          timezone: 'UTC',
+        },
+      },
+    });
+    const snoozed = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Snoozed blocked follow-up',
+        status: 'blocked',
+        followUpAt: early,
+        deferUntil: '2027-01-01T15:00:00.000Z',
+      },
+    });
+    expect(plain.status).toBe(201);
+    expect(recurring.status).toBe(201);
+    expect(snoozed.status).toBe(201);
+
+    const schedule = await apiRequest<SchedulePayload>('/api/cards/recurring', {
+      token: alexToken,
+    });
+    expect(schedule.status).toBe(200);
+    const followUps = schedule.data.followUpCards ?? [];
+    const ids = followUps.map((card) => card.id);
+    expect(ids).toContain(plain.data.card.id);
+    expect(ids).toContain(recurring.data.card.id);
+    expect(ids).toContain(snoozed.data.card.id);
+    const recurringIndex = ids.indexOf(recurring.data.card.id);
+    const plainIndex = ids.indexOf(plain.data.card.id);
+    expect(recurringIndex).toBeGreaterThanOrEqual(0);
+    expect(plainIndex).toBeGreaterThan(recurringIndex);
+    expect(schedule.data.recurring.some((entry) => entry.card.id === recurring.data.card.id)).toBe(
+      true,
+    );
+    expect(schedule.data.deferredCards.some((card) => card.id === snoozed.data.card.id)).toBe(true);
   });
 });

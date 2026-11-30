@@ -73,6 +73,7 @@ const TRACKED_CARD_DIFF_FIELDS = [
   'recurrence',
   'pinned',
   'deferUntil',
+  'followUpAt',
   'waitingOn',
   'checkBackAt',
   'archived',
@@ -104,6 +105,32 @@ export function nextMonotonicIso(previousIso: string, now: Date): string {
     return new Date(prevMs + 1).toISOString();
   }
   return now.toISOString();
+}
+
+export const FOLLOW_UP_BLOCKED_ONLY_MESSAGE = 'A follow-up can only be set on a blocked card.';
+
+/**
+ * A follow-up datetime is stored only on a non-archived blocked card.
+ * An omitted value clears the date when the result cannot keep one.
+ * An explicit datetime on any other result is a 400.
+ */
+export function resolveFollowUpAt(input: {
+  status: CardStatus;
+  archived: boolean;
+  followUpAt: string | null | undefined;
+  existingFollowUpAt: string | null;
+}): string | null {
+  const storesFollowUp = input.status === 'blocked' && !input.archived;
+  if (typeof input.followUpAt === 'string') {
+    if (!storesFollowUp) {
+      throw new AppError(400, 'VALIDATION_ERROR', FOLLOW_UP_BLOCKED_ONLY_MESSAGE);
+    }
+    return input.followUpAt;
+  }
+  if (input.followUpAt === null || !storesFollowUp) {
+    return null;
+  }
+  return input.existingFollowUpAt;
 }
 
 export function normalizeDueWrite(
@@ -243,6 +270,7 @@ export function toCompactCard(card: Card | PublicCard): CompactCard {
     pinned: card.pinned,
     waitingOn: card.waitingOn,
     checkBackAt: card.checkBackAt,
+    followUpAt: card.followUpAt,
     tags: card.tags,
     assignedUserIds: card.assignedUserIds,
     trelloShortLink: card.trelloShortLink,
@@ -568,6 +596,12 @@ export async function createCardHandler(
       const normalizedDue = normalizeDueWrite(input.due, input.dueHasTime);
       const tz = options.householdTimezone ?? getConfig().householdTimezone;
       const checkBackAt = resolveCheckBackAtIso(input.checkBackAt, tz);
+      const followUpAt = resolveFollowUpAt({
+        status: input.status,
+        archived: false,
+        followUpAt: input.followUpAt,
+        existingFollowUpAt: null,
+      });
 
       const card = CardSchema.parse({
         id: cardId,
@@ -586,6 +620,7 @@ export async function createCardHandler(
         recurrence: input.recurrence,
         pinned: input.pinned,
         deferUntil: input.deferUntil,
+        followUpAt,
         waitingOn: input.waitingOn,
         checkBackAt,
         checkBackNotifiedAt: null,
@@ -984,6 +1019,13 @@ export async function updateCardHandler(
         : existing.links;
 
     const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+    const archived = input.archived !== undefined ? input.archived : existing.archived;
+    const followUpAt = resolveFollowUpAt({
+      status,
+      archived,
+      followUpAt: input.followUpAt,
+      existingFollowUpAt: existing.followUpAt,
+    });
     const waitingOn = input.waitingOn !== undefined ? input.waitingOn : existing.waitingOn;
     const checkBackAt =
       input.checkBackAt !== undefined
@@ -1010,10 +1052,11 @@ export async function updateCardHandler(
       recurrence: input.recurrence !== undefined ? input.recurrence : existing.recurrence,
       pinned: input.pinned !== undefined ? input.pinned : existing.pinned,
       deferUntil: input.deferUntil !== undefined ? input.deferUntil : existing.deferUntil,
+      followUpAt,
       waitingOn,
       checkBackAt,
       checkBackNotifiedAt: checkBackChanged ? null : existing.checkBackNotifiedAt,
-      archived: input.archived !== undefined ? input.archived : existing.archived,
+      archived,
       links,
       trelloUrl,
       trelloShortLink,
@@ -1091,16 +1134,23 @@ export async function changeCardStatusHandler(
 
     const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
     const statusChanged = input.status !== existing.status;
+    const followUpAt = resolveFollowUpAt({
+      status: input.status,
+      archived: existing.archived,
+      followUpAt: undefined,
+      existingFollowUpAt: existing.followUpAt,
+    });
 
     const nextCard = CardSchema.parse({
       ...existing,
       status: input.status,
+      followUpAt,
       enteredStatusAt: statusChanged ? nowIso : existing.enteredStatusAt,
       lastTouchedAt: nowIso,
       updatedAt: nowIso,
     });
 
-    const diff = computeFieldDiff(existing, nextCard, ['status']);
+    const diff = computeFieldDiff(existing, nextCard, ['status', 'followUpAt']);
     const activity = buildActivityEntry({
       cardId: nextCard.id,
       visibleToUserIds: nextCard.visibleToUserIds,
@@ -1160,17 +1210,29 @@ export async function archiveCardHandler(
 
     const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
     const archiving = input.archived === true;
+    const followUpAt = resolveFollowUpAt({
+      status: existing.status,
+      archived: input.archived,
+      followUpAt: undefined,
+      existingFollowUpAt: existing.followUpAt,
+    });
 
     const nextCard = CardSchema.parse({
       ...existing,
       archived: input.archived,
       pinned: archiving ? false : existing.pinned,
       deferUntil: archiving ? null : existing.deferUntil,
+      followUpAt,
       lastTouchedAt: nowIso,
       updatedAt: nowIso,
     });
 
-    const diff = computeFieldDiff(existing, nextCard, ['archived', 'pinned', 'deferUntil']);
+    const diff = computeFieldDiff(existing, nextCard, [
+      'archived',
+      'pinned',
+      'deferUntil',
+      'followUpAt',
+    ]);
     const activity = buildActivityEntry({
       cardId: nextCard.id,
       visibleToUserIds: nextCard.visibleToUserIds,
@@ -1236,11 +1298,18 @@ export async function completeCardHandler(
     const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
 
     if (existing.recurrence === null) {
+      const followUpAt = resolveFollowUpAt({
+        status: 'done',
+        archived: existing.archived,
+        followUpAt: undefined,
+        existingFollowUpAt: existing.followUpAt,
+      });
       const nextCard = CardSchema.parse({
         ...existing,
         status: 'done',
         pinned: false,
         deferUntil: null,
+        followUpAt,
         lastCompletedAt: nowIso,
         enteredStatusAt: existing.status !== 'done' ? nowIso : existing.enteredStatusAt,
         lastTouchedAt: nowIso,
@@ -1251,6 +1320,7 @@ export async function completeCardHandler(
         'status',
         'pinned',
         'deferUntil',
+        'followUpAt',
         'lastCompletedAt',
       ]);
       const activity = buildActivityEntry({
@@ -1319,6 +1389,12 @@ export async function completeCardHandler(
       })),
     }));
 
+    const followUpAt = resolveFollowUpAt({
+      status: 'todo',
+      archived: existing.archived,
+      followUpAt: undefined,
+      existingFollowUpAt: existing.followUpAt,
+    });
     const nextCard = CardSchema.parse({
       ...existing,
       status: 'todo',
@@ -1328,6 +1404,7 @@ export async function completeCardHandler(
       priorityReason: null,
       pinned: false,
       deferUntil,
+      followUpAt,
       lastCompletedAt: nowIso,
       dueSoonNotifiedAt: null,
       overdueNotifiedAt: null,
@@ -1344,6 +1421,7 @@ export async function completeCardHandler(
       'checklists',
       'pinned',
       'deferUntil',
+      'followUpAt',
       'lastCompletedAt',
     ]);
     // Always record completed due -> next due on recurring completions even if unchanged.
@@ -1627,6 +1705,7 @@ export interface RecurringScheduleResult {
   horizonDays: number;
   recurring: RecurringScheduleEntry[];
   deferredCards: PublicCard[];
+  followUpCards: PublicCard[];
 }
 
 export async function listRecurringCardsHandler(
@@ -1651,9 +1730,13 @@ export async function listRecurringCardsHandler(
 
   const recurring: RecurringScheduleEntry[] = [];
   const deferredCards: PublicCard[] = [];
+  const followUpCards: PublicCard[] = [];
 
   for (const doc of snap.docs) {
     const card = parseStoredCard(doc.id, doc.data());
+    if (card.status === 'blocked' && card.followUpAt !== null) {
+      followUpCards.push(toPublicCard(card));
+    }
     if (card.recurrence !== null) {
       const nextOccurrences = projectOccurrencesWithinHorizon(
         card.recurrence,
@@ -1695,6 +1778,13 @@ export async function listRecurringCardsHandler(
     }
     return a.id.localeCompare(b.id);
   });
+  followUpCards.sort((a, b) => {
+    const diff = Date.parse(a.followUpAt ?? '') - Date.parse(b.followUpAt ?? '');
+    if (diff !== 0) {
+      return diff;
+    }
+    return a.id.localeCompare(b.id);
+  });
 
   return {
     generatedAt: now.toISOString(),
@@ -1702,6 +1792,7 @@ export async function listRecurringCardsHandler(
     horizonDays: query.horizonDays,
     recurring,
     deferredCards,
+    followUpCards,
   };
 }
 

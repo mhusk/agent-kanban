@@ -1,12 +1,91 @@
-import type { User } from '@agent-kanban/shared';
+import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { Card, User } from '@agent-kanban/shared';
 import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
 import { CardRow, cardRowSelection } from '../components/CardRow.js';
 import { FilterBar } from '../components/FilterBar.js';
 import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
 import { useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
-import { useFilteredCards } from '../hooks/useFilteredCards.js';
+import { invalidateCardsAndTags, useFilteredCards } from '../hooks/useFilteredCards.js';
+import { updateCardFollowUpAt } from '../lib/api.js';
+import { useAppAuth } from '../lib/auth.js';
+import { buildFollowUpPresets, formatFollowUpLabel } from '../lib/scheduleUi.js';
 
 const ACTIVE_STATUSES = ['doing', 'blocked'] as const;
+
+function BlockedFollowUpControl({ card }: { card: Card }) {
+  const { getAccessToken } = useAppAuth();
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const presets = buildFollowUpPresets(new Date());
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  const apply = async (followUpAt: string | null) => {
+    setPending(true);
+    setError(null);
+    try {
+      await updateCardFollowUpAt(getAccessToken, card.id, followUpAt, card.updatedAt);
+      await invalidateCardsAndTags(queryClient);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update the follow-up.');
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <div
+      className="mt-3 space-y-2"
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      {card.followUpAt ? (
+        <span className="inline-flex items-center rounded-md bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">
+          {formatFollowUpLabel(card.followUpAt, timeZone, new Date())}
+        </span>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {presets.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            disabled={pending}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void apply(preset.followUpAt);
+            }}
+            className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+          >
+            {preset.label}
+          </button>
+        ))}
+        {card.followUpAt ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void apply(null);
+            }}
+            className="min-h-11 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+          >
+            {pending ? 'Saving…' : 'Clear'}
+          </button>
+        ) : null}
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-rose-700">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 export function ActivePage({ user }: { user: User }) {
   const {
@@ -151,6 +230,7 @@ export function ActivePage({ user }: { user: User }) {
                     card={card}
                     usersById={usersById}
                     selection={cardRowSelection(selection, card.id)}
+                    extra={<BlockedFollowUpControl card={card} />}
                   />
                 ))}
               </ul>

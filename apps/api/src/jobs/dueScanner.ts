@@ -10,6 +10,7 @@ import {
 import { getConfig } from '../config.js';
 import { AppError } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
 
 const SYSTEM_EVENT_AUTH = {
@@ -26,6 +27,7 @@ export interface DueScannerResult {
   dueSoonEmitted: number;
   overdueEmitted: number;
   unsnoozedEmitted: number;
+  followUpsReleased: number;
   checkBackDueEmitted: number;
 }
 
@@ -155,6 +157,82 @@ async function wakeDeferredCard(params: {
 }
 
 /**
+ * Moves an elapsed blocked follow-up to To-Do once and emits `card.follow_up_due`.
+ * A card that is no longer blocked, or whose follow-up is still ahead, is left alone.
+ */
+async function releaseFollowUpCard(params: {
+  db: Firestore;
+  cardId: string;
+  nowIso: string;
+}): Promise<boolean> {
+  const cardRef = params.db.collection('cards').doc(params.cardId);
+
+  return params.db.runTransaction(async (tx) => {
+    const snap = await tx.get(cardRef);
+    if (!snap.exists) {
+      return false;
+    }
+
+    const latest = parseStoredCard(snap.id, snap.data() ?? {});
+    if (
+      latest.archived ||
+      latest.status !== 'blocked' ||
+      latest.followUpAt === null ||
+      Date.parse(latest.followUpAt) > Date.parse(params.nowIso)
+    ) {
+      return false;
+    }
+
+    const previousFollowUpAt = latest.followUpAt;
+    const updatedCard: Card = {
+      ...latest,
+      status: 'todo',
+      followUpAt: null,
+      enteredStatusAt: params.nowIso,
+      lastTouchedAt: params.nowIso,
+      updatedAt: params.nowIso,
+    };
+    const diff = {
+      status: { from: latest.status, to: updatedCard.status },
+      followUpAt: { from: previousFollowUpAt, to: null },
+    };
+
+    tx.update(cardRef, {
+      status: 'todo',
+      followUpAt: null,
+      enteredStatusAt: params.nowIso,
+      lastTouchedAt: params.nowIso,
+      updatedAt: params.nowIso,
+    });
+    writeActivityInTransaction(
+      tx,
+      params.db,
+      buildActivityEntry({
+        cardId: updatedCard.id,
+        visibleToUserIds: updatedCard.visibleToUserIds,
+        auth: SYSTEM_EVENT_AUTH,
+        action: 'card.status_changed',
+        diff,
+        createdAt: params.nowIso,
+      }),
+    );
+    writeEventInTransaction(tx, params.db, {
+      type: 'card.follow_up_due',
+      card: updatedCard,
+      auth: SYSTEM_EVENT_AUTH,
+      payload: {
+        previousFollowUpAt,
+        fromStatus: 'blocked',
+        toStatus: 'todo',
+      },
+      createdAt: params.nowIso,
+    });
+
+    return true;
+  });
+}
+
+/**
  * Emits `card.check_back_due` once per `checkBackAt` value when the check-back time
  * has arrived, without modifying the card's status.
  */
@@ -206,7 +284,8 @@ async function emitCheckBackDueOnce(params: {
 }
 
 /**
- * Wakes elapsed snoozes, then scans open non-archived cards with a `due` value.
+ * Wakes elapsed snoozes, releases elapsed blocked follow-ups, then scans open
+ * non-archived cards with a `due` value.
  * Emits `card.due_soon` (within 2 days) and `card.overdue` (past due) at most once
  * per due cycle. Deferred cards skip `card.due_soon` until they wake, and still
  * emit `card.overdue` when actually overdue.
@@ -237,6 +316,26 @@ export async function runDueScanner(
     });
     if (woke) {
       unsnoozedEmitted += 1;
+    }
+  }
+
+  const followUpSnap = await db
+    .collection('cards')
+    .where('archived', '==', false)
+    .where('status', '==', 'blocked')
+    .where('followUpAt', '>', '')
+    .where('followUpAt', '<=', nowIso)
+    .get();
+
+  let followUpsReleased = 0;
+  for (const doc of followUpSnap.docs) {
+    const released = await releaseFollowUpCard({
+      db,
+      cardId: doc.id,
+      nowIso,
+    });
+    if (released) {
+      followUpsReleased += 1;
     }
   }
 
@@ -320,5 +419,12 @@ export async function runDueScanner(
     }
   }
 
-  return { scanned, dueSoonEmitted, overdueEmitted, unsnoozedEmitted, checkBackDueEmitted };
+  return {
+    scanned,
+    dueSoonEmitted,
+    overdueEmitted,
+    unsnoozedEmitted,
+    followUpsReleased,
+    checkBackDueEmitted,
+  };
 }

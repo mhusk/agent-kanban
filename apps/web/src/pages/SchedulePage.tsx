@@ -357,7 +357,9 @@ function TimelineRow({
   const whenLabel =
     item.kind === 'snoozed'
       ? `Wakes ${formatScheduleInstant(item.whenIso, timeZone, false)}`
-      : formatScheduleInstant(item.whenIso, timeZone, item.dateOnly);
+      : item.kind === 'follow_up'
+        ? `Follow up ${formatScheduleInstant(item.whenIso, timeZone, false)}`
+        : formatScheduleInstant(item.whenIso, timeZone, item.dateOnly);
   const cadenceLabel = formatScheduleCadence(item.card.recurrence);
   const selected = selection.isSelected(item.card.id);
   const highlightClass = highlighted ? 'ring-2 ring-sky-600 ring-offset-2' : '';

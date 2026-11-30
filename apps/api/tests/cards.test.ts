@@ -627,4 +627,193 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
     const seenIds = new Set(globalPage1.data.activity.map((a) => a.id));
     expect(globalPage2.data.activity.some((a) => seenIds.has(a.id))).toBe(false);
   });
+
+  it('stores followUpAt only on blocked cards and clears it when the card leaves blocked', async () => {
+    const followUpAt = '2026-06-01T13:00:00.000Z';
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Library print pickup',
+        status: 'blocked',
+        followUpAt,
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.data.card.status).toBe('blocked');
+    expect(created.data.card.followUpAt).toBe(followUpAt);
+
+    const updated = await apiRequest<{ card: Card }>(`/api/cards/${created.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { followUpAt: '2026-06-08T13:00:00.000Z' },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.data.card.followUpAt).toBe('2026-06-08T13:00:00.000Z');
+    expect(updated.data.card.status).toBe('blocked');
+
+    const rejectedCreate = await apiRequest<ApiErrorBody>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Todo with a follow-up',
+        followUpAt,
+      },
+    });
+    expect(rejectedCreate.status).toBe(400);
+    expect(rejectedCreate.data.error.message).toContain(
+      'follow-up can only be set on a blocked card',
+    );
+
+    const rejectedTogether = await apiRequest<ApiErrorBody>(`/api/cards/${created.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { status: 'todo', followUpAt },
+    });
+    expect(rejectedTogether.status).toBe(400);
+    expect(rejectedTogether.data.error.message).toContain(
+      'follow-up can only be set on a blocked card',
+    );
+    const stillBlocked = await apiRequest<{ card: Card }>(`/api/cards/${created.data.card.id}`, {
+      token: alexToken,
+    });
+    expect(stillBlocked.data.card.status).toBe('blocked');
+    expect(stillBlocked.data.card.followUpAt).toBe('2026-06-08T13:00:00.000Z');
+
+    const statusRes = await apiRequest<{ card: Card }>(
+      `/api/cards/${created.data.card.id}/status`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { status: 'todo' },
+      },
+    );
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.data.card.status).toBe('todo');
+    expect(statusRes.data.card.followUpAt).toBeNull();
+
+    const humanEvents = (
+      await db.collection('events').where('cardId', '==', created.data.card.id).get()
+    ).docs.map((doc) => doc.data());
+    expect(humanEvents.some((event) => event.type === 'card.status_changed')).toBe(true);
+    expect(humanEvents.some((event) => event.type === 'card.follow_up_due')).toBe(false);
+
+    const connRes = await apiRequest<{ apiKey: string }>('/api/agent-connections', {
+      method: 'POST',
+      token: alexToken,
+      body: { platform: 'Follow Up Bot' },
+    });
+    expect(connRes.status).toBe(201);
+
+    const agentCard = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Agent clears a blocked follow-up',
+        status: 'blocked',
+        followUpAt,
+      },
+    });
+    expect(agentCard.status).toBe(201);
+    const eventsBeforeAgent = (
+      await db.collection('events').where('cardId', '==', agentCard.data.card.id).get()
+    ).size;
+
+    const agentStatus = await apiRequest<{ card: Card }>(
+      `/api/cards/${agentCard.data.card.id}/status`,
+      {
+        method: 'POST',
+        token: connRes.data.apiKey,
+        headers: { 'X-Agent-Name': 'Follow Up Bot' },
+        body: { status: 'doing' },
+      },
+    );
+    expect(agentStatus.status).toBe(200);
+    expect(agentStatus.data.card.status).toBe('doing');
+    expect(agentStatus.data.card.followUpAt).toBeNull();
+    const eventsAfterAgent = (
+      await db.collection('events').where('cardId', '==', agentCard.data.card.id).get()
+    ).size;
+    expect(eventsAfterAgent).toBe(eventsBeforeAgent);
+    const agentActivity = await apiRequest<{ activity: Activity[] }>(
+      `/api/cards/${agentCard.data.card.id}/activity`,
+      { token: alexToken },
+    );
+    expect(agentActivity.data.activity[0]?.action).toBe('card.status_changed');
+    expect(agentActivity.data.activity[0]?.actorType).toBe('agent');
+
+    const toComplete = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Complete a blocked follow-up',
+        status: 'blocked',
+        followUpAt,
+      },
+    });
+    expect(toComplete.status).toBe(201);
+    const completed = await apiRequest<{ card: Card }>(
+      `/api/cards/${toComplete.data.card.id}/complete`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {},
+      },
+    );
+    expect(completed.status).toBe(200);
+    expect(completed.data.card.status).toBe('done');
+    expect(completed.data.card.followUpAt).toBeNull();
+
+    const recurring = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Recurring blocked follow-up',
+        status: 'blocked',
+        followUpAt,
+        recurrence: {
+          type: 'interval_after_completion',
+          every: 7,
+          unit: 'days',
+          timezone: 'UTC',
+        },
+      },
+    });
+    expect(recurring.status).toBe(201);
+    const reset = await apiRequest<{ card: Card; recurringReset: boolean }>(
+      `/api/cards/${recurring.data.card.id}/complete`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {},
+      },
+    );
+    expect(reset.status).toBe(200);
+    expect(reset.data.recurringReset).toBe(true);
+    expect(reset.data.card.status).toBe('todo');
+    expect(reset.data.card.followUpAt).toBeNull();
+
+    const toArchive = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Archive a blocked follow-up',
+        status: 'blocked',
+        followUpAt,
+      },
+    });
+    expect(toArchive.status).toBe(201);
+    const archived = await apiRequest<{ card: Card }>(
+      `/api/cards/${toArchive.data.card.id}/archive`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { archived: true },
+      },
+    );
+    expect(archived.status).toBe(200);
+    expect(archived.data.card.archived).toBe(true);
+    expect(archived.data.card.followUpAt).toBeNull();
+  });
 });

@@ -530,4 +530,128 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
       });
     }
   });
+
+  it('releases an elapsed blocked follow-up to todo once and leaves a card moved to doing alone', async () => {
+    const scanNow = new Date('2026-11-20T15:00:00.000Z');
+    const passed = '2026-11-20T14:00:00.000Z';
+
+    const elapsed = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Library print follow-up elapsed',
+        status: 'blocked',
+        followUpAt: passed,
+        priorityScore: 42,
+        priorityReason: 'Still waiting on the print desk',
+        pinned: true,
+        due: '2026-12-01T00:00:00.000Z',
+        dueHasTime: false,
+        deferUntil: '2026-12-15T12:00:00.000Z',
+      },
+    });
+    expect(elapsed.status).toBe(201);
+
+    const future = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Follow-up still ahead',
+        status: 'blocked',
+        followUpAt: '2026-11-21T15:00:00.000Z',
+        priorityScore: 11,
+      },
+    });
+    expect(future.status).toBe(201);
+
+    const moved = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Follow-up moved to doing',
+        status: 'blocked',
+        followUpAt: passed,
+        priorityScore: 17,
+        priorityReason: 'Moved before the scan',
+      },
+    });
+    expect(moved.status).toBe(201);
+    const doing = await apiRequest<{ card: Card }>(`/api/cards/${moved.data.card.id}/status`, {
+      method: 'POST',
+      token: alexToken,
+      body: { status: 'doing' },
+    });
+    expect(doing.status).toBe(200);
+    expect(doing.data.card.followUpAt).toBeNull();
+
+    const first = await runDueScanner(scanNow, 'America/New_York', { db });
+    expect(first.followUpsReleased).toBe(1);
+
+    const released = await db.collection('cards').doc(elapsed.data.card.id).get();
+    expect(released.data()?.status).toBe('todo');
+    expect(released.data()?.followUpAt).toBeNull();
+    expect(released.data()?.priorityScore).toBe(42);
+    expect(released.data()?.priorityReason).toBe('Still waiting on the print desk');
+    expect(released.data()?.pinned).toBe(true);
+    expect(released.data()?.due).toBe('2026-12-01T00:00:00.000Z');
+    expect(released.data()?.deferUntil).toBe('2026-12-15T12:00:00.000Z');
+    expect(released.data()?.enteredStatusAt).toBe(scanNow.toISOString());
+    expect(released.data()?.lastTouchedAt).toBe(scanNow.toISOString());
+    expect(released.data()?.updatedAt).toBe(scanNow.toISOString());
+
+    const releasedEvents = (
+      await db.collection('events').where('cardId', '==', elapsed.data.card.id).get()
+    ).docs
+      .map((doc) => doc.data() as Event)
+      .filter(
+        (event) => event.type === 'card.follow_up_due' || event.type === 'card.status_changed',
+      );
+    expect(releasedEvents).toHaveLength(1);
+    expect(releasedEvents[0]!.type).toBe('card.follow_up_due');
+    expect(releasedEvents[0]!.actor.actorType).toBe('system');
+    expect(releasedEvents[0]!.payload.previousFollowUpAt).toBe(passed);
+    expect(releasedEvents[0]!.payload.fromStatus).toBe('blocked');
+    expect(releasedEvents[0]!.payload.toStatus).toBe('todo');
+
+    const activity = await db
+      .collection('activity')
+      .where('cardId', '==', elapsed.data.card.id)
+      .where('action', '==', 'card.status_changed')
+      .get();
+    const systemRows = activity.docs
+      .map((doc) => doc.data())
+      .filter((row) => row.actorType === 'system');
+    expect(systemRows).toHaveLength(1);
+    expect(systemRows[0]!.diff.status).toEqual({ from: 'blocked', to: 'todo' });
+    expect(systemRows[0]!.diff.followUpAt).toEqual({ from: passed, to: null });
+
+    const stillAhead = await db.collection('cards').doc(future.data.card.id).get();
+    expect(stillAhead.data()?.status).toBe('blocked');
+    expect(stillAhead.data()?.followUpAt).toBe('2026-11-21T15:00:00.000Z');
+    expect(stillAhead.data()?.priorityScore).toBe(11);
+
+    const second = await runDueScanner(scanNow, 'America/New_York', { db });
+    expect(second.followUpsReleased).toBe(0);
+    const followUpEvents = (
+      await db
+        .collection('events')
+        .where('cardId', '==', elapsed.data.card.id)
+        .where('type', '==', 'card.follow_up_due')
+        .get()
+    ).size;
+    expect(followUpEvents).toBe(1);
+
+    const doingAfter = await db.collection('cards').doc(moved.data.card.id).get();
+    expect(doingAfter.data()?.status).toBe('doing');
+    expect(doingAfter.data()?.followUpAt).toBeNull();
+    expect(doingAfter.data()?.priorityScore).toBe(17);
+    const doingFollowUps = (
+      await db
+        .collection('events')
+        .where('cardId', '==', moved.data.card.id)
+        .where('type', '==', 'card.follow_up_due')
+        .get()
+    ).size;
+    expect(doingFollowUps).toBe(0);
+  });
 });

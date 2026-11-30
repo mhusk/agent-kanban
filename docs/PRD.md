@@ -113,7 +113,7 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, push/email no
 ### Agent Events & Webhooks
 
 - **Trigger Policy:** Events publish **only on human actions** (all household users treated equally) and **scheduled time checks** (`card.due_soon`, `card.overdue`). Agent-initiated writes do **not** emit webhooks, preventing loops.
-- **Event Types:** `card.created` (triggers mid-day AI scoring), `card.updated`, `card.status_changed`, `card.commented` (includes `mentions[]`), `card.completed`, `card.due_soon` (default 2 days in `HOUSEHOLD_TIMEZONE`), `card.overdue` (fires once when past due, or configurable daily).
+- **Event Types:** `card.created` (triggers mid-day AI scoring), `card.updated`, `card.status_changed`, `card.commented` (includes `mentions[]`), `card.completed`, `card.due_soon` (default 2 days in `HOUSEHOLD_TIMEZONE`), `card.overdue` (fires once when past due, or configurable daily), `card.follow_up_due` (`scanDueCards` releases an elapsed blocked follow-up to `todo`).
 - **Subscriptions (User-Owned):** Managed via API/MCP (listed in UI). Each subscription specifies:
   - `ownerUserId`, `webhookUrl` (HTTPS only)
   - `authType`: `standard_webhooks` (Standard Webhooks `whsec_` signing for Grok/standard receivers), `bearer` (for routine/bearer-authenticated triggers), or `hmac` (signed body + timestamp for custom harnesses)
@@ -206,6 +206,8 @@ Building on the v1 foundation (`M0`–`M4`), v1.1 removes daily friction for hum
   - On recurring card completion (`autoDefer !== false`), automatically compute `deferUntil` using explicit `leadDays` or a cadence smart default (`0` days for daily / `< 7` days, `1` day before for weekly / `7–13` days, `3` days before for monthly / `>= 14` days).
   - Hide cards with `deferUntil > now` from the default `To-Do` view and separate them into `deferredCards[]` in `workspaceSnapshot`. The 15-minute `scanDueCards` cron clears elapsed `deferUntil` timestamps and emits `card.unsnoozed` so agents score cards right as they resurface.
   - Add a 5th `Schedule` (`/schedule`) tab with two modes: **Upcoming** (grouped into *Due / Active Now*, *Next 7 Days*, *Next 30 Days*, and *Later*, including snoozed cards and projected recurring occurrences) and **All Recurring** (master cadence list with `lastCompletedAt`, next due, wake-up date, and quick actions). Both modes show the same cadence sentences as the card editor (for example `Every Sunday at 5:00 AM`). The API `cadence` field remains the raw rule. On the desktop board, Schedule opens in that same panel as a dialog instead of replacing the board.
+- **Blocked follow-up (`followUpAt`):**
+  - One `followUpAt` datetime on a blocked card, separate from `due` and `deferUntil`. `scanDueCards` releases an elapsed follow-up to `todo`, clears the date, and emits `card.follow_up_due`.
 - **Human Priority Nudges (BYOA-Respecting):**
   - Keep agents as sole owners of numeric `priorityScore` (`0–100`). Humans steer priority via `pinned: boolean` (sorts pinned cards at the top of `To-Do`, survives nightly `bulk_update_priorities`, auto-clears on completion/archive) and **Request AI Rescore** (`POST /api/cards/:id/rescore`, clearing score/reason and emitting `card.rescore_requested`).
 - **Multi-Select & Hardened Bulk Safety:**

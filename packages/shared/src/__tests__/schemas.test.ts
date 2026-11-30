@@ -441,6 +441,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(legacy.tags).toEqual(['Groceries', 'Home']);
     expect(legacy.pinned).toBe(false);
     expect(legacy.deferUntil).toBeNull();
+    expect(legacy.followUpAt).toBeNull();
     expect(legacy.lastCompletedAt).toBeNull();
     expect(legacy.recurrence).toEqual({
       type: 'interval_after_completion',
@@ -540,6 +541,39 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
       ifUpdatedAt: NOW,
       note: 'Please rescore',
     });
+  });
+
+  it('lets a blocked card carry followUpAt and defaults an omitted value to null', () => {
+    const omitted = CardSchema.parse(validCard);
+    expect(omitted.followUpAt).toBeNull();
+
+    const blocked = CardSchema.parse({
+      ...validCard,
+      status: 'blocked',
+      followUpAt: '2026-06-01T13:00:00.000Z',
+    });
+    expect(blocked.status).toBe('blocked');
+    expect(blocked.followUpAt).toBe('2026-06-01T13:00:00.000Z');
+
+    const created = CreateCardInputSchema.parse({
+      title: 'Library print pickup',
+      status: 'blocked',
+      followUpAt: '2026-06-01T13:00:00.000Z',
+    });
+    expect(created.followUpAt).toBe('2026-06-01T13:00:00.000Z');
+    expect(CreateCardInputSchema.parse({ title: 'Plain task' }).followUpAt).toBeNull();
+
+    const updated = UpdateCardInputSchema.parse({
+      followUpAt: '2026-06-08T13:00:00.000Z',
+    });
+    expect(updated.followUpAt).toBe('2026-06-08T13:00:00.000Z');
+    expect(UpdateCardInputSchema.parse({ title: 'Rename only' })).not.toHaveProperty('followUpAt');
+    expect(UpdateCardInputSchema.parse({ followUpAt: null }).followUpAt).toBeNull();
+
+    const bulk = BulkCardUpdateSchema.parse({
+      updates: [{ cardId: 'card_01', followUpAt: '2026-06-01T13:00:00.000Z' }],
+    });
+    expect(bulk.updates[0]?.followUpAt).toBe('2026-06-01T13:00:00.000Z');
   });
 });
 
@@ -816,12 +850,14 @@ describe('Agent connection, Subscription & Event schemas', () => {
       'card.overdue',
       'card.unsnoozed',
       'card.check_back_due',
+      'card.follow_up_due',
       'card.rescore_requested',
       'cards.bulk_updated',
     ]) {
       expect(EventTypeSchema.parse(evtType)).toBe(evtType);
     }
     expect(EventTypeSchema.safeParse('card.snoozed').success).toBe(false);
+    expect(EventTypeSchema.parse('card.follow_up_due')).toBe('card.follow_up_due');
     expect(
       EventSchema.safeParse({
         id: 'evt_missing',

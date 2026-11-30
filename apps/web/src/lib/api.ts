@@ -358,6 +358,7 @@ export interface RecurringSchedule {
   horizonDays: number;
   recurring: RecurringScheduleEntry[];
   deferredCards: Card[];
+  followUpCards: Card[];
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -387,7 +388,8 @@ export async function fetchRecurringSchedule(
     typeof record.timezone !== 'string' ||
     typeof record.horizonDays !== 'number' ||
     !Array.isArray(record.recurring) ||
-    !Array.isArray(record.deferredCards)
+    !Array.isArray(record.deferredCards) ||
+    !Array.isArray(record.followUpCards)
   ) {
     throw new ApiError(
       500,
@@ -431,6 +433,7 @@ export async function fetchRecurringSchedule(
     horizonDays: record.horizonDays,
     recurring,
     deferredCards: CardSchema.array().parse(record.deferredCards),
+    followUpCards: CardSchema.array().parse(record.followUpCards),
   };
 }
 
@@ -442,6 +445,18 @@ export async function updateCardPinned(
 ): Promise<Card> {
   return updateCard(getAccessToken, cardId, {
     pinned,
+    ...(ifUpdatedAt !== undefined ? { ifUpdatedAt } : {}),
+  });
+}
+
+export async function updateCardFollowUpAt(
+  getAccessToken: AccessTokenProvider,
+  cardId: string,
+  followUpAt: string | null,
+  ifUpdatedAt?: string,
+): Promise<Card> {
+  return updateCard(getAccessToken, cardId, {
+    followUpAt,
     ...(ifUpdatedAt !== undefined ? { ifUpdatedAt } : {}),
   });
 }
