@@ -21,7 +21,7 @@ Paying ~$120/yr for Trello Standard (2 users) comes with an API that is awkward 
 
 ### Non-Goals
 
-Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, push/email notifications, built-in LLM orchestration, or Trello feature parity.
+Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, email notifications, built-in LLM orchestration, or Trello feature parity.
 
 ---
 
@@ -58,7 +58,7 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, push/email no
 | :--- | :--- |
 | **MVP (v1)** | Monorepo + GitHub Actions CI/CD; WorkOS AuthKit login + household user allowlist; unified card pool with fixed states (`todo`, `doing`, `blocked`, `done`), tags, `assignedUserIds` / `awareUserIds`; `priorityScore` (`0–100`) + `priorityReason` with bulk priority update; optional due dates (`dueFirm`, `dueHasTime`); comments with `@mentions`; checklists with toggling; in-place recurring card resets; link attachments + real file uploads (photos/PDFs, 10 MB limit) via GCS signed URLs; full-text token search (titles, descriptions, checklists); activity log with `lastTouchedAt` and `enteredStatusAt`; REST API + MCP server over shared handlers; user-owned agent connections (MCP OAuth + API keys); filtered webhooks (`Bearer` or `HMAC`) + 30-day polling fallback; minimal mobile-friendly PWA (Top 5 `To-Do` default view, tag/person filters). |
 | **Later** | One-time Trello import; mobile drag-and-drop; comment search; per-person priority scores (if shared-card ranking conflicts arise); household-wide auto-visibility tags; additional UI polish. |
-| **Out of Scope** | Native mobile apps; push/email notifications; multi-board/custom-list hierarchies; hard WIP caps; built-in LLM calls; multi-tenant SaaS / billing. |
+| **Out of Scope** | Native mobile apps; email notifications; multi-board/custom-list hierarchies; hard WIP caps; built-in LLM calls; multi-tenant SaaS / billing. |
 
 ---
 
@@ -221,6 +221,10 @@ Building on the v1 foundation (`M0`–`M4`), v1.1 removes daily friction for hum
   - Provide a desktop-only view menu beside the wordmark (hotkey `b` toggles Board and Mobile, persisted in `localStorage`). The options are Board, Mobile, and disabled List and Calendar items marked coming soon. Mobile is the phone layout. The menu defaults to Board at `>= 1024px` and stays hidden below that width.
   - Render 4 fixed status columns (**To-Do** with a crisp visual divider after Pinned + Top 5 and collapsible rest, **Doing**, **Blocked**, and **Done** with an archived toggle) plus an optional toggleable **Snoozed** column in a full-width `overflow-x-auto` layout (`w-80` independently scrollable columns).
   - Support cross-column drag-and-drop (multi-select aware; dropping onto `Done` runs recurring-safe `complete`/`bulk/complete`; dragging out of `Snoozed` wakes the card; dropping onto `Snoozed` opens Snooze presets; no fake within-column reordering), inline `+ Add a card` column composers (defaulting "Share with household" ON + active tag filter, plus `"More options…"` -> `QuickAddModal`), a slide-over Card Detail drawer preserving board scroll/filters, and 2D keyboard navigation (`ArrowLeft`/`ArrowRight` across columns, `[` / `]` or `Shift+ArrowLeft`/`Shift+ArrowRight` to move cards across columns).
+- **Home Screen Web Push & Icon Badges:**
+  - Declarative Web Push (`web_push: 8030`) with a custom Workbox `injectManifest` service worker fallback for iPhone Home Screen PWAs (as well as desktop and Android browsers).
+  - Narrow 6-event scope: `card.due_soon`, `card.overdue`, `card.unsnoozed`, `card.follow_up_due`, and `card.check_back_due` deliver to `assignedUserIds ∩ visibleToUserIds` (aware-only viewers stay silent), and human `card.commented` `@mentions` deliver to `payload.mentions ∩ visibleToUserIds` excluding the author. Payloads show a short label title plus the card title (keeping comment text off the lock screen).
+  - Shared per-user `unreadCount` icon badge (`app_badge`) resets via `POST /api/push/ack` and `clearAppBadge()` whenever any granted client becomes visible. Agent writes remain completely silent, and email notifications stay out of scope.
 
 ### v1.1 rollout
 

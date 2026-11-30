@@ -326,8 +326,8 @@ Emulators and Playwright do not prove APNs or iOS Home Screen badges. Complete t
 
 **Changes:**
 
-- [ ] Update `docs/DEPLOYMENT_SETUP.md` with `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `PUBLIC_APP_ORIGIN`, and the phone check. Update `docs/PRD.md` so push is in scope for this Home Screen behavior and email stays out of scope.
-- [ ] Add a short Home Screen notifications section to `README.md`: install, open from the icon, enable in Settings, badge clears on open, agent actions do not notify.
+- [x] Update `docs/DEPLOYMENT_SETUP.md` with `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `PUBLIC_APP_ORIGIN`, and the phone check. Update `docs/PRD.md` so push is in scope for this Home Screen behavior and email stays out of scope.
+- [x] Add a short Home Screen notifications section to `README.md`: install, open from the icon, enable in Settings, badge clears on open, agent actions do not notify.
 - [ ] Deploy the Phase 4 frontend and run the `[HUMAN]` iPhone smoke check over the deployed HTTPS origin: Add to Home Screen, open the icon, Settings, Enable. Confirm the test notification and a badge of 1. Open the app and confirm the badge clears. Force a mention or use the test button again after ack and confirm the count is 1 rather than climbing from a stale value. Turn notifications off in iOS Settings, reopen, and confirm the server subscription is gone (Enable path or a log that DELETE ran).
 - [ ] Mark the completed boxes in this file and set **Status** to `Complete`.
 

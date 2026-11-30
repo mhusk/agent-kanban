@@ -93,6 +93,7 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
    - Add `"email"` and `"email_verified"` to your WorkOS JWT Template so `/api/me` can match allowlisted household accounts on first sign-in.
 3. **Environment Variables & Secrets:**
    - Generate a 32-byte key (`openssl rand -base64 32`) and save it in Google Secret Manager as `WEBHOOK_ENCRYPTION_KEY`.
+   - _(Optional — for Home Screen web push)_ Generate a VAPID key pair (`npx web-push generate-vapid-keys`), save the private key in Google Secret Manager as `VAPID_PRIVATE_KEY`, and add `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, and `PUBLIC_APP_ORIGIN` to GitHub Actions Secrets.
    - Configure GitHub Actions Secrets (`FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT`, `VITE_WORKOS_CLIENT_ID`, `WORKOS_JWKS_URL`, `WORKOS_ISSUER`, `HOUSEHOLD_TIMEZONE`, optional `AUTO_ARCHIVE_DAYS`, optional `BACKUP_BUCKET`).
 4. **Bootstrap Initial Users:**
    ```bash
@@ -214,6 +215,14 @@ Shortcuts are ignored while typing in a field, except `Cmd+K` / `Ctrl+K`. `b`, `
 | `l`                                  | Tags                                          |
 | `d`                                  | Due date                                      |
 | `h`                                  | Snooze                                        |
+
+---
+
+## Home Screen Notifications (iPhone & Desktop)
+
+- **Install on iPhone:** Open your deployed URL in Safari, tap **Share → Add to Home Screen** (leave **Open as Web App** turned on), and launch **Agent Kanban** from the Home Screen icon.
+- **Enable:** Open **Settings → Notifications** and tap **Enable notifications** to subscribe and receive an immediate test alert.
+- **Alerts & Badges:** Alerts fire for due soon, overdue, unsnoozed, blocked follow-up, check-back due, and human `@mentions` (never for AI agent writes). The Home Screen icon badge displays your shared unread count and clears automatically when you open or focus the app.
 
 ---
 

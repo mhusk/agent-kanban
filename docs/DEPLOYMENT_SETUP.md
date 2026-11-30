@@ -41,13 +41,13 @@ This guide captures the manual provisioning steps and real-world gotchas for dep
    - `Artifact Registry Administrator` (`roles/artifactregistry.admin`)
    - `Cloud Build Editor` (`roles/cloudbuild.builds.editor`)
    - `Service Usage Consumer` (`roles/serviceusage.serviceUsageConsumer`)
-   - `Secret Manager Admin` (`roles/secretmanager.admin`) *(allows CI `firebase deploy` to grant functions access to `WEBHOOK_ENCRYPTION_KEY`)*
+   - `Secret Manager Admin` (`roles/secretmanager.admin`) *(allows CI `firebase deploy` to grant functions access to `WEBHOOK_ENCRYPTION_KEY` and `VAPID_PRIVATE_KEY`)*
    - `Cloud Scheduler Admin` (`roles/cloudscheduler.admin`) *(required to create/update scheduled v2 functions: `retryWebhooks`, `scanDueCards`, `dailyMaintenance`)*
    - `Security Reviewer` (`roles/iam.securityReviewer`) *(recommended — allows CI `firebase deploy` to verify project IAM bindings without granting IAM write access)*
 6. Generate a JSON key, store it **outside** the repository while configuring GitHub Secrets and bootstrapping users, and delete the local file once finished.
 7. Grant the Cloud Functions v2 runtime identity (your project's default Compute Engine service account) these roles in IAM:
    - `Service Account Token Creator` (`roles/iam.serviceAccountTokenCreator`) — required for `getSignedUrl()` to sign GCS upload/download URLs on attachment endpoints.
-   - `Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`) on `WEBHOOK_ENCRYPTION_KEY`.
+   - `Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`) on `WEBHOOK_ENCRYPTION_KEY` and `VAPID_PRIVATE_KEY`.
    - `Eventarc Event Receiver` (`roles/eventarc.eventReceiver`) — required for the Firestore trigger `onEventCreated`.
    - `Cloud Run Invoker` (`roles/run.invoker`) — required for Eventarc and Cloud Scheduler to invoke 2nd Gen functions.
 8. Verify Google-managed service agents (check **Include Google-provided role grants** at the top of **IAM & Admin → IAM**, or click **Grant access**):
@@ -150,6 +150,7 @@ Moves session storage from `localStorage` to an HttpOnly cookie, so an XSS bug c
 1. **Google Secret Manager:**
    - Generate a 32-byte key: `openssl rand -base64 32`
    - Create secret `WEBHOOK_ENCRYPTION_KEY` in GCP Secret Manager with that value.
+   - *(Optional — required for Home Screen web push)* Generate a VAPID key pair (`npx web-push generate-vapid-keys`) and create secret `VAPID_PRIVATE_KEY` in GCP Secret Manager with the private key.
 2. **GitHub Actions Secrets** (**Settings → Secrets and variables → Actions**):
 
 | Secret Name | Purpose |
@@ -163,6 +164,9 @@ Moves session storage from `localStorage` to an HttpOnly cookie, so an XSS bug c
 | `HOUSEHOLD_TIMEZONE` | Valid IANA timezone (e.g., `America/New_York`, `UTC`) |
 | `AUTO_ARCHIVE_DAYS` *(optional)* | Days before completed non-recurring cards auto-archive (defaults to `30`) |
 | `BACKUP_BUCKET` *(optional)* | GCS bucket URI (`gs://...`) for scheduled Firestore backups (used in M3.4) |
+| `VAPID_PUBLIC_KEY` *(optional — required for Home Screen push)* | URL-safe base64 VAPID public key matching `VAPID_PRIVATE_KEY` |
+| `VAPID_SUBJECT` *(optional — required for Home Screen push)* | Non-localhost `mailto:` or `https:` contact URI (e.g., `mailto:push@example.test`) |
+| `PUBLIC_APP_ORIGIN` *(optional — required for Home Screen push)* | Absolute HTTPS origin with no trailing slash matching the installed Home Screen app URL (e.g., `https://<FIREBASE_PROJECT_ID>.web.app`) |
 
 **Session persistence (choose one, otherwise sign-in is lost on every reload in production):**
 - *Recommended:* custom WorkOS auth domain + `VITE_WORKOS_API_HOSTNAME` secret (needs a domain you own for both the app and `auth.` subdomain).
@@ -195,6 +199,19 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 1. Trigger **Actions → Deploy → Run workflow** on `main` and confirm both `Verify before deploy` and `Deploy to Firebase` pass.
 2. Open `https://<FIREBASE_PROJECT_ID>.web.app`, sign in with an allowlisted household email, and confirm your profile loads from `/api/me`.
 3. *(Recommended)* Verify an unallowlisted email receives `403` and sees the **"Household access required"** screen.
+
+### Home Screen Push Verification (iPhone)
+
+1. Confirm `GET /api/push/config` (signed in) returns `{ configured: true, publicKey: "..." }`.
+2. On an iPhone over `PUBLIC_APP_ORIGIN` (`https://<FIREBASE_PROJECT_ID>.web.app`): **Share → Add to Home Screen** (leave **Open as Web App** on), open the app from the Home Screen icon, sign in, and go to **Settings → Notifications → Enable notifications**.
+3. Confirm the automatic test notification arrives and the Home Screen icon badge displays `1`.
+4. Reopen the Home Screen app and confirm the icon badge clears (`POST /api/push/ack`). Tap **Send test notification** (or trigger an `@mention`) and confirm the badge shows `1` again.
+5. Turn off notifications for the Home Screen web app in **iOS Settings**, reopen the app, and confirm the Settings section updates to **Blocked** and deletes the stale server subscription.
+
+**Push troubleshooting:**
+- `BadJwtToken` from APNs: confirm `VAPID_SUBJECT` is a non-localhost `mailto:` or `https:` URL.
+- `201` accepted by APNs with nothing shown on iPhone: ensure the Home Screen copy was added with **Open as Web App** on from the exact `PUBLIC_APP_ORIGIN`, or attach Safari's **Develop** Web Inspector from macOS to inspect the Home Screen web app.
+- Rotating `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` invalidates existing subscriptions (`VapidPkHashMismatch`); signed-in devices resync on launch or via **Turn off** → **Enable notifications**.
 
 ---
 
