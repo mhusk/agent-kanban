@@ -16,7 +16,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`card-detail-inline-edit.md`](features/card-detail-inline-edit.md) | Draft | Click-to-edit Card Detail title and description (`Cmd/Ctrl+Return` saves, `Esc`/click-outside discards), per-section metadata saves, and keyboard comment submit. |
 | [`markdown-description.md`](features/markdown-description.md) | Draft | Render markdown in Card Detail description with paste formatting, `Cmd/Ctrl+B`, `* ` bullets, and a desktop focus toolbar while storing raw markdown. |
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
-| [`ios-home-screen-push.md`](features/ios-home-screen-push.md) | Draft | Home Screen web push notifications and unread-count icon badge for due, overdue, unsnooze, and `@mention` alerts. |
+| [`ios-home-screen-push.md`](features/ios-home-screen-push.md) | Draft | Home Screen web push notifications and unread-count icon badge for due, overdue, unsnooze, follow-up, check-back, and @mention alerts. |
 | [`card-drag-reordering.md`](features/card-drag-reordering.md) | Draft | Animated desktop Kanban drag-and-drop (`@dnd-kit` lifted hover preview and live card-parting), persisted manual `sortOrder` in To-Do, Doing, and Blocked, and `Shift+↑/↓` keyboard reordering. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 
