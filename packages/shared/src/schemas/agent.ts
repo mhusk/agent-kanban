@@ -4,6 +4,7 @@ import { CardStatusSchema } from './card.js';
 import {
   DevWebhookUrlSchema,
   EntityIdSchema,
+  HandleSchema,
   HttpsUrlSchema,
   IsoDateTimeSchema,
   NormalizedTagsSchema,
@@ -17,11 +18,31 @@ const DefaultAgentNameInputSchema = z
   .union([z.string().trim().max(120), z.null()])
   .transform((val) => (val === null || val.length === 0 ? null : val));
 
+/** Empty string and `@` clear the handle. Stored handles use `HandleSchema` and are lowercase. */
+export const OptionalHandleInputSchema = z.union([z.string(), z.null()]).transform((value, ctx) => {
+  if (value === null) {
+    return null;
+  }
+  const stripped = value.trim().replace(/^@/, '').toLowerCase();
+  if (stripped.length === 0) {
+    return null;
+  }
+  const parsed = HandleSchema.safeParse(stripped);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      ctx.addIssue(issue);
+    }
+    return z.NEVER;
+  }
+  return parsed.data;
+});
+
 export const AgentConnectionSchema = z.object({
   id: EntityIdSchema,
   ownerUserId: EntityIdSchema,
   platform: z.string().trim().min(1).max(100),
   defaultAgentName: z.string().trim().min(1).max(120).nullable().default(null),
+  handle: HandleSchema.nullable().default(null),
   authType: AgentAuthTypeSchema,
   keyPrefix: z.string().trim().min(1).max(32).nullable(),
   revoked: z.boolean().default(false),
@@ -33,6 +54,7 @@ export type AgentConnection = z.infer<typeof AgentConnectionSchema>;
 export const CreateAgentConnectionSchema = z.object({
   platform: z.string().trim().min(1).max(100),
   defaultAgentName: DefaultAgentNameInputSchema.optional(),
+  handle: OptionalHandleInputSchema.optional(),
 });
 export type CreateAgentConnection = z.infer<typeof CreateAgentConnectionSchema>;
 
@@ -40,10 +62,14 @@ export const UpdateAgentConnectionSchema = z
   .object({
     platform: z.string().trim().min(1).max(100).optional(),
     defaultAgentName: DefaultAgentNameInputSchema.optional(),
+    handle: OptionalHandleInputSchema.optional(),
   })
   .refine(
-    (data) => data.platform !== undefined || data.defaultAgentName !== undefined,
-    'At least one field (platform or defaultAgentName) must be provided',
+    (data) =>
+      data.platform !== undefined ||
+      data.defaultAgentName !== undefined ||
+      data.handle !== undefined,
+    'At least one field (platform, defaultAgentName, or handle) must be provided',
   );
 export type UpdateAgentConnection = z.infer<typeof UpdateAgentConnectionSchema>;
 
@@ -81,6 +107,7 @@ export const SubscriptionFiltersSchema = z.object({
   statuses: z.array(CardStatusSchema).optional(),
   assignedUserIds: z.array(EntityIdSchema).optional(),
   mentionedUserIds: z.array(EntityIdSchema).optional(),
+  mentionedConnectionIds: z.array(EntityIdSchema).optional(),
 });
 export type SubscriptionFilters = z.infer<typeof SubscriptionFiltersSchema>;
 

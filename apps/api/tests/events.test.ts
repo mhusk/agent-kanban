@@ -258,6 +258,7 @@ describe('Domain event pipeline, agent loop suppression & GET /api/events pollin
     expect(allSamEvents.some((e) => e.cardId === privateId)).toBe(false);
     const commentedEvt = allSamEvents.find((e) => e.type === 'card.commented');
     expect(commentedEvt?.payload.mentions).toEqual(['user-sam']);
+    expect(commentedEvt?.payload.mentionedAgentConnectionIds).toEqual([]);
 
     // Polling again with final cursor returns [] and preserves cursor
     const page4 = await apiRequest<{

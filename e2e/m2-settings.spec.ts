@@ -55,7 +55,7 @@ test.describe('M2.3 PWA Settings: Household Roster & Agent Connection API Keys',
     await expect(page.getByText('Sam Rivera')).toBeVisible();
     await page.getByLabel('Display name').fill('Taylor Rivera');
     await page.getByLabel('Email').fill('taylor@example.test');
-    await page.getByLabel('Handle').fill('taylor');
+    await page.getByLabel('Handle', { exact: true }).fill('taylor');
     await page.getByRole('button', { name: 'Add member' }).click();
     await expect(page.getByText('Added Taylor Rivera (@taylor).')).toBeVisible();
     await expect(page.getByText('taylor@example.test')).toBeVisible();

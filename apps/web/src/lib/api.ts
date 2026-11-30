@@ -923,7 +923,7 @@ export async function fetchAgentConnections(
 
 export async function createAgentConnection(
   getAccessToken: AccessTokenProvider,
-  payload: { platform: string; defaultAgentName?: string | null },
+  payload: { platform: string; defaultAgentName?: string | null; handle?: string | null },
 ): Promise<{ connection: AgentConnection; apiKey: string }> {
   const data = await apiRequest<{ connection: unknown; apiKey: string }>('/api/agent-connections', {
     method: 'POST',
@@ -932,6 +932,7 @@ export async function createAgentConnection(
       ...(payload.defaultAgentName !== undefined
         ? { defaultAgentName: payload.defaultAgentName }
         : {}),
+      ...(payload.handle !== undefined ? { handle: payload.handle } : {}),
     },
     getAccessToken,
   });
@@ -944,7 +945,7 @@ export async function createAgentConnection(
 export async function updateAgentConnection(
   getAccessToken: AccessTokenProvider,
   connectionId: string,
-  payload: { platform?: string; defaultAgentName?: string | null },
+  payload: { platform?: string; defaultAgentName?: string | null; handle?: string | null },
 ): Promise<AgentConnection> {
   const data = await apiRequest<{ connection: unknown }>(
     `/api/agent-connections/${encodeURIComponent(connectionId)}`,

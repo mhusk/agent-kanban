@@ -7,6 +7,7 @@ import {
   type User,
 } from '@agent-kanban/shared';
 import type { AppConfig } from '../config.js';
+import { assertUserHandleNotUsedByAgent } from '../handlers/agentConnections.js';
 import { listUsersHandler, parseStoredUser } from '../handlers/users.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
@@ -96,6 +97,8 @@ export function createUsersRouter(configOverride?: AppConfig): Router {
               `A household user with handle "@${input.handle}" already exists`,
             );
           }
+
+          await assertUserHandleNotUsedByAgent(db, input.handle);
 
           const userId = `user-${crypto.randomUUID()}`;
           const newUser: User = UserSchema.parse({

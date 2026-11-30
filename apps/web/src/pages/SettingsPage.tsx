@@ -126,11 +126,13 @@ export function SettingsPage({ user }: { user: User }) {
   // Create & edit agent connections
   const [platformName, setPlatformName] = useState('');
   const [defaultAgentName, setDefaultAgentName] = useState('');
+  const [connectionHandle, setConnectionHandle] = useState('');
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [editingConnection, setEditingConnection] = useState<{
     id: string;
     platform: string;
     defaultAgentName: string;
+    handle: string;
   } | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     id: string;
@@ -152,6 +154,9 @@ export function SettingsPage({ user }: { user: User }) {
   const [webhookSecret, setWebhookSecret] = useState('');
   const [webhookTagsInput, setWebhookTagsInput] = useState('');
   const [selectedEventTypes, setSelectedEventTypes] = useState<EventType[]>(['card.created']);
+  const [selectedMentionedConnectionIds, setSelectedMentionedConnectionIds] = useState<string[]>(
+    [],
+  );
   const [webhookError, setWebhookError] = useState<string | null>(null);
   const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
   const [tagAction, setTagAction] = useState<
@@ -199,11 +204,15 @@ export function SettingsPage({ user }: { user: User }) {
   });
 
   const createConnectionMutation = useMutation({
-    mutationFn: (payload: { platform: string; defaultAgentName: string | null }) =>
-      createAgentConnection(getAccessToken, payload),
+    mutationFn: (payload: {
+      platform: string;
+      defaultAgentName: string | null;
+      handle: string | null;
+    }) => createAgentConnection(getAccessToken, payload),
     onSuccess: (result) => {
       setPlatformName('');
       setDefaultAgentName('');
+      setConnectionHandle('');
       setConnectionError(null);
       setCopied(false);
       setRevealedKeyInfo({
@@ -218,10 +227,16 @@ export function SettingsPage({ user }: { user: User }) {
   });
 
   const updateConnectionMutation = useMutation({
-    mutationFn: (payload: { id: string; platform: string; defaultAgentName: string | null }) =>
+    mutationFn: (payload: {
+      id: string;
+      platform: string;
+      defaultAgentName: string | null;
+      handle: string | null;
+    }) =>
       updateAgentConnection(getAccessToken, payload.id, {
         platform: payload.platform,
         defaultAgentName: payload.defaultAgentName,
+        handle: payload.handle,
       }),
     onSuccess: () => {
       setEditingConnection(null);
@@ -271,6 +286,7 @@ export function SettingsPage({ user }: { user: User }) {
       secret: string;
       tags: string[];
       eventTypes: EventType[];
+      mentionedConnectionIds: string[];
     }) =>
       createSubscription(getAccessToken, {
         webhookUrl: payload.webhookUrl,
@@ -279,6 +295,9 @@ export function SettingsPage({ user }: { user: User }) {
         filters: {
           eventTypes: payload.eventTypes,
           ...(payload.tags.length > 0 ? { tags: payload.tags } : {}),
+          ...(payload.mentionedConnectionIds.length > 0
+            ? { mentionedConnectionIds: payload.mentionedConnectionIds }
+            : {}),
         },
         active: true,
       }),
@@ -288,6 +307,7 @@ export function SettingsPage({ user }: { user: User }) {
       setWebhookTagsInput('');
       setWebhookAuthType('hmac');
       setSelectedEventTypes(['card.created']);
+      setSelectedMentionedConnectionIds([]);
       setWebhookError(null);
       setShowWebhookForm(false);
       void queryClient.invalidateQueries({ queryKey: ['subscriptions', user.id] });
@@ -384,16 +404,26 @@ export function SettingsPage({ user }: { user: User }) {
       return;
     }
     const trimmedAgentName = defaultAgentName.trim();
+    const trimmedHandle = connectionHandle.trim();
     setConnectionError(null);
     createConnectionMutation.mutate({
       platform: trimmedPlatform,
       defaultAgentName: trimmedAgentName.length > 0 ? trimmedAgentName : null,
+      handle: trimmedHandle.length > 0 ? trimmedHandle : null,
     });
   };
 
   const handleToggleEventType = (eventType: EventType) => {
     setSelectedEventTypes((prev) =>
       prev.includes(eventType) ? prev.filter((item) => item !== eventType) : [...prev, eventType],
+    );
+  };
+
+  const handleToggleMentionedConnection = (connectionId: string) => {
+    setSelectedMentionedConnectionIds((prev) =>
+      prev.includes(connectionId)
+        ? prev.filter((item) => item !== connectionId)
+        : [...prev, connectionId],
     );
   };
 
@@ -408,12 +438,16 @@ export function SettingsPage({ user }: { user: User }) {
       .map((tag) => tag.trim())
       .filter((tag) => tag.length > 0);
     setWebhookError(null);
+    const mentionFilter = selectedEventTypes.includes('card.commented')
+      ? selectedMentionedConnectionIds
+      : [];
     createSubscriptionMutation.mutate({
       webhookUrl: webhookUrl.trim(),
       authType: webhookAuthType,
       secret: webhookSecret,
       tags,
       eventTypes: selectedEventTypes,
+      mentionedConnectionIds: mentionFilter,
     });
   };
 
@@ -786,10 +820,7 @@ export function SettingsPage({ user }: { user: User }) {
           </p>
         ) : null}
 
-        <form
-          onSubmit={handleCreateConnection}
-          className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]"
-        >
+        <form onSubmit={handleCreateConnection} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <input
             type="text"
             aria-label="Platform name"
@@ -806,6 +837,18 @@ export function SettingsPage({ user }: { user: User }) {
             placeholder="Default agent name (optional, e.g., Chief of Staff)"
             value={defaultAgentName}
             onChange={(event) => setDefaultAgentName(event.target.value)}
+            className="min-h-11 min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base sm:text-sm"
+          />
+          <input
+            type="text"
+            aria-label="Agent handle"
+            maxLength={32}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="Handle (optional, e.g. grok)"
+            value={connectionHandle}
+            onChange={(event) => setConnectionHandle(event.target.value)}
             className="min-h-11 min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base sm:text-sm"
           />
           <button
@@ -856,11 +899,13 @@ export function SettingsPage({ user }: { user: User }) {
                           return;
                         }
                         const trimmedAgent = editingConnection.defaultAgentName.trim();
+                        const trimmedHandle = editingConnection.handle.trim();
                         setConnectionError(null);
                         updateConnectionMutation.mutate({
                           id: conn.id,
                           platform: trimmedPlatform,
                           defaultAgentName: trimmedAgent.length > 0 ? trimmedAgent : null,
+                          handle: trimmedHandle.length > 0 ? trimmedHandle : null,
                         });
                       }}
                       onKeyDown={(event) => {
@@ -917,6 +962,31 @@ export function SettingsPage({ user }: { user: User }) {
                             className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base sm:text-sm"
                           />
                         </div>
+                        <div>
+                          <label
+                            htmlFor={`edit-agent-handle-${conn.id}`}
+                            className="block text-xs font-medium text-slate-700"
+                          >
+                            Handle (optional)
+                          </label>
+                          <input
+                            id={`edit-agent-handle-${conn.id}`}
+                            type="text"
+                            maxLength={32}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            disabled={updateConnectionMutation.isPending}
+                            placeholder="e.g. grok"
+                            value={editingConnection.handle}
+                            onChange={(event) =>
+                              setEditingConnection((prev) =>
+                                prev ? { ...prev, handle: event.target.value } : prev,
+                              )
+                            }
+                            className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base sm:text-sm"
+                          />
+                        </div>
                       </div>
 
                       <p className="text-xs break-words text-slate-600">
@@ -960,6 +1030,11 @@ export function SettingsPage({ user }: { user: User }) {
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <p className="font-semibold text-slate-900">{conn.platform}</p>
+                          {conn.handle ? (
+                            <p className="mt-0.5 text-xs text-slate-700">
+                              <span className="font-medium">@{conn.handle}</span>
+                            </p>
+                          ) : null}
                           {conn.defaultAgentName ? (
                             <p className="mt-0.5 text-xs break-words text-slate-700">
                               Default agent:{' '}
@@ -1039,6 +1114,7 @@ export function SettingsPage({ user }: { user: User }) {
                                     id: conn.id,
                                     platform: conn.platform,
                                     defaultAgentName: conn.defaultAgentName ?? '',
+                                    handle: conn.handle ?? '',
                                   });
                                 }}
                                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 hover:bg-slate-100"
@@ -1273,6 +1349,50 @@ export function SettingsPage({ user }: { user: User }) {
               />
             </div>
 
+            {selectedEventTypes.includes('card.commented') ? (
+              <fieldset className="space-y-1.5">
+                <legend className="text-xs font-medium text-slate-700">
+                  Only when these agents are mentioned
+                </legend>
+                <p className="text-xs text-slate-600">
+                  Other selected event types will not be delivered while this filter is set.
+                </p>
+                {connections.filter((connection) => !connection.revoked).length === 0 ? (
+                  <p className="text-xs text-slate-500">No active agent connections to filter.</p>
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    {connections
+                      .filter((connection) => !connection.revoked)
+                      .map((connection) => {
+                        const checkboxId = `mention-connection-${connection.id}`;
+                        const label = connection.handle
+                          ? `@${connection.handle}`
+                          : connection.platform;
+                        return (
+                          <label
+                            key={connection.id}
+                            htmlFor={checkboxId}
+                            className="inline-flex min-h-10 items-center gap-2 text-xs text-slate-800"
+                          >
+                            <input
+                              id={checkboxId}
+                              type="checkbox"
+                              checked={selectedMentionedConnectionIds.includes(connection.id)}
+                              onChange={() => handleToggleMentionedConnection(connection.id)}
+                              className="h-4 w-4 accent-sky-700"
+                            />
+                            <span>
+                              {label}
+                              {connection.handle ? ` · ${connection.platform}` : ''}
+                            </span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                )}
+              </fieldset>
+            ) : null}
+
             <div className="flex justify-end pt-1">
               <button
                 type="submit"
@@ -1385,6 +1505,22 @@ export function SettingsPage({ user }: { user: User }) {
                         status: {status}
                       </span>
                     ))}
+                    {sub.filters.mentionedConnectionIds?.map((connectionId) => {
+                      const mentioned = connections.find(
+                        (connection) => connection.id === connectionId,
+                      );
+                      const label = mentioned?.handle
+                        ? `@${mentioned.handle}`
+                        : (mentioned?.platform ?? connectionId);
+                      return (
+                        <span
+                          key={`agent-${connectionId}`}
+                          className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-900"
+                        >
+                          {label}
+                        </span>
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">

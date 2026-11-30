@@ -1,7 +1,7 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Activity, Card, Comment } from '@agent-kanban/shared';
+import type { Activity, AgentConnection, Card, Comment, Event } from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -443,5 +443,83 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
     });
     expect(reopened.status).toBe(200);
     expect(reopened.data.card.status).toBe('todo');
+  });
+
+  it('stores owner agent mentions on the comment and the human card.commented event', async () => {
+    const alexConn = await apiRequest<{ connection: AgentConnection; apiKey: string }>(
+      '/api/agent-connections',
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { platform: 'Grok', handle: 'grok' },
+      },
+    );
+    expect(alexConn.status).toBe(201);
+    const samConn = await apiRequest<{ connection: AgentConnection; apiKey: string }>(
+      '/api/agent-connections',
+      {
+        method: 'POST',
+        token: samToken,
+        body: { platform: 'Relay', handle: 'sam-bot' },
+      },
+    );
+    expect(samConn.status).toBe(201);
+
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Mention an agent', awareUserIds: ['user-sam'] },
+    });
+    expect(created.status).toBe(201);
+    const cardId = created.data.card.id;
+
+    const before = (await db.collection('events').get()).size;
+    const commented = await apiRequest<{ comment: Comment; card: Card }>(
+      `/api/cards/${cardId}/comments`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { text: 'Hey @sam and @grok, not @sam-bot or @nobody' },
+      },
+    );
+    expect(commented.status).toBe(201);
+    expect(commented.data.comment.mentions).toEqual(['user-sam']);
+    expect(commented.data.comment.mentionedAgentConnectionIds).toEqual([
+      alexConn.data.connection.id,
+    ]);
+
+    const activityRes = await apiRequest<{ activity: Activity[] }>(
+      `/api/cards/${cardId}/activity`,
+      { token: alexToken },
+    );
+    const commentActivity = activityRes.data.activity.find(
+      (entry) => entry.action === 'card.commented',
+    );
+    const diffComment = commentActivity?.diff?.comment as
+      { to?: { mentionedAgentConnectionIds?: string[] } } | undefined;
+    expect(diffComment?.to?.mentionedAgentConnectionIds).toEqual([alexConn.data.connection.id]);
+
+    const eventsSnap = await db.collection('events').where('cardId', '==', cardId).get();
+    const commentedEvent = eventsSnap.docs
+      .map((doc) => doc.data() as Event)
+      .find((event) => event.type === 'card.commented');
+    expect(commentedEvent?.payload.mentionedAgentConnectionIds).toEqual([
+      alexConn.data.connection.id,
+    ]);
+    expect(commentedEvent?.payload.commentId).toBe(commented.data.comment.id);
+    expect(commentedEvent?.payload.text).toBe('Hey @sam and @grok, not @sam-bot or @nobody');
+    expect(commentedEvent?.payload.title).toBe('Mention an agent');
+    expect((await db.collection('events').get()).size).toBe(before + 1);
+
+    const agentComment = await apiRequest<{ comment: Comment }>(`/api/cards/${cardId}/comments`, {
+      method: 'POST',
+      token: alexConn.data.apiKey,
+      body: { text: 'Ack @grok' },
+    });
+    expect(agentComment.status).toBe(201);
+    expect(agentComment.data.comment.mentionedAgentConnectionIds).toEqual([
+      alexConn.data.connection.id,
+    ]);
+    expect((await db.collection('events').get()).size).toBe(before + 1);
   });
 });

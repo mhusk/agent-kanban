@@ -137,6 +137,14 @@ export interface BootstrapUserResult {
   user: User;
 }
 
+async function assertHandleNotUsedByAgent(db: Firestore, handle: string): Promise<void> {
+  const snap = await db.collection('agentConnections').where('handle', '==', handle).get();
+  const taken = snap.docs.some((doc) => doc.data().revoked !== true);
+  if (taken) {
+    throw new Error(`Handle "@${handle}" is already in use by an agent connection`);
+  }
+}
+
 export async function bootstrapUser(
   db: Firestore,
   args: Omit<BootstrapUserArgs, 'projectId' | 'help'>,
@@ -160,6 +168,7 @@ export async function bootstrapUser(
       if (!handleConflict.empty && handleConflict.docs[0]?.id !== existingUser.id) {
         throw new Error(`Handle "@${args.handle}" is already in use by another user`);
       }
+      await assertHandleNotUsedByAgent(db, args.handle);
     }
 
     const updatedUser = UserSchema.parse({
@@ -177,6 +186,7 @@ export async function bootstrapUser(
   if (!existingByHandle.empty) {
     throw new Error(`Handle "@${args.handle}" is already in use by another user`);
   }
+  await assertHandleNotUsedByAgent(db, args.handle);
 
   const userId = args.id ?? `user-${crypto.randomUUID()}`;
   const newUser = UserSchema.parse({

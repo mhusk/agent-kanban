@@ -619,7 +619,8 @@ export function createMcpServer(
   server.registerTool(
     'add_comment',
     {
-      description: 'Post a comment on a card (automatically resolves @handle mentions).',
+      description:
+        "Post a comment on a card. @ handles resolve to household users and to the caller's own agent connections.",
       inputSchema: {
         cardId: EntityIdSchema,
         text: z.string().trim().min(1).max(10000),

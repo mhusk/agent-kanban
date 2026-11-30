@@ -618,6 +618,17 @@ describe('Comment & Activity schemas', () => {
       createdAt: NOW,
     });
     expect(comment.mentions).toEqual(['user_sam']);
+    expect(comment.mentionedAgentConnectionIds).toEqual([]);
+
+    const legacyComment = CommentSchema.parse({
+      id: 'cmt_legacy',
+      cardId: 'card_01',
+      actorType: 'human',
+      actorId: 'user_alex',
+      text: 'Older comment',
+      createdAt: NOW,
+    });
+    expect(legacyComment.mentionedAgentConnectionIds).toEqual([]);
 
     expect(CreateCommentInputSchema.parse({ text: 'On it!' }).text).toBe('On it!');
     expect(CreateCommentInputSchema.safeParse({ text: '   ' }).success).toBe(false);
@@ -724,6 +735,7 @@ describe('Agent connection, Subscription & Event schemas', () => {
     });
     expect(connection.platform).toBe('Automation Bot');
     expect(connection.defaultAgentName).toBeNull();
+    expect(connection.handle).toBeNull();
 
     const connectionWithAgent = AgentConnectionSchema.parse({
       id: 'conn_02',
@@ -770,6 +782,15 @@ describe('Agent connection, Subscription & Event schemas', () => {
     expect(UpdateAgentConnectionSchema.parse({ defaultAgentName: null })).toEqual({
       defaultAgentName: null,
     });
+    expect(UpdateAgentConnectionSchema.parse({ handle: '  @Grok_Bot ' }).handle).toBe('grok_bot');
+    expect(UpdateAgentConnectionSchema.parse({ handle: '' })).toEqual({ handle: null });
+    expect(UpdateAgentConnectionSchema.parse({ handle: null })).toEqual({ handle: null });
+    expect(
+      CreateAgentConnectionSchema.parse({ platform: 'Automation Bot', handle: '@grok' }).handle,
+    ).toBe('grok');
+    expect(SubscriptionFiltersSchema.safeParse({ eventTypes: ['card.commented'] }).success).toBe(
+      true,
+    );
     expect(UpdateAgentConnectionSchema.safeParse({}).success).toBe(false);
     expect(UpdateAgentConnectionSchema.safeParse({ platform: '   ' }).success).toBe(false);
 
