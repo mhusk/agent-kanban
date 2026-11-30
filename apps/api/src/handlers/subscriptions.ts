@@ -60,6 +60,18 @@ function normalizeFilters(filters: SubscriptionFilters): SubscriptionFilters {
   };
 }
 
+async function assertOwnedConnection(
+  db: Firestore,
+  ownerUserId: string,
+  connectionId: string,
+): Promise<void> {
+  const connSnap = await db.collection('agentConnections').doc(connectionId).get();
+  const connData = connSnap.exists ? (connSnap.data() ?? {}) : null;
+  if (!connData || connData.ownerUserId !== ownerUserId) {
+    throw new AppError(404, 'CONNECTION_NOT_FOUND', 'Agent connection not found');
+  }
+}
+
 async function assertMentionedConnectionsOwned(
   db: Firestore,
   ownerUserId: string,
@@ -141,11 +153,7 @@ export async function createSubscriptionHandler(
   }
 
   if (connectionId !== null) {
-    const connSnap = await db.collection('agentConnections').doc(connectionId).get();
-    const connData = connSnap.exists ? (connSnap.data() ?? {}) : null;
-    if (!connData || connData.ownerUserId !== auth.ownerUserId) {
-      throw new AppError(404, 'CONNECTION_NOT_FOUND', 'Agent connection not found');
-    }
+    await assertOwnedConnection(db, auth.ownerUserId, connectionId);
   }
 
   await assertMentionedConnectionsOwned(db, auth.ownerUserId, input.filters.mentionedConnectionIds);
@@ -205,6 +213,9 @@ export async function updateSubscriptionHandler(
     }
 
     const existing = toPublicSubscription(snap.id, data, config);
+    if (input.connectionId !== undefined && input.connectionId !== null) {
+      await assertOwnedConnection(db, auth.ownerUserId, input.connectionId);
+    }
     if (input.filters !== undefined) {
       await assertMentionedConnectionsOwned(
         db,
@@ -218,6 +229,7 @@ export async function updateSubscriptionHandler(
 
     const nextSubscription = publicSchema.parse({
       ...existing,
+      connectionId: input.connectionId !== undefined ? input.connectionId : existing.connectionId,
       webhookUrl: input.webhookUrl ?? existing.webhookUrl,
       authType: input.authType ?? existing.authType,
       filters: input.filters !== undefined ? normalizeFilters(input.filters) : existing.filters,

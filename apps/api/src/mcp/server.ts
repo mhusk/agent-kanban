@@ -752,7 +752,8 @@ export function createMcpServer(
   server.registerTool(
     'manage_subscriptions',
     {
-      description: 'List, create, update, or delete filtered webhook subscriptions.',
+      description:
+        'List, create, update, or delete filtered webhook subscriptions. `connectionId` sets the agent connection that owns the subscription. A mention wake still delivers `card.commented` to that active subscription.',
       inputSchema: {
         action: z.enum(['list', 'create', 'update', 'delete']),
         subscriptionId: EntityIdSchema.optional(),

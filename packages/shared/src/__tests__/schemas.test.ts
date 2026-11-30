@@ -936,6 +936,15 @@ describe('Agent connection, Subscription & Event schemas', () => {
       }).success,
     ).toBe(false);
 
+    expect(UpdateSubscriptionSchema.parse({ connectionId: 'conn_01' })).toEqual({
+      connectionId: 'conn_01',
+    });
+    expect(UpdateSubscriptionSchema.parse({ connectionId: null })).toEqual({
+      connectionId: null,
+    });
+    expect(UpdateSubscriptionSchema.parse({ active: false }).connectionId).toBeUndefined();
+    expect(UpdateSubscriptionSchema.safeParse({ connectionId: '' }).success).toBe(false);
+
     expect(
       UpdateSubscriptionSchema.safeParse({
         webhookUrl: 'http://hooks.example.test/hook',

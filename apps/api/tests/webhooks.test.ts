@@ -667,4 +667,77 @@ describe('Filtered webhook subscriptions, AES-GCM encryption, signed delivery & 
       ),
     ).toBe(false);
   });
+
+  it('persists connectionId on an existing card.created subscription without a new URL or event', async () => {
+    const conn = await apiRequest<{ connection: AgentConnection; apiKey: string }>(
+      '/api/agent-connections',
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { platform: 'Cursor', defaultAgentName: 'Grok Bot', handle: 'grokbot' },
+      },
+    );
+    expect(conn.status).toBe(201);
+
+    const created = await apiRequest<{ subscription: Subscription }>('/api/subscriptions', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        webhookUrl: `${receiverBaseUrl}/owner-persist`,
+        authType: 'bearer',
+        secret: 'owner-secret-test-value-123456',
+        filters: { eventTypes: ['card.created'] },
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.data.subscription.connectionId).toBeNull();
+    expect(created.data.subscription.filters.eventTypes).toEqual(['card.created']);
+
+    const patched = await apiRequest<{ subscription: Subscription }>(
+      `/api/subscriptions/${created.data.subscription.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { connectionId: conn.data.connection.id },
+      },
+    );
+    expect(patched.status).toBe(200);
+    expect(patched.data.subscription.connectionId).toBe(conn.data.connection.id);
+    expect(patched.data.subscription.webhookUrl).toBe(`${receiverBaseUrl}/owner-persist`);
+    expect(patched.data.subscription.authType).toBe('bearer');
+    expect(patched.data.subscription.filters.eventTypes).toEqual(['card.created']);
+
+    const paused = await apiRequest<{ subscription: Subscription }>(
+      `/api/subscriptions/${created.data.subscription.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { active: false },
+      },
+    );
+    expect(paused.status).toBe(200);
+    expect(paused.data.subscription.active).toBe(false);
+    expect(paused.data.subscription.connectionId).toBe(conn.data.connection.id);
+    expect(paused.data.subscription.filters.eventTypes).toEqual(['card.created']);
+
+    const missing = await apiRequest<{ error?: { code?: string } }>(
+      `/api/subscriptions/${created.data.subscription.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { connectionId: 'conn-missing' },
+      },
+    );
+    expect(missing.status).toBe(404);
+
+    const listed = await apiRequest<{ subscriptions: Subscription[] }>('/api/subscriptions', {
+      token: alexToken,
+    });
+    const stored = listed.data.subscriptions.find(
+      (item) => item.id === created.data.subscription.id,
+    );
+    expect(stored?.connectionId).toBe(conn.data.connection.id);
+    expect(stored?.active).toBe(false);
+    expect(stored?.filters.eventTypes).toEqual(['card.created']);
+  });
 });

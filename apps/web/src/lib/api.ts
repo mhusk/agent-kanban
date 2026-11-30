@@ -1006,6 +1006,7 @@ export interface CreateSubscriptionRequest {
 }
 
 export interface UpdateSubscriptionRequest {
+  connectionId?: string | null;
   webhookUrl?: string;
   authType?: WebhookAuthType;
   secret?: string;

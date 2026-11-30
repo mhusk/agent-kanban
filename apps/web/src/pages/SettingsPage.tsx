@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, RefreshCw } from 'lucide-react';
 import {
   EventTypeSchema,
+  type AgentConnection,
   type EventType,
   type Subscription,
   type User,
@@ -29,7 +30,14 @@ import { Select } from '../components/Select.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { useAppAuth } from '../lib/auth.js';
 import { formatActorLabel } from '../lib/format.js';
+import { nextSettingsEscapeAction } from '../lib/settingsEscape.js';
+import { isEditableTarget } from '../lib/shortcuts.js';
 import { TAGS_QUERY_KEY, canonicalTagName, describeTagRenameResult } from '../lib/tagPicker.js';
+import {
+  connectionOwnerLabel,
+  ownerConnectionChoices,
+  subscriptionOwnerValue,
+} from '../lib/webhookOwner.js';
 
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -89,10 +97,100 @@ function getWebhookSecretHelpText(authType: WebhookAuthType): string {
   }
 }
 
-export function SettingsPage({ user }: { user: User }) {
+function AgentConnectionOwnerChoices({
+  name,
+  connections,
+  value,
+  onChange,
+  includeConnectionId,
+}: {
+  name: string;
+  connections: readonly AgentConnection[];
+  value: string;
+  onChange: (connectionId: string) => void;
+  includeConnectionId: string | null;
+}) {
+  const choices = ownerConnectionChoices(connections, includeConnectionId);
+  const knownIds = new Set(choices.map((connection) => connection.id));
+  const showStoredFallback = value.length > 0 && !knownIds.has(value);
+
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="text-xs font-medium text-slate-700">Agent connection</legend>
+      <p className="text-xs text-slate-600">
+        Owns this webhook. An @mention of this agent delivers card.commented here, even when that
+        event is not selected.
+      </p>
+      {choices.length === 0 && !showStoredFallback ? (
+        <p className="text-xs text-slate-500">No active agent connections yet.</p>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <label className="inline-flex min-h-10 items-center gap-2 text-xs text-slate-800">
+            <input
+              type="radio"
+              name={name}
+              value=""
+              checked={value === ''}
+              onChange={() => onChange('')}
+              className="h-4 w-4 accent-sky-700"
+            />
+            <span>None</span>
+          </label>
+          {choices.map((connection) => {
+            const inputId = `${name}-${connection.id}`;
+            return (
+              <label
+                key={connection.id}
+                htmlFor={inputId}
+                className="inline-flex min-h-10 items-center gap-2 text-xs text-slate-800"
+              >
+                <input
+                  id={inputId}
+                  type="radio"
+                  name={name}
+                  value={connection.id}
+                  checked={value === connection.id}
+                  onChange={() => onChange(connection.id)}
+                  className="h-4 w-4 accent-sky-700"
+                />
+                <span>{connectionOwnerLabel(connection)}</span>
+              </label>
+            );
+          })}
+          {showStoredFallback ? (
+            <label className="inline-flex min-h-10 items-center gap-2 text-xs text-slate-800">
+              <input
+                type="radio"
+                name={name}
+                value={value}
+                checked
+                onChange={() => onChange(value)}
+                className="h-4 w-4 accent-sky-700"
+              />
+              <span>{value}</span>
+            </label>
+          ) : null}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+export function SettingsPage({
+  user,
+  embedded = false,
+  onClose,
+  escapeHandlerRef,
+}: {
+  user: User;
+  embedded?: boolean;
+  onClose?: () => void;
+  escapeHandlerRef?: MutableRefObject<((target: EventTarget | null) => boolean) | null>;
+}) {
   const { getAccessToken, signOut } = useAppAuth();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const queryClient = useQueryClient();
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const usersQuery = useQuery({
     queryKey: ['users'],
@@ -141,6 +239,7 @@ export function SettingsPage({ user }: { user: User }) {
 
   // Copy-once key reveal modal
   const revealDialogRef = useRef<HTMLDialogElement>(null);
+  const revealInCancelRef = useRef(false);
   const [revealedKeyInfo, setRevealedKeyInfo] = useState<{
     platform: string;
     apiKey: string;
@@ -157,6 +256,9 @@ export function SettingsPage({ user }: { user: User }) {
   const [selectedMentionedConnectionIds, setSelectedMentionedConnectionIds] = useState<string[]>(
     [],
   );
+  const [webhookConnectionId, setWebhookConnectionId] = useState('');
+  const [ownerDrafts, setOwnerDrafts] = useState<Record<string, string>>({});
+  const [ownerSavedSubId, setOwnerSavedSubId] = useState<string | null>(null);
   const [webhookError, setWebhookError] = useState<string | null>(null);
   const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
   const [tagAction, setTagAction] = useState<
@@ -171,14 +273,109 @@ export function SettingsPage({ user }: { user: User }) {
     if (!dialog) {
       return;
     }
-    if (revealedKeyInfo !== null) {
+    if (revealedKeyInfo === null) {
       if (!dialog.open) {
-        dialog.showModal();
+        revealInCancelRef.current = false;
+        return;
       }
-    } else if (dialog.open) {
-      dialog.close();
+      const closeRevealDialog = () => {
+        revealInCancelRef.current = false;
+        if (dialog.open) {
+          dialog.close();
+        }
+        headingRef.current?.focus({ preventScroll: true });
+      };
+      if (revealInCancelRef.current) {
+        // Defer close past Escape's cancel event so Chromium does not navigate to about:blank.
+        const frame = window.requestAnimationFrame(closeRevealDialog);
+        return () => window.cancelAnimationFrame(frame);
+      }
+      closeRevealDialog();
+      return;
     }
+    const stopEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      event.preventDefault();
+    };
+    dialog.addEventListener('keydown', stopEscape, true);
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      dialog.removeEventListener('keydown', stopEscape, true);
+    };
   }, [revealedKeyInfo]);
+
+  useEffect(() => {
+    if (!escapeHandlerRef) {
+      return;
+    }
+    escapeHandlerRef.current = (target: EventTarget | null) => {
+      const activeTarget = target ?? document.activeElement;
+      const action = nextSettingsEscapeAction({
+        revealedKeyOpen: revealedKeyInfo !== null,
+        editingConnection: editingConnection !== null,
+        tagActionOpen: tagAction !== null,
+        webhookFormOpen: showWebhookForm,
+        confirmConnectionAction: confirmAction !== null,
+        confirmDeleteWebhook: confirmDeleteSubId !== null,
+        confirmSignOut,
+        editableTargetFocused: isEditableTarget(activeTarget),
+      });
+      switch (action) {
+        case 'close-reveal-dialog':
+          setRevealedKeyInfo(null);
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'cancel-edit-connection':
+          setEditingConnection(null);
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'cancel-tag-action':
+          setTagAction(null);
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'close-webhook-form':
+          setShowWebhookForm(false);
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'cancel-confirm-connection':
+          setConfirmAction(null);
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'cancel-confirm-webhook':
+          setConfirmDeleteSubId(null);
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'cancel-confirm-signout':
+          setConfirmSignOut(false);
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'blur-input':
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          headingRef.current?.focus({ preventScroll: true });
+          return true;
+        case 'close-settings':
+          return false;
+      }
+    };
+    return () => {
+      escapeHandlerRef.current = null;
+    };
+  }, [
+    confirmAction,
+    confirmDeleteSubId,
+    confirmSignOut,
+    editingConnection,
+    escapeHandlerRef,
+    revealedKeyInfo,
+    showWebhookForm,
+    tagAction,
+  ]);
 
   const addMemberMutation = useMutation({
     mutationFn: () =>
@@ -287,8 +484,10 @@ export function SettingsPage({ user }: { user: User }) {
       tags: string[];
       eventTypes: EventType[];
       mentionedConnectionIds: string[];
+      connectionId: string | null;
     }) =>
       createSubscription(getAccessToken, {
+        ...(payload.connectionId !== null ? { connectionId: payload.connectionId } : {}),
         webhookUrl: payload.webhookUrl,
         authType: payload.authType,
         secret: payload.secret,
@@ -308,6 +507,7 @@ export function SettingsPage({ user }: { user: User }) {
       setWebhookAuthType('hmac');
       setSelectedEventTypes(['card.created']);
       setSelectedMentionedConnectionIds([]);
+      setWebhookConnectionId('');
       setWebhookError(null);
       setShowWebhookForm(false);
       void queryClient.invalidateQueries({ queryKey: ['subscriptions', user.id] });
@@ -326,6 +526,30 @@ export function SettingsPage({ user }: { user: User }) {
     },
     onError: (err) => {
       setWebhookError(isApiError(err) ? err.message : 'Unable to update webhook status.');
+    },
+  });
+
+  const setSubscriptionOwnerMutation = useMutation({
+    mutationFn: (payload: { subscriptionId: string; connectionId: string | null }) =>
+      updateSubscription(getAccessToken, payload.subscriptionId, {
+        connectionId: payload.connectionId,
+      }),
+    onSuccess: (_subscription, variables) => {
+      setWebhookError(null);
+      setOwnerSavedSubId(variables.subscriptionId);
+      setOwnerDrafts((prev) => {
+        if (!Object.prototype.hasOwnProperty.call(prev, variables.subscriptionId)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[variables.subscriptionId];
+        return next;
+      });
+      void queryClient.invalidateQueries({ queryKey: ['subscriptions', user.id] });
+    },
+    onError: (err) => {
+      setOwnerSavedSubId(null);
+      setWebhookError(isApiError(err) ? err.message : 'Unable to save the agent connection.');
     },
   });
 
@@ -448,6 +672,7 @@ export function SettingsPage({ user }: { user: User }) {
       tags,
       eventTypes: selectedEventTypes,
       mentionedConnectionIds: mentionFilter,
+      connectionId: webhookConnectionId.length > 0 ? webhookConnectionId : null,
     });
   };
 
@@ -468,11 +693,18 @@ export function SettingsPage({ user }: { user: User }) {
   const subscriptions = subscriptionsQuery.data ?? [];
   const householdTags = tagsQuery.data ?? [];
 
-  return (
+  const content = (
     <section className="space-y-5">
-      <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
-        Settings
-      </h1>
+      {embedded ? null : (
+        <h1
+          ref={headingRef}
+          id="main-content"
+          tabIndex={-1}
+          className="text-2xl font-semibold tracking-tight"
+        >
+          Settings
+        </h1>
+      )}
 
       {/* Profile & Sign Out */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -911,7 +1143,9 @@ export function SettingsPage({ user }: { user: User }) {
                       onKeyDown={(event) => {
                         if (event.key === 'Escape') {
                           event.preventDefault();
+                          event.stopPropagation();
                           setEditingConnection(null);
+                          headingRef.current?.focus({ preventScroll: true });
                         }
                       }}
                       className="space-y-3"
@@ -1331,6 +1565,14 @@ export function SettingsPage({ user }: { user: User }) {
               </div>
             </fieldset>
 
+            <AgentConnectionOwnerChoices
+              name="webhook-owner-new"
+              connections={connections}
+              value={webhookConnectionId}
+              includeConnectionId={webhookConnectionId.length > 0 ? webhookConnectionId : null}
+              onChange={setWebhookConnectionId}
+            />
+
             <div>
               <label htmlFor="webhook-tags" className="block text-xs font-medium text-slate-700">
                 Tags (optional, comma-separated)
@@ -1415,6 +1657,12 @@ export function SettingsPage({ user }: { user: User }) {
           <ul className="space-y-2.5">
             {subscriptions.map((sub) => {
               const isConfirmingDelete = confirmDeleteSubId === sub.id;
+              const ownerConnection = sub.connectionId
+                ? connections.find((connection) => connection.id === sub.connectionId)
+                : undefined;
+              const ownerLabel = ownerConnection
+                ? connectionOwnerLabel(ownerConnection)
+                : sub.connectionId;
 
               return (
                 <li
@@ -1521,6 +1769,54 @@ export function SettingsPage({ user }: { user: User }) {
                         </span>
                       );
                     })}
+                    {ownerLabel ? (
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-900">
+                        {ownerLabel}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <AgentConnectionOwnerChoices
+                    name={`webhook-owner-${sub.id}`}
+                    connections={connections}
+                    value={subscriptionOwnerValue(sub.connectionId, ownerDrafts, sub.id)}
+                    includeConnectionId={sub.connectionId}
+                    onChange={(connectionId) => {
+                      setOwnerSavedSubId((current) => (current === sub.id ? null : current));
+                      setOwnerDrafts((prev) => ({ ...prev, [sub.id]: connectionId }));
+                    }}
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={
+                        setSubscriptionOwnerMutation.isPending &&
+                        setSubscriptionOwnerMutation.variables?.subscriptionId === sub.id
+                      }
+                      onClick={() => {
+                        const selected = subscriptionOwnerValue(
+                          sub.connectionId,
+                          ownerDrafts,
+                          sub.id,
+                        );
+                        setSubscriptionOwnerMutation.mutate({
+                          subscriptionId: sub.id,
+                          connectionId: selected.length > 0 ? selected : null,
+                        });
+                      }}
+                      className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      {setSubscriptionOwnerMutation.isPending &&
+                      setSubscriptionOwnerMutation.variables?.subscriptionId === sub.id
+                        ? 'Saving…'
+                        : 'Save connection'}
+                    </button>
+                    {ownerSavedSubId === sub.id ? (
+                      <p role="status" className="text-xs text-emerald-800">
+                        Saved.
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -1613,7 +1909,22 @@ export function SettingsPage({ user }: { user: User }) {
       <dialog
         ref={revealDialogRef}
         aria-labelledby="api-key-reveal-title"
-        onClose={() => {
+        onCancel={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          revealInCancelRef.current = true;
+          setRevealedKeyInfo(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          setRevealedKeyInfo(null);
+        }}
+        onClose={(event) => {
+          event.stopPropagation();
           if (revealDialogRef.current) {
             revealDialogRef.current.returnValue = '';
           }
@@ -1651,7 +1962,7 @@ export function SettingsPage({ user }: { user: User }) {
               <button
                 type="button"
                 autoFocus
-                onClick={() => revealDialogRef.current?.close()}
+                onClick={() => setRevealedKeyInfo(null)}
                 className="min-h-11 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800"
               >
                 Done
@@ -1661,5 +1972,34 @@ export function SettingsPage({ user }: { user: User }) {
         ) : null}
       </dialog>
     </section>
+  );
+
+  if (!embedded) {
+    return content;
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4">
+        <h1
+          ref={headingRef}
+          id="settings-dialog-title"
+          tabIndex={-1}
+          className="text-xl font-semibold tracking-tight text-slate-900"
+        >
+          Settings
+        </h1>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-11 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+          >
+            Close
+          </button>
+        ) : null}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-5">{content}</div>
+    </div>
   );
 }

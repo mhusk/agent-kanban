@@ -146,6 +146,7 @@ export const CreateSubscriptionEmulatorSchema = CreateSubscriptionSchema.extend(
 export type CreateSubscriptionEmulator = z.infer<typeof CreateSubscriptionEmulatorSchema>;
 
 export const UpdateSubscriptionSchema = z.object({
+  connectionId: EntityIdSchema.nullable().optional(),
   webhookUrl: HttpsUrlSchema.optional(),
   authType: WebhookAuthTypeSchema.optional(),
   secret: z.string().min(16).max(512).optional(),
