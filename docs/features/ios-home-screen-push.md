@@ -272,15 +272,15 @@ Do not build a notification inbox or per-type toggles in this slice. Settings is
 - Expected result: exit code 0. Add `test:push` to `apps/api/package.json` the same way as `test:webhooks`.
 - If it fails: a rules failure means a test used the client SDK. A cross-user read means the handler returned `p256dh` or `endpoint`.
 
-### Phase 3a `[HUMAN]`: Provision VAPID secret and GitHub Actions env vars
+### Phase 3a `[x] [HUMAN]`: Provision VAPID secret and GitHub Actions env vars
 
 Cloud deploy boundary before binding `defineSecret`: `.github/workflows/deploy.yml` auto-deploys on non-markdown pushes to `main`. `VAPID_PRIVATE_KEY` must exist in Google Secret Manager before Phase 3b binds it via `defineSecret` on `api` and `onEventCreated`.
 
 **Manual setup:**
 
-1. Generate a VAPID key pair outside the repository: `npx web-push generate-vapid-keys`.
-2. Create `VAPID_PRIVATE_KEY` in Google Secret Manager with the private key, and verify the Functions runtime service account has `Secret Manager Secret Accessor` (or confirm CI's `roles/secretmanager.admin` grants it on deploy).
-3. Add `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT` (`mailto:` or `https:`, non-localhost), and `PUBLIC_APP_ORIGIN` (absolute origin, no trailing slash) to GitHub Actions Secrets (**Settings → Secrets and variables → Actions**).
+1. [x] Generate a VAPID key pair outside the repository: `npx web-push generate-vapid-keys`.
+2. [x] Create `VAPID_PRIVATE_KEY` in Google Secret Manager with the private key, and verify the Functions runtime service account has `Secret Manager Secret Accessor` (or confirm CI's `roles/secretmanager.admin` grants it on deploy).
+3. [x] Add `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT` (`mailto:` or `https:`, non-localhost), and `PUBLIC_APP_ORIGIN` (absolute origin, no trailing slash) to GitHub Actions Secrets (**Settings → Secrets and variables → Actions**).
 
 **Validation Gate 3a:**
 
@@ -292,12 +292,12 @@ Cloud deploy boundary before binding `defineSecret`: `.github/workflows/deploy.y
 
 **Changes:**
 
-- [ ] Pure recipient and payload builder for all 6 event types (`card.due_soon`, `card.overdue`, `card.unsnoozed`, `card.follow_up_due`, `card.check_back_due`, `card.commented`), covered in `apps/api/src/__tests__` without the network.
-- [ ] `web-push` dependency (externalized in `apps/api/esbuild.config.mjs`). Sender sets per-origin `aud`, `TTL`, `Urgency`, and `Topic`, caches the VAPID JWT per origin, maps 404 and 410 to delete, and skips cleanly when VAPID is unconfigured.
-- [ ] Call the sender from `onEventCreated` after webhook dispatch, with errors caught and logged.
-- [ ] `POST /api/push/test` incrementing `pushState.unreadCount` by 1 and sending `"Notifications are on"` with `app_badge` set to the new count.
-- [ ] Bind `VAPID_PRIVATE_KEY` with `defineSecret` on `api` and `onEventCreated`. Wire `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, and `PUBLIC_APP_ORIGIN` into `.github/workflows/deploy.yml` (`apps/api/.env` generator) and document them in `.env.example`. Tests inject a generated key pair and mock the HTTP send.
-- [ ] Emulator tests: due, overdue, unsnooze, follow-up, and check-back reach assignees only; a mention reaches the mentioned user and not the author; an aware-only user gets nothing; an agent comment writes no push because it writes no event; `POST /api/push/test` increments `unreadCount` and sends `app_badge`; a 410 response deletes the doc; a user outside `visibleToUserIds` is never selected; webhook dispatch still runs when the push sender throws.
+- [x] Pure recipient and payload builder for all 6 event types (`card.due_soon`, `card.overdue`, `card.unsnoozed`, `card.follow_up_due`, `card.check_back_due`, `card.commented`), covered in `apps/api/src/__tests__` without the network.
+- [x] `web-push` dependency (externalized in `apps/api/esbuild.config.mjs`). Sender sets per-origin `aud`, `TTL`, `Urgency`, and `Topic`, caches the VAPID JWT per origin, maps 404 and 410 to delete, and skips cleanly when VAPID is unconfigured.
+- [x] Call the sender from `onEventCreated` after webhook dispatch, with errors caught and logged.
+- [x] `POST /api/push/test` incrementing `pushState.unreadCount` by 1 and sending `"Notifications are on"` with `app_badge` set to the new count.
+- [x] Bind `VAPID_PRIVATE_KEY` with `defineSecret` on `api` and `onEventCreated`. Wire `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, and `PUBLIC_APP_ORIGIN` into `.github/workflows/deploy.yml` (`apps/api/.env` generator) and document them in `.env.example`. Tests inject a generated key pair and mock the HTTP send.
+- [x] Emulator tests: due, overdue, unsnooze, follow-up, and check-back reach assignees only; a mention reaches the mentioned user and not the author; an aware-only user gets nothing; an agent comment writes no push because it writes no event; `POST /api/push/test` increments `unreadCount` and sends `app_badge`; a 410 response deletes the doc; a user outside `visibleToUserIds` is never selected; webhook dispatch still runs when the push sender throws.
 
 **Validation Gate 3b:**
 

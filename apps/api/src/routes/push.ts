@@ -6,6 +6,7 @@ import {
   ackPushUnread,
   deletePushSubscription,
   getPushConfig,
+  sendTestPush,
   upsertPushSubscription,
 } from '../services/webPush.js';
 import type { AuthContext } from '../types/express.js';
@@ -84,6 +85,23 @@ export function createPushRouter(configOverride?: AppConfig): Router {
         try {
           const auth = requireReqAuth(req);
           const result = await ackPushUnread(auth, deps);
+          res.status(200).json(result);
+        } catch (error) {
+          next(error);
+        }
+      })();
+    },
+  );
+
+  router.post(
+    '/push/test',
+    requireAuth,
+    requireHumanAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      void (async () => {
+        try {
+          const auth = requireReqAuth(req);
+          const result = await sendTestPush(auth, deps);
           res.status(200).json(result);
         } catch (error) {
           next(error);

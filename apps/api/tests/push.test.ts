@@ -1,9 +1,20 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentConnection, PushConfigResponse } from '@agent-kanban/shared';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { generateVAPIDKeys } from 'web-push';
+import type { AgentConnection, Card, Event, PushConfigResponse } from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
+import { readConfig } from '../src/config.js';
+import { processCreatedEvent } from '../src/index.js';
+import { dispatchEventWebhooks } from '../src/services/webhookDispatcher.js';
+import {
+  clearVapidHeaderCache,
+  dispatchEventPush,
+  sendTestPush,
+  type PushSendFn,
+} from '../src/services/webPush.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
 const REGION = 'us-central1';
@@ -64,7 +75,20 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-describe('Push subscriptions and unread state storage (Emulator)', () => {
+function makeRuntimePushConfig() {
+  const vapid = generateVAPIDKeys();
+  return readConfig({
+    AUTH_MODE: 'emulator',
+    FUNCTIONS_EMULATOR: 'true',
+    NODE_ENV: 'test',
+    VAPID_PUBLIC_KEY: vapid.publicKey,
+    VAPID_PRIVATE_KEY: vapid.privateKey,
+    VAPID_SUBJECT: 'mailto:push@example.test',
+    PUBLIC_APP_ORIGIN: 'https://app.example.test',
+  });
+}
+
+describe('Push subscriptions, unread state, recipient selection & sender (Emulator)', () => {
   let db: Firestore;
   let alexToken: string;
   let samToken: string;
@@ -76,6 +100,7 @@ describe('Push subscriptions and unread state storage (Emulator)', () => {
   });
 
   beforeEach(async () => {
+    clearVapidHeaderCache();
     await clearFirestoreEmulator();
     await seedEmulator(db);
     alexToken = await getAuthToken('alex');
@@ -115,9 +140,15 @@ describe('Push subscriptions and unread state storage (Emulator)', () => {
       token: alexApiKey,
     });
     expect(agentAck.status).toBe(403);
+
+    const agentTest = await apiRequest('/api/push/test', {
+      method: 'POST',
+      token: alexApiKey,
+    });
+    expect(agentTest.status).toBe(403);
   });
 
-  it('degrades gracefully when VAPID env is unset and never leaks endpoints or keys', async () => {
+  it('degrades gracefully when VAPID env is unset and returns 503 on POST /api/push/test', async () => {
     const res = await apiRequest<PushConfigResponse>('/api/push/config', { token: alexToken });
     expect(res.status).toBe(200);
     expect(res.data).toEqual({
@@ -126,6 +157,13 @@ describe('Push subscriptions and unread state storage (Emulator)', () => {
       subscriptionCount: 0,
       unreadCount: 0,
     });
+
+    const testRes = await apiRequest<{ error: { code: string } }>('/api/push/test', {
+      method: 'POST',
+      token: alexToken,
+    });
+    expect(testRes.status).toBe(503);
+    expect(testRes.data.error.code).toBe('PUSH_NOT_CONFIGURED');
   });
 
   it('validates subscription input, stores by endpoint SHA-256, and scopes delete/transfer by owner', async () => {
@@ -190,7 +228,6 @@ describe('Push subscriptions and unread state storage (Emulator)', () => {
     expect(samConfig.status).toBe(200);
     expect(samConfig.data.subscriptionCount).toBe(0);
 
-    // Sam cannot delete Alex's subscription
     const samDeleteAlex = await apiRequest<{ deleted: boolean }>('/api/push/subscriptions', {
       method: 'DELETE',
       token: samToken,
@@ -203,7 +240,6 @@ describe('Push subscriptions and unread state storage (Emulator)', () => {
     expect(docAfterSamDelete.exists).toBe(true);
     expect(docAfterSamDelete.data()?.ownerUserId).toBe('user-alex');
 
-    // A second user posting the same endpoint takes ownership (e.g. shared device / Dev Switcher)
     const samTakeover = await apiRequest<{ ok: boolean; id: string }>('/api/push/subscriptions', {
       method: 'POST',
       token: samToken,
@@ -227,7 +263,6 @@ describe('Push subscriptions and unread state storage (Emulator)', () => {
     expect(alexConfigAfterTakeover.data.subscriptionCount).toBe(1);
     expect(samConfigAfterTakeover.data.subscriptionCount).toBe(1);
 
-    // Owner deletes their own endpoint
     const alexDeleteOwn = await apiRequest<{ deleted: boolean }>('/api/push/subscriptions', {
       method: 'DELETE',
       token: alexToken,
@@ -264,5 +299,360 @@ describe('Push subscriptions and unread state storage (Emulator)', () => {
     });
     expect(afterAck.status).toBe(200);
     expect(afterAck.data.unreadCount).toBe(0);
+  });
+
+  it('delivers scheduled reminders to assignees only, @mentions excluding author, keeps agent comments silent, and skips invisible users', async () => {
+    const config = makeRuntimePushConfig();
+
+    await apiRequest('/api/push/subscriptions', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        endpoint: 'https://web.push.apple.com/sub/alex-iphone',
+        keys: { p256dh: 'test-p256dh-alex', auth: 'test-auth-alex' },
+      },
+    });
+    await apiRequest('/api/push/subscriptions', {
+      method: 'POST',
+      token: samToken,
+      body: {
+        endpoint: 'https://web.push.apple.com/sub/sam-iphone',
+        keys: { p256dh: 'test-p256dh-sam', auth: 'test-auth-sam' },
+      },
+    });
+    // Seed a subscription for an outsider who is NOT in visibleToUserIds
+    await db
+      .collection('pushSubscriptions')
+      .doc(sha256Hex('https://push.example.test/outsider'))
+      .set({
+        id: sha256Hex('https://push.example.test/outsider'),
+        ownerUserId: 'user-outsider',
+        endpoint: 'https://push.example.test/outsider',
+        p256dh: 'test-p256dh-outsider',
+        auth: 'test-auth-outsider',
+        expirationTime: null,
+        createdAt: '2026-06-01T12:00:00.000Z',
+        updatedAt: '2026-06-01T12:00:00.000Z',
+      });
+
+    const delivered: Array<{
+      endpoint: string;
+      payload: Record<string, unknown>;
+      urgency: string;
+      topic: string;
+      authHeader: string;
+    }> = [];
+    const mockSend: PushSendFn = async (sub, payloadJson, options) => {
+      delivered.push({
+        endpoint: sub.endpoint,
+        payload: JSON.parse(payloadJson) as Record<string, unknown>,
+        urgency: options.urgency,
+        topic: options.topic,
+        authHeader: options.headers.Authorization ?? '',
+      });
+      return { statusCode: 201 };
+    };
+
+    // Scheduled events: Alex is assigned, Sam is aware-only, outsider is not visible.
+    const scheduledTypes: Array<{
+      type: Event['type'];
+      expectedTitle: string;
+      expectedUrgency: 'normal' | 'high';
+    }> = [
+      { type: 'card.due_soon', expectedTitle: 'Due soon', expectedUrgency: 'normal' },
+      { type: 'card.overdue', expectedTitle: 'Overdue', expectedUrgency: 'high' },
+      { type: 'card.unsnoozed', expectedTitle: 'Back on your list', expectedUrgency: 'normal' },
+      { type: 'card.follow_up_due', expectedTitle: 'Follow-up due', expectedUrgency: 'normal' },
+      { type: 'card.check_back_due', expectedTitle: 'Check-back due', expectedUrgency: 'normal' },
+    ];
+
+    for (const item of scheduledTypes) {
+      const result = await dispatchEventPush(
+        {
+          id: `evt-${item.type}`,
+          type: item.type,
+          cardId: 'card-scheduled-1',
+          visibleToUserIds: ['user-alex', 'user-sam'],
+          actor: {
+            actorType: 'system',
+            actorId: 'system',
+            agentName: null,
+            platform: null,
+          },
+          note: null,
+          payload: {
+            title: 'Submit passport renewal',
+            assignedUserIds: ['user-alex', 'user-outsider'],
+            awareUserIds: ['user-sam'],
+          },
+          createdAt: '2026-06-01T12:00:00.000Z',
+          deliveries: {},
+        },
+        { db, config, sendPushFn: mockSend },
+      );
+      expect(result.sent).toBe(1);
+    }
+
+    expect(delivered).toHaveLength(5);
+    expect(
+      delivered.every((d) => d.endpoint === 'https://web.push.apple.com/sub/alex-iphone'),
+    ).toBe(true);
+    expect(delivered.map((d) => (d.payload.notification as { title: string }).title)).toEqual([
+      'Due soon',
+      'Overdue',
+      'Back on your list',
+      'Follow-up due',
+      'Check-back due',
+    ]);
+    expect(delivered[1]?.urgency).toBe('high');
+    expect(delivered[0]?.authHeader).toMatch(/^vapid t=.*, k=/);
+    expect(delivered[4]?.payload.app_badge).toBe(5);
+
+    // Real card + human @sam comment via API
+    delivered.length = 0;
+    const cardRes = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Book dentist appointment',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(cardRes.status).toBe(201);
+    const cardId = cardRes.data.card.id;
+
+    const humanCommentRes = await apiRequest('/api/cards/' + cardId + '/comments', {
+      method: 'POST',
+      token: alexToken,
+      body: { text: '@alex @sam private comment secret text' },
+    });
+    expect(humanCommentRes.status).toBe(201);
+
+    const eventsSnap = await db
+      .collection('events')
+      .where('cardId', '==', cardId)
+      .where('type', '==', 'card.commented')
+      .get();
+    expect(eventsSnap.size).toBe(1);
+    const commentEvent = { ...eventsSnap.docs[0]!.data(), id: eventsSnap.docs[0]!.id } as Event;
+
+    const mentionDispatch = await dispatchEventPush(commentEvent, {
+      db,
+      config,
+      sendPushFn: mockSend,
+    });
+    expect(mentionDispatch.sent).toBe(1);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.endpoint).toBe('https://web.push.apple.com/sub/sam-iphone');
+    expect(delivered[0]?.payload).toEqual({
+      web_push: 8030,
+      notification: {
+        title: 'Mentioned you',
+        body: 'Book dentist appointment',
+        navigate: `https://app.example.test/cards/${cardId}`,
+        tag: delivered[0]?.topic,
+        lang: 'en',
+      },
+      app_badge: 1,
+    });
+    expect(JSON.stringify(delivered[0]?.payload)).not.toContain('private comment secret text');
+
+    // Agent comment emits zero events -> zero pushes
+    const agentCommentRes = await apiRequest('/api/cards/' + cardId + '/comments', {
+      method: 'POST',
+      token: alexApiKey,
+      body: { text: '@sam automated agent note' },
+    });
+    expect(agentCommentRes.status).toBe(201);
+
+    const afterAgentEventsSnap = await db
+      .collection('events')
+      .where('cardId', '==', cardId)
+      .where('type', '==', 'card.commented')
+      .get();
+    expect(afterAgentEventsSnap.size).toBe(1);
+  });
+
+  it('increments unreadCount on sendTestPush without writing events, and deletes only 404/410 subscriptions', async () => {
+    const config = makeRuntimePushConfig();
+    const endpointGone = 'https://web.push.apple.com/sub/gone-410';
+    const endpointKeep = 'https://web.push.apple.com/sub/keep-503';
+
+    await apiRequest('/api/push/subscriptions', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        endpoint: endpointGone,
+        keys: { p256dh: 'test-p256dh-gone', auth: 'test-auth-gone' },
+      },
+    });
+    await apiRequest('/api/push/subscriptions', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        endpoint: endpointKeep,
+        keys: { p256dh: 'test-p256dh-keep', auth: 'test-auth-keep' },
+      },
+    });
+
+    const eventsBefore = (await db.collection('events').get()).size;
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const mockMixedSend: PushSendFn = async (sub) => {
+      if (sub.endpoint === endpointGone) {
+        const err = new Error('Gone') as Error & { statusCode: number };
+        err.statusCode = 410;
+        throw err;
+      }
+      const err = new Error('Service Unavailable') as Error & {
+        statusCode: number;
+        headers: Record<string, string>;
+        body: string;
+      };
+      err.statusCode = 503;
+      err.headers = { 'apns-id': 'apns-test-123' };
+      err.body = 'TooManyProviderTokenUpdates';
+      throw err;
+    };
+
+    const res1 = await sendTestPush(
+      { userId: 'user-alex' },
+      { db, config, sendPushFn: mockMixedSend },
+    );
+    expect(res1).toEqual({
+      sent: 0,
+      failed: 1,
+      removed: 1,
+      unreadCount: 1,
+    });
+
+    const eventsAfter = (await db.collection('events').get()).size;
+    expect(eventsAfter).toBe(eventsBefore);
+
+    // 410 was deleted, 503 was kept
+    expect(
+      (await db.collection('pushSubscriptions').doc(sha256Hex(endpointGone)).get()).exists,
+    ).toBe(false);
+    expect(
+      (await db.collection('pushSubscriptions').doc(sha256Hex(endpointKeep)).get()).exists,
+    ).toBe(true);
+
+    // Ack resets to 0, then a second test push sends app_badge: 1 again
+    await apiRequest('/api/push/ack', { method: 'POST', token: alexToken });
+    const capturedBadges: number[] = [];
+    const mockSuccessSend: PushSendFn = async (_sub, payloadJson) => {
+      const parsed = JSON.parse(payloadJson) as { app_badge?: number };
+      if (typeof parsed.app_badge === 'number') {
+        capturedBadges.push(parsed.app_badge);
+      }
+      return { statusCode: 201 };
+    };
+
+    const res2 = await sendTestPush(
+      { userId: 'user-alex' },
+      { db, config, sendPushFn: mockSuccessSend },
+    );
+    expect(res2).toEqual({
+      sent: 1,
+      failed: 0,
+      removed: 0,
+      unreadCount: 1,
+    });
+    expect(capturedBadges).toEqual([1]);
+    warnSpy.mockRestore();
+  });
+
+  it('dispatches webhooks normally even when push dispatch throws', async () => {
+    const receivedPaths: string[] = [];
+    const server = http.createServer((req, res) => {
+      receivedPaths.push(req.url ?? '/');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed to bind local webhook receiver');
+    }
+
+    try {
+      const subRes = await apiRequest('/api/subscriptions', {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          webhookUrl: `http://127.0.0.1:${addr.port}/hook`,
+          authType: 'hmac',
+          secret: 'test-webhook-secret-123456',
+          filters: { eventTypes: ['card.due_soon'] },
+        },
+      });
+      expect(subRes.status).toBe(201);
+
+      const encryptionKey = crypto.randomBytes(32).toString('base64');
+      const webhookConfig = readConfig({
+        AUTH_MODE: 'emulator',
+        FUNCTIONS_EMULATOR: 'true',
+        NODE_ENV: 'test',
+        WEBHOOK_ENCRYPTION_KEY: encryptionKey,
+      });
+
+      // Re-create subscription encrypted with our known test key so dispatchEventWebhooks can decrypt it
+      const { createSubscriptionHandler } = await import('../src/handlers/subscriptions.js');
+      await createSubscriptionHandler(
+        {
+          actorType: 'human',
+          userId: 'user-alex',
+          ownerUserId: 'user-alex',
+          displayName: 'Alex Rivera',
+          handle: 'alex',
+          email: 'alex@example.test',
+          role: 'admin',
+          workosUserId: null,
+        },
+        {
+          webhookUrl: `http://127.0.0.1:${addr.port}/isolated-hook`,
+          authType: 'hmac',
+          secret: 'test-webhook-secret-123456',
+          filters: { eventTypes: ['card.due_soon'] },
+        },
+        { db, config: webhookConfig },
+      );
+
+      const event: Event = {
+        id: 'evt-isolation-1',
+        type: 'card.due_soon',
+        cardId: 'card-iso-1',
+        visibleToUserIds: ['user-alex'],
+        actor: {
+          actorType: 'system',
+          actorId: 'system',
+          agentName: null,
+          platform: null,
+        },
+        note: null,
+        payload: {
+          title: 'Isolation test card',
+          assignedUserIds: ['user-alex'],
+        },
+        createdAt: '2026-06-01T12:00:00.000Z',
+        deliveries: {},
+      };
+
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await processCreatedEvent(event, {
+        dispatchWebhooks: (evt) => dispatchEventWebhooks(evt, { db, config: webhookConfig }),
+        dispatchPush: async () => {
+          throw new Error('Simulated push throw');
+        },
+      });
+      errSpy.mockRestore();
+
+      expect(receivedPaths).toContain('/isolated-hook');
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      );
+    }
   });
 });

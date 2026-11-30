@@ -124,6 +124,9 @@ jobs:
           WORKOS_ISSUER: ${{ secrets.WORKOS_ISSUER }}
           AUTO_ARCHIVE_DAYS: ${{ secrets.AUTO_ARCHIVE_DAYS }}
           BACKUP_BUCKET: ${{ secrets.BACKUP_BUCKET }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          PUBLIC_APP_ORIGIN: ${{ secrets.PUBLIC_APP_ORIGIN }}
         run: |
           node -e '
             const fs = require("node:fs");
@@ -146,6 +149,9 @@ jobs:
               ["WORKOS_ISSUER", process.env.WORKOS_ISSUER],
               ["AUTO_ARCHIVE_DAYS", process.env.AUTO_ARCHIVE_DAYS],
               ["BACKUP_BUCKET", process.env.BACKUP_BUCKET],
+              ["VAPID_PUBLIC_KEY", process.env.VAPID_PUBLIC_KEY],
+              ["VAPID_SUBJECT", process.env.VAPID_SUBJECT],
+              ["PUBLIC_APP_ORIGIN", process.env.PUBLIC_APP_ORIGIN],
             ].filter(([, value]) => typeof value === "string" && value.trim().length > 0);
 
             const envContent = envEntries

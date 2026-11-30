@@ -2,14 +2,16 @@ import { defineSecret } from 'firebase-functions/params';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { EventSchema } from '@agent-kanban/shared';
+import { EventSchema, type Event } from '@agent-kanban/shared';
 import { createApp } from './app.js';
 import { getConfig } from './config.js';
 import { runDailyMaintenance } from './jobs/dailyMaintenance.js';
 import { runDueScanner } from './jobs/dueScanner.js';
 import { dispatchEventWebhooks, processDueWebhookRetries } from './services/webhookDispatcher.js';
+import { dispatchEventPush } from './services/webPush.js';
 
 const webhookEncryptionKey = defineSecret('WEBHOOK_ENCRYPTION_KEY');
+const vapidPrivateKey = defineSecret('VAPID_PRIVATE_KEY');
 
 // Validate environment configuration & strict emulator auth guard at startup.
 getConfig();
@@ -20,17 +22,34 @@ export const api = onRequest(
   {
     region: 'us-central1',
     memory: '512MiB',
-    secrets: [webhookEncryptionKey],
+    secrets: [webhookEncryptionKey, vapidPrivateKey],
   },
   app,
 );
+
+export async function processCreatedEvent(
+  event: Event,
+  deps: {
+    dispatchWebhooks?: (event: Event) => Promise<unknown>;
+    dispatchPush?: (event: Event) => Promise<unknown>;
+  } = {},
+): Promise<void> {
+  const runWebhooks = deps.dispatchWebhooks ?? dispatchEventWebhooks;
+  const runPush = deps.dispatchPush ?? dispatchEventPush;
+  await runWebhooks(event);
+  try {
+    await runPush(event);
+  } catch (error) {
+    console.error(`Push dispatch failed for event "${event.id}":`, error);
+  }
+}
 
 export const onEventCreated = onDocumentCreated(
   {
     document: 'events/{eventId}',
     region: 'us-central1',
     memory: '256MiB',
-    secrets: [webhookEncryptionKey],
+    secrets: [webhookEncryptionKey, vapidPrivateKey],
   },
   async (snapEvent) => {
     const rawData = snapEvent.data?.data();
@@ -45,7 +64,7 @@ export const onEventCreated = onDocumentCreated(
       console.error(`Invalid event doc "${snapEvent.params.eventId}":`, parsed.error.flatten());
       return;
     }
-    await dispatchEventWebhooks(parsed.data);
+    await processCreatedEvent(parsed.data);
   },
 );
 

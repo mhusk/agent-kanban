@@ -1,25 +1,114 @@
 import crypto from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { getVapidHeaders, sendNotification } from 'web-push';
 import {
   CreatePushSubscriptionInputSchema,
   DeletePushSubscriptionInputSchema,
   PushConfigResponseSchema,
   PushStateSchema,
   PushSubscriptionRecordSchema,
+  type Event,
   type PushConfigResponse,
+  type PushSubscriptionRecord,
 } from '@agent-kanban/shared';
 import { getConfig, isPushConfigured, type AppConfig } from '../config.js';
-import { parseWithSchema } from '../lib/errors.js';
+import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import type { AuthContext } from '../types/express.js';
 
 export const PUSH_SUBSCRIPTIONS_COLLECTION = 'pushSubscriptions';
 export const PUSH_STATE_COLLECTION = 'pushState';
 
+export const DECLARATIVE_WEB_PUSH_MARKER = 8030 as const;
+export const MAX_WEB_PUSH_PAYLOAD_BYTES = 3993;
+export const PUSH_TTL_SECONDS = 86400;
+export const VAPID_JWT_LIFETIME_SECONDS = 12 * 60 * 60;
+export const VAPID_JWT_REFRESH_MARGIN_SECONDS = 60 * 60;
+
+export type PushUrgency = 'very-low' | 'low' | 'normal' | 'high';
+
+export interface DeclarativePushPayload {
+  web_push: typeof DECLARATIVE_WEB_PUSH_MARKER;
+  notification: {
+    title: string;
+    body?: string;
+    navigate: string;
+    tag?: string;
+    lang?: string;
+  };
+  app_badge?: number;
+}
+
+export interface PushPlan {
+  recipientUserIds: string[];
+  title: string;
+  body: string;
+  navigate: string;
+  tag: string;
+  topic: string;
+  urgency: PushUrgency;
+}
+
+export interface PushSendOptions {
+  TTL: number;
+  urgency: PushUrgency;
+  topic: string;
+  contentEncoding: 'aes128gcm';
+  headers: Record<string, string>;
+}
+
+export interface PushSendResult {
+  statusCode?: number;
+  headers?: Record<string, string | string[] | undefined>;
+  body?: string;
+}
+
+export type PushSendFn = (
+  subscription: {
+    endpoint: string;
+    keys: {
+      p256dh: string;
+      auth: string;
+    };
+  },
+  payload: string,
+  options: PushSendOptions,
+) => Promise<PushSendResult>;
+
 export interface WebPushServiceDeps {
   db?: Firestore;
   config?: AppConfig;
   now?: () => Date;
+  sendPushFn?: PushSendFn;
+  logger?: Pick<Console, 'warn' | 'error'>;
+}
+
+export interface SendPushToUserResult {
+  attempted: number;
+  sent: number;
+  failed: number;
+  removed: number;
+  unreadCount: number;
+}
+
+export interface DispatchEventPushResult {
+  skipped: boolean;
+  recipients: number;
+  attempted: number;
+  sent: number;
+  failed: number;
+  removed: number;
+}
+
+interface CachedVapidHeader {
+  authorization: string;
+  expiresAtSec: number;
+}
+
+const vapidHeaderCache = new Map<string, CachedVapidHeader>();
+
+export function clearVapidHeaderCache(): void {
+  vapidHeaderCache.clear();
 }
 
 export function hashPushEndpoint(endpoint: string): string {
@@ -136,4 +225,509 @@ export async function ackPushUnread(
   await db.collection(PUSH_STATE_COLLECTION).doc(auth.userId).set(state);
 
   return { unreadCount: 0 };
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    if (!seen.has(value)) {
+      seen.add(value);
+      result.push(value);
+    }
+  }
+  return result;
+}
+
+interface PushEventTemplate {
+  title: string;
+  tagPrefix: string;
+  urgency: PushUrgency;
+  mode: 'assignees' | 'mentions';
+}
+
+const PUSH_EVENT_TEMPLATES: Partial<Record<Event['type'], PushEventTemplate>> = {
+  'card.due_soon': {
+    title: 'Due soon',
+    tagPrefix: 'due-',
+    urgency: 'normal',
+    mode: 'assignees',
+  },
+  'card.overdue': {
+    title: 'Overdue',
+    tagPrefix: 'overdue-',
+    urgency: 'high',
+    mode: 'assignees',
+  },
+  'card.unsnoozed': {
+    title: 'Back on your list',
+    tagPrefix: 'unsnooze-',
+    urgency: 'normal',
+    mode: 'assignees',
+  },
+  'card.follow_up_due': {
+    title: 'Follow-up due',
+    tagPrefix: 'followup-',
+    urgency: 'normal',
+    mode: 'assignees',
+  },
+  'card.check_back_due': {
+    title: 'Check-back due',
+    tagPrefix: 'checkback-',
+    urgency: 'normal',
+    mode: 'assignees',
+  },
+  'card.commented': {
+    title: 'Mentioned you',
+    tagPrefix: 'mention-',
+    urgency: 'normal',
+    mode: 'mentions',
+  },
+};
+
+export function buildPushPlanForEvent(event: Event, publicAppOrigin: string): PushPlan | null {
+  if (event.actor.actorType === 'agent') {
+    return null;
+  }
+
+  const template = PUSH_EVENT_TEMPLATES[event.type];
+  if (!template) {
+    return null;
+  }
+
+  const visibleSet = new Set(event.visibleToUserIds);
+  let rawRecipients: string[];
+  if (template.mode === 'assignees') {
+    rawRecipients = readStringArray(event.payload.assignedUserIds).filter((id) =>
+      visibleSet.has(id),
+    );
+  } else {
+    rawRecipients = readStringArray(event.payload.mentions).filter(
+      (id) => visibleSet.has(id) && id !== event.actor.actorId,
+    );
+  }
+
+  const recipientUserIds = uniqueStrings(rawRecipients);
+  if (recipientUserIds.length === 0) {
+    return null;
+  }
+
+  const normalizedOrigin = publicAppOrigin.replace(/\/+$/, '');
+  const cardId =
+    typeof event.cardId === 'string' && event.cardId.trim().length > 0 ? event.cardId.trim() : null;
+  const navigate = cardId
+    ? `${normalizedOrigin}/cards/${encodeURIComponent(cardId)}`
+    : `${normalizedOrigin}/`;
+
+  const shortHash = crypto
+    .createHash('sha256')
+    .update(cardId ?? event.id, 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+  const tag = `${template.tagPrefix}${shortHash}`;
+  const topic = tag.slice(0, 32);
+  const body = typeof event.payload.title === 'string' ? event.payload.title.trim() : '';
+
+  return {
+    recipientUserIds,
+    title: template.title,
+    body,
+    navigate,
+    tag,
+    topic,
+    urgency: template.urgency,
+  };
+}
+
+function fitBodyToPayloadLimit(
+  body: string,
+  makePayload: (candidateBody?: string) => DeclarativePushPayload,
+): DeclarativePushPayload {
+  const full = makePayload(body);
+  if (Buffer.byteLength(JSON.stringify(full), 'utf8') <= MAX_WEB_PUSH_PAYLOAD_BYTES) {
+    return full;
+  }
+
+  const chars = Array.from(body);
+  let low = 0;
+  let high = chars.length;
+  let best = '';
+  let found = false;
+
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = mid === chars.length ? body : `${chars.slice(0, mid).join('')}…`;
+    const size = Buffer.byteLength(JSON.stringify(makePayload(candidate)), 'utf8');
+    if (size <= MAX_WEB_PUSH_PAYLOAD_BYTES) {
+      best = candidate;
+      found = true;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  if (found) {
+    return makePayload(best);
+  }
+
+  return makePayload(undefined);
+}
+
+export function buildServerDeclarativePushPayload(input: {
+  title: string;
+  body?: string;
+  navigate: string;
+  tag: string;
+  appBadge: number;
+}): DeclarativePushPayload {
+  const title = input.title.trim();
+  const body = input.body?.trim() ?? '';
+
+  const makePayload = (candidateBody?: string): DeclarativePushPayload => ({
+    web_push: DECLARATIVE_WEB_PUSH_MARKER,
+    notification: {
+      title,
+      ...(candidateBody !== undefined && candidateBody.length > 0 ? { body: candidateBody } : {}),
+      navigate: input.navigate,
+      tag: input.tag,
+      lang: 'en',
+    },
+    app_badge: input.appBadge,
+  });
+
+  if (body.length === 0) {
+    return makePayload(undefined);
+  }
+
+  return fitBodyToPayloadLimit(body, makePayload);
+}
+
+export function getCachedVapidAuthorizationHeader(params: {
+  endpoint: string;
+  subject: string;
+  publicKey: string;
+  privateKey: string;
+  now?: () => Date;
+}): string {
+  const origin = new URL(params.endpoint).origin;
+  const nowSec = Math.floor((params.now ?? (() => new Date()))().getTime() / 1000);
+  const cacheKey = `${origin}|${params.subject}|${params.publicKey}`;
+  const cached = vapidHeaderCache.get(cacheKey);
+  if (cached && cached.expiresAtSec - nowSec > VAPID_JWT_REFRESH_MARGIN_SECONDS) {
+    return cached.authorization;
+  }
+
+  const expiresAtSec = nowSec + VAPID_JWT_LIFETIME_SECONDS;
+  const headers = getVapidHeaders(
+    origin,
+    params.subject,
+    params.publicKey,
+    params.privateKey,
+    'aes128gcm',
+    expiresAtSec,
+  );
+  vapidHeaderCache.set(cacheKey, {
+    authorization: headers.Authorization,
+    expiresAtSec,
+  });
+  return headers.Authorization;
+}
+
+interface PushSendTarget {
+  title: string;
+  body: string;
+  navigate: string;
+  tag: string;
+  topic: string;
+  urgency: PushUrgency;
+}
+
+function readPushErrorDetails(error: unknown): {
+  statusCode: number | null;
+  apnsId: string | null;
+  reason: string;
+} {
+  if (typeof error !== 'object' || error === null) {
+    return { statusCode: null, apnsId: null, reason: String(error) };
+  }
+  const errObj = error as {
+    statusCode?: unknown;
+    headers?: Record<string, unknown>;
+    body?: unknown;
+    message?: unknown;
+  };
+  const statusCode = typeof errObj.statusCode === 'number' ? errObj.statusCode : null;
+  const rawApnsId = errObj.headers?.['apns-id'];
+  const apnsId = typeof rawApnsId === 'string' ? rawApnsId : null;
+  const reason =
+    typeof errObj.body === 'string' && errObj.body.trim().length > 0
+      ? errObj.body.trim()
+      : typeof errObj.message === 'string'
+        ? errObj.message
+        : 'Unknown push delivery error';
+  return { statusCode, apnsId, reason };
+}
+
+async function deliverToSubscriptions(params: {
+  db: Firestore;
+  config: AppConfig;
+  userId: string;
+  target: PushSendTarget;
+  subscriptionDocs: QueryDocumentSnapshot[];
+  now: () => Date;
+  sendPushFn: PushSendFn;
+  logger: Pick<Console, 'warn' | 'error'>;
+}): Promise<SendPushToUserResult> {
+  if (params.subscriptionDocs.length === 0) {
+    return { attempted: 0, sent: 0, failed: 0, removed: 0, unreadCount: 0 };
+  }
+
+  const nowIso = params.now().toISOString();
+  const stateRef = params.db.collection(PUSH_STATE_COLLECTION).doc(params.userId);
+  const unreadCount = await params.db.runTransaction(async (tx) => {
+    const snap = await tx.get(stateRef);
+    const existing = snap.exists ? (snap.data() ?? {}) : null;
+    const prevCount =
+      existing !== null &&
+      typeof existing.unreadCount === 'number' &&
+      Number.isInteger(existing.unreadCount) &&
+      existing.unreadCount >= 0
+        ? existing.unreadCount
+        : 0;
+    const nextCount = prevCount + 1;
+    tx.set(
+      stateRef,
+      PushStateSchema.parse({
+        unreadCount: nextCount,
+        updatedAt: nowIso,
+      }),
+    );
+    return nextCount;
+  });
+
+  const payloadJson = JSON.stringify(
+    buildServerDeclarativePushPayload({
+      title: params.target.title,
+      body: params.target.body,
+      navigate: params.target.navigate,
+      tag: params.target.tag,
+      appBadge: unreadCount,
+    }),
+  );
+
+  let sent = 0;
+  let failed = 0;
+  let removed = 0;
+
+  await Promise.all(
+    params.subscriptionDocs.map(async (docSnap) => {
+      const parsedSub = PushSubscriptionRecordSchema.safeParse({
+        ...docSnap.data(),
+        id: docSnap.id,
+      });
+      if (!parsedSub.success) {
+        params.logger.warn(`Invalid push subscription doc "${docSnap.id}", deleting`);
+        await docSnap.ref.delete();
+        removed += 1;
+        return;
+      }
+
+      const sub: PushSubscriptionRecord = parsedSub.data;
+      try {
+        const authorization = getCachedVapidAuthorizationHeader({
+          endpoint: sub.endpoint,
+          subject: params.config.vapidSubject!,
+          publicKey: params.config.vapidPublicKey!,
+          privateKey: params.config.vapidPrivateKey!,
+          now: params.now,
+        });
+
+        await params.sendPushFn(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth },
+          },
+          payloadJson,
+          {
+            TTL: PUSH_TTL_SECONDS,
+            urgency: params.target.urgency,
+            topic: params.target.topic,
+            contentEncoding: 'aes128gcm',
+            headers: {
+              Authorization: authorization,
+            },
+          },
+        );
+        sent += 1;
+      } catch (error) {
+        const details = readPushErrorDetails(error);
+        if (details.statusCode === 404 || details.statusCode === 410) {
+          await docSnap.ref.delete();
+          removed += 1;
+          return;
+        }
+
+        failed += 1;
+        if (
+          details.statusCode === 429 ||
+          details.statusCode === 500 ||
+          details.statusCode === 503
+        ) {
+          params.logger.warn(
+            `Push delivery transient failure (status=${details.statusCode}, apns-id=${details.apnsId ?? 'none'}, reason=${details.reason})`,
+          );
+          return;
+        }
+
+        params.logger.error(
+          `Push delivery rejected (status=${details.statusCode ?? 'unknown'}, apns-id=${details.apnsId ?? 'none'}, reason=${details.reason})`,
+        );
+      }
+    }),
+  );
+
+  return {
+    attempted: params.subscriptionDocs.length,
+    sent,
+    failed,
+    removed,
+    unreadCount,
+  };
+}
+
+export async function dispatchEventPush(
+  event: Event,
+  deps: WebPushServiceDeps = {},
+): Promise<DispatchEventPushResult> {
+  const config = deps.config ?? getConfig();
+  const logger = deps.logger ?? console;
+  if (!isPushConfigured(config)) {
+    return { skipped: true, recipients: 0, attempted: 0, sent: 0, failed: 0, removed: 0 };
+  }
+
+  const plan = buildPushPlanForEvent(event, config.publicAppOrigin!);
+  if (!plan) {
+    return { skipped: false, recipients: 0, attempted: 0, sent: 0, failed: 0, removed: 0 };
+  }
+
+  const db = deps.db ?? getDb();
+  const now = deps.now ?? (() => new Date());
+  const sendPushFn: PushSendFn =
+    deps.sendPushFn ??
+    ((subscription, payload, options) => sendNotification(subscription, payload, options));
+
+  let attempted = 0;
+  let sent = 0;
+  let failed = 0;
+  let removed = 0;
+
+  for (const recipientId of plan.recipientUserIds) {
+    try {
+      const subsSnap = await db
+        .collection(PUSH_SUBSCRIPTIONS_COLLECTION)
+        .where('ownerUserId', '==', recipientId)
+        .get();
+      if (subsSnap.empty) {
+        continue;
+      }
+
+      const result = await deliverToSubscriptions({
+        db,
+        config,
+        userId: recipientId,
+        target: {
+          title: plan.title,
+          body: plan.body,
+          navigate: plan.navigate,
+          tag: plan.tag,
+          topic: plan.topic,
+          urgency: plan.urgency,
+        },
+        subscriptionDocs: subsSnap.docs,
+        now,
+        sendPushFn,
+        logger,
+      });
+
+      attempted += result.attempted;
+      sent += result.sent;
+      failed += result.failed;
+      removed += result.removed;
+    } catch (error) {
+      logger.error(`Failed sending push to recipient "${recipientId}":`, error);
+    }
+  }
+
+  return {
+    skipped: false,
+    recipients: plan.recipientUserIds.length,
+    attempted,
+    sent,
+    failed,
+    removed,
+  };
+}
+
+export async function sendTestPush(
+  auth: Pick<AuthContext, 'userId'>,
+  deps: WebPushServiceDeps = {},
+): Promise<Omit<SendPushToUserResult, 'attempted'>> {
+  const config = deps.config ?? getConfig();
+  if (!isPushConfigured(config)) {
+    throw new AppError(503, 'PUSH_NOT_CONFIGURED', 'Web push is not configured on this server');
+  }
+
+  const db = deps.db ?? getDb();
+  const subsSnap = await db
+    .collection(PUSH_SUBSCRIPTIONS_COLLECTION)
+    .where('ownerUserId', '==', auth.userId)
+    .get();
+
+  if (subsSnap.empty) {
+    throw new AppError(
+      400,
+      'NO_PUSH_SUBSCRIPTION',
+      'No active push subscription found for this account',
+    );
+  }
+
+  const now = deps.now ?? (() => new Date());
+  const logger = deps.logger ?? console;
+  const sendPushFn: PushSendFn =
+    deps.sendPushFn ??
+    ((subscription, payload, options) => sendNotification(subscription, payload, options));
+  const origin = config.publicAppOrigin!.replace(/\/+$/, '');
+
+  const result = await deliverToSubscriptions({
+    db,
+    config,
+    userId: auth.userId,
+    target: {
+      title: 'Notifications are on',
+      body: 'Home Screen alerts are ready',
+      navigate: `${origin}/`,
+      tag: 'push-test',
+      topic: 'push-test',
+      urgency: 'normal',
+    },
+    subscriptionDocs: subsSnap.docs,
+    now,
+    sendPushFn,
+    logger,
+  });
+
+  return {
+    sent: result.sent,
+    failed: result.failed,
+    removed: result.removed,
+    unreadCount: result.unreadCount,
+  };
 }
