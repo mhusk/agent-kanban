@@ -15,6 +15,9 @@ import {
   SearchCardsQuerySchema,
   UpdateCardInputSchema,
   buildSearchTokens,
+  compareOrderedColumnCards,
+  compareSnoozedCards,
+  compareTodoCards,
   computeNextDueDate,
   computeRecurrenceDeferUntil,
   extractDueCalendarDate,
@@ -73,6 +76,7 @@ const TRACKED_CARD_DIFF_FIELDS = [
   'dueHasTime',
   'recurrence',
   'pinned',
+  'sortOrder',
   'deferUntil',
   'followUpAt',
   'waitingOn',
@@ -171,49 +175,58 @@ function normalizeUrlForComparison(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+export { compareOrderedColumnCards, compareSnoozedCards, compareTodoCards };
+
 /**
- * Canonical `todo` sort:
- * 1. `pinned DESC` (`true` before `false`)
- * 2. `priorityScore DESC` (nulls last)
- * 3. `due ASC` (nulls last)
- * 4. `createdAt ASC`
- * 5. `id ASC`
+ * Keeps an explicit sortOrder. Status changes and archiving clear it when the
+ * caller does not send a replacement position.
  */
-export function compareTodoCards(a: Card, b: Card): number {
-  if (a.pinned !== b.pinned) {
-    return a.pinned ? -1 : 1;
+export function resolveSortOrder(input: {
+  existing: number | null;
+  explicit: number | null | undefined;
+  statusChanged: boolean;
+  archived: boolean;
+}): number | null {
+  if (input.explicit !== undefined) {
+    return input.explicit;
   }
+  if (input.statusChanged || input.archived) {
+    return null;
+  }
+  return input.existing;
+}
 
-  const aScore = a.priorityScore;
-  const bScore = b.priorityScore;
-  if (aScore !== null && bScore !== null) {
-    if (aScore !== bScore) {
-      return bScore - aScore;
+export function listCardComparator(input: {
+  statusFilter: readonly CardStatus[] | undefined;
+  sort: 'priority' | 'updated' | undefined;
+  allDeferred: boolean;
+}): (left: Card, right: Card) => number {
+  if (input.sort === 'priority') {
+    return compareTodoCards;
+  }
+  if (input.sort === 'updated') {
+    return compareUpdatedDesc;
+  }
+  const onlyStatus = input.statusFilter?.length === 1 ? input.statusFilter[0] : undefined;
+  if (onlyStatus !== undefined) {
+    switch (onlyStatus) {
+      case 'todo':
+        return compareTodoCards;
+      case 'doing':
+      case 'blocked':
+        return compareOrderedColumnCards;
+      case 'done':
+        return compareUpdatedDesc;
+      default: {
+        const neverStatus: never = onlyStatus;
+        return neverStatus;
+      }
     }
-  } else if (aScore !== null) {
-    return -1;
-  } else if (bScore !== null) {
-    return 1;
   }
-
-  const aDue = a.due !== null ? Date.parse(a.due) : null;
-  const bDue = b.due !== null ? Date.parse(b.due) : null;
-  if (aDue !== null && bDue !== null) {
-    if (aDue !== bDue) {
-      return aDue - bDue;
-    }
-  } else if (aDue !== null) {
-    return -1;
-  } else if (bDue !== null) {
-    return 1;
+  if (input.allDeferred) {
+    return compareSnoozedCards;
   }
-
-  const createdDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
-  if (createdDiff !== 0) {
-    return createdDiff;
-  }
-
-  return a.id.localeCompare(b.id);
+  return compareUpdatedDesc;
 }
 
 export function compareUpdatedDesc(a: Card, b: Card): number {
@@ -623,6 +636,7 @@ export async function createCardHandler(
         dueHasTime: normalizedDue.dueHasTime,
         recurrence: input.recurrence,
         pinned: input.pinned,
+        sortOrder: input.sortOrder ?? null,
         deferUntil: input.deferUntil,
         followUpAt,
         waitingOn: input.waitingOn,
@@ -783,11 +797,13 @@ export async function listCardsHandler(
       return true;
     });
 
-  const usePrioritySort =
-    query.sort === 'priority' ||
-    (query.sort === undefined && statusFilter?.length === 1 && statusFilter[0] === 'todo');
-
-  cards.sort(usePrioritySort ? compareTodoCards : compareUpdatedDesc);
+  cards.sort(
+    listCardComparator({
+      statusFilter,
+      sort: query.sort,
+      allDeferred: cards.length > 0 && cards.every((card) => isCardDeferred(card, now)),
+    }),
+  );
 
   const view = query.view ?? deps.defaultView ?? 'full';
   const compact = view === 'compact';
@@ -1065,6 +1081,12 @@ export async function updateCardHandler(
       dueHasTime: normalizedDue.dueHasTime,
       recurrence: input.recurrence !== undefined ? input.recurrence : existing.recurrence,
       pinned: input.pinned !== undefined ? input.pinned : existing.pinned,
+      sortOrder: resolveSortOrder({
+        existing: existing.sortOrder,
+        explicit: input.sortOrder,
+        statusChanged: status !== existing.status,
+        archived: input.archived === true,
+      }),
       deferUntil: input.deferUntil !== undefined ? input.deferUntil : existing.deferUntil,
       followUpAt,
       waitingOn,
@@ -1158,13 +1180,19 @@ export async function changeCardStatusHandler(
     const nextCard = CardSchema.parse({
       ...existing,
       status: input.status,
+      sortOrder: resolveSortOrder({
+        existing: existing.sortOrder,
+        explicit: undefined,
+        statusChanged,
+        archived: false,
+      }),
       followUpAt,
       enteredStatusAt: statusChanged ? nowIso : existing.enteredStatusAt,
       lastTouchedAt: nowIso,
       updatedAt: nowIso,
     });
 
-    const diff = computeFieldDiff(existing, nextCard, ['status', 'followUpAt']);
+    const diff = computeFieldDiff(existing, nextCard, ['status', 'sortOrder', 'followUpAt']);
     const activity = buildActivityEntry({
       cardId: nextCard.id,
       visibleToUserIds: nextCard.visibleToUserIds,
@@ -1235,6 +1263,12 @@ export async function archiveCardHandler(
       ...existing,
       archived: input.archived,
       pinned: archiving ? false : existing.pinned,
+      sortOrder: resolveSortOrder({
+        existing: existing.sortOrder,
+        explicit: undefined,
+        statusChanged: false,
+        archived: archiving,
+      }),
       deferUntil: archiving ? null : existing.deferUntil,
       followUpAt,
       lastTouchedAt: nowIso,
@@ -1244,6 +1278,7 @@ export async function archiveCardHandler(
     const diff = computeFieldDiff(existing, nextCard, [
       'archived',
       'pinned',
+      'sortOrder',
       'deferUntil',
       'followUpAt',
     ]);
@@ -1322,6 +1357,7 @@ export async function completeCardHandler(
         ...existing,
         status: 'done',
         pinned: false,
+        sortOrder: null,
         deferUntil: null,
         followUpAt,
         lastCompletedAt: nowIso,
@@ -1333,6 +1369,7 @@ export async function completeCardHandler(
       const diff = computeFieldDiff(existing, nextCard, [
         'status',
         'pinned',
+        'sortOrder',
         'deferUntil',
         'followUpAt',
         'lastCompletedAt',
@@ -1417,6 +1454,7 @@ export async function completeCardHandler(
       priorityScore: null,
       priorityReason: null,
       pinned: false,
+      sortOrder: null,
       deferUntil,
       followUpAt,
       lastCompletedAt: nowIso,
@@ -1434,6 +1472,7 @@ export async function completeCardHandler(
       'priorityReason',
       'checklists',
       'pinned',
+      'sortOrder',
       'deferUntil',
       'followUpAt',
       'lastCompletedAt',

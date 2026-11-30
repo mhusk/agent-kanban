@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import type { CSSProperties, HTMLAttributes, MouseEvent, ReactNode } from 'react';
 import type { Card, User } from '@agent-kanban/shared';
 import { Check, MessageSquare, Pin } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -30,6 +30,14 @@ export interface CardRowProps {
   selection?: CardRowSelection;
   linkState?: unknown;
   extra?: ReactNode;
+  element?: 'li' | 'div';
+  sortable?: {
+    setNodeRef: (element: HTMLElement | null) => void;
+    style?: CSSProperties;
+    isDragging: boolean;
+    attributes?: HTMLAttributes<HTMLElement>;
+    listeners?: HTMLAttributes<HTMLElement>;
+  };
 }
 
 function getPriorityBadgeClasses(score: number | null): string {
@@ -105,16 +113,25 @@ export function CardRow({
   selection,
   linkState,
   extra,
+  element = 'li',
+  sortable,
 }: CardRowProps) {
   const dueMeta = formatDueMeta(card);
   const checklistProgress = getChecklistProgress(card);
   const cursor = useCardCursor(card.id);
+  const Root = element;
 
   return (
-    <li
+    <Root
+      ref={sortable?.setNodeRef}
+      {...sortable?.attributes}
+      {...sortable?.listeners}
       {...cursor.rowProps}
+      style={sortable?.style}
+      data-dragging={sortable?.isDragging ? 'true' : undefined}
       className={[
-        'group flex min-w-0 flex-col rounded-2xl border bg-white p-4 shadow-xs transition hover:shadow-sm',
+        'group flex min-w-0 flex-col rounded-2xl border bg-white p-4 shadow-xs hover:shadow-sm',
+        sortable?.isDragging ? 'kanban-drop-placeholder' : '',
         selection?.selected ? 'border-sky-600' : 'border-slate-200 hover:border-slate-300',
         cursor.focused ? 'relative z-20 ring-2 ring-sky-600 ring-offset-2' : '',
       ].join(' ')}
@@ -275,6 +292,6 @@ export function CardRow({
         </Link>
       </div>
       {extra}
-    </li>
+    </Root>
   );
 }

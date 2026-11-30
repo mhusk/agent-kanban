@@ -38,6 +38,8 @@ export type ListShortcutAction =
   | 'cursor-right'
   | 'move-left'
   | 'move-right'
+  | 'move-up'
+  | 'move-down'
   | 'toggle-selection'
   | 'open-card'
   | 'escape';
@@ -123,6 +125,8 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     label: 'Move card right',
     group: 'Card actions',
   },
+  { id: 'move-up', keys: 'Shift+↑', label: 'Move card up', group: 'Card actions' },
+  { id: 'move-down', keys: 'Shift+↓', label: 'Move card down', group: 'Card actions' },
 ];
 
 interface ClosestTarget {
@@ -256,6 +260,8 @@ export function isBoardColumnAction(action: ListShortcutAction): boolean {
     case 'cursor-right':
     case 'move-left':
     case 'move-right':
+    case 'move-up':
+    case 'move-down':
       return true;
     case 'cursor-down':
     case 'cursor-up':
@@ -292,6 +298,12 @@ function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
   }
   if (intent.shiftKey && intent.key === 'ArrowRight') {
     return { type: 'list', action: 'move-right' };
+  }
+  if (intent.shiftKey && intent.key === 'ArrowUp') {
+    return { type: 'list', action: 'move-up' };
+  }
+  if (intent.shiftKey && intent.key === 'ArrowDown') {
+    return { type: 'list', action: 'move-down' };
   }
   if (intent.shiftKey) {
     return { type: 'ignore' };

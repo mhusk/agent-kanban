@@ -470,6 +470,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     const legacy = CardSchema.parse({ ...validCard, tags: ['Groceries', 'Home'] });
     expect(legacy.tags).toEqual(['Groceries', 'Home']);
     expect(legacy.pinned).toBe(false);
+    expect(legacy.sortOrder).toBeNull();
     expect(legacy.deferUntil).toBeNull();
     expect(legacy.followUpAt).toBeNull();
     expect(legacy.lastCompletedAt).toBeNull();
@@ -491,6 +492,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
   it('parses legacy v1 cards and accepts v1.1 snooze, pin, and rescore inputs', () => {
     const legacy = CardSchema.parse(validCard);
     expect(legacy.pinned).toBe(false);
+    expect(legacy.sortOrder).toBeNull();
     expect(legacy.deferUntil).toBeNull();
     expect(legacy.lastCompletedAt).toBeNull();
     expect('autoDefer' in (legacy.recurrence ?? {})).toBe(false);
@@ -533,6 +535,14 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(updated).toMatchObject({ pinned: false, deferUntil: null });
     expect(UpdateCardInputSchema.parse({ title: 'Rename only' })).not.toHaveProperty('pinned');
     expect(UpdateCardInputSchema.parse({ title: 'Rename only' })).not.toHaveProperty('deferUntil');
+    expect(UpdateCardInputSchema.parse({ title: 'Rename only' })).not.toHaveProperty('sortOrder');
+    expect(UpdateCardInputSchema.parse({ sortOrder: 1500 }).sortOrder).toBe(1500);
+    expect(UpdateCardInputSchema.parse({ sortOrder: null }).sortOrder).toBeNull();
+    expect(UpdateCardInputSchema.safeParse({ sortOrder: Number.POSITIVE_INFINITY }).success).toBe(
+      false,
+    );
+    expect(CreateCardInputSchema.parse({ title: 'Ordered' }).sortOrder).toBeUndefined();
+    expect(CardSchema.safeParse({ ...validCard, sortOrder: Number.NaN }).success).toBe(false);
 
     expect(
       RecurrenceSchema.parse({

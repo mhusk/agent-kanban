@@ -281,6 +281,14 @@ describe('decideShortcut', () => {
       type: 'list',
       action: 'move-right',
     });
+    expect(decideShortcut(key({ key: 'ArrowUp', shiftKey: true }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'move-up',
+    });
+    expect(decideShortcut(key({ key: 'ArrowDown', shiftKey: true }), null, now).decision).toEqual({
+      type: 'list',
+      action: 'move-down',
+    });
     expect(decideShortcut(key({ key: 'h' }), null, now).decision).toEqual({
       type: 'global',
       action: 'edit-snooze',

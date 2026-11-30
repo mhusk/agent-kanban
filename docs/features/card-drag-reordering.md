@@ -1,7 +1,7 @@
 # Implementation Plan: Animated Board Drag-and-Drop & Persisted Card Reordering
 
 - **Date:** 2026-11-29
-- **Status:** Draft
+- **Status:** In Progress
 - **Scope:** Shared card schema & ordering helpers (`packages/shared`), Card API & MCP persistence (`apps/api`), and Desktop Kanban Board drag-and-drop & keyboard reordering (`apps/web`). Mobile/List drag-and-drop is deferred to a follow-up (though mobile lists automatically reflect the persisted order from the API). No new Firestore composite indexes or cloud primitives required. Building waits until asked.
 
 ## Goal
@@ -37,13 +37,13 @@ Make moving cards on the Desktop Kanban Board feel tactile and immediate: pickin
 
 **Changes:**
 
-- [ ] Add `sortOrder: z.number().finite().nullable().default(null)` to `CardSchema`, and optional `sortOrder` (`z.number().finite().nullable().optional()`) to `CreateCardInputSchema`, `UpdateCardInputSchema`, and `BulkCardUpdateItemSchema` in `packages/shared/src/schemas/card.ts`.
-- [ ] Add `packages/shared/src/utils/cardOrder.ts` and export it from `packages/shared/src/index.ts`:
+- [x] Add `sortOrder: z.number().finite().nullable().default(null)` to `CardSchema`, and optional `sortOrder` (`z.number().finite().nullable().optional()`) to `CreateCardInputSchema`, `UpdateCardInputSchema`, and `BulkCardUpdateItemSchema` in `packages/shared/src/schemas/card.ts`.
+- [x] Add `packages/shared/src/utils/cardOrder.ts` and export it from `packages/shared/src/index.ts`:
   - `compareTodoCards`: `pinned DESC` -> `sortOrder ASC` (non-null first) -> `priorityScore DESC` (nulls last) -> `due ASC` (nulls last) -> `createdAt ASC` -> `id ASC`.
   - `compareOrderedColumnCards`: `sortOrder === null` first (`updatedAt DESC`) -> `sortOrder ASC` -> `updatedAt DESC` -> `createdAt DESC` -> `id ASC`.
   - `compareSnoozedCards`: `deferUntil ASC` (nulls last) -> `updatedAt DESC` -> `id ASC`.
   - `computeReorderUpdates`: calculates midpoint `sortOrder` updates for single or multi-card contiguous block insertion, lazily re-spacing the column/group with `1000` steps when adjacent neighbors are `null` or gap `<= 1e-6`, and enforcing `pinned` / `unpinned` boundaries in `To-Do`.
-- [ ] Add unit tests in `packages/shared/src/__tests__/cardOrder.test.ts` and update `packages/shared/src/__tests__/schemas.test.ts` to cover schema defaults, midpoint insertion, lazy re-spacing, multi-card block moves, and `To-Do` pinned/unpinned isolation.
+- [x] Add unit tests in `packages/shared/src/__tests__/cardOrder.test.ts` and update `packages/shared/src/__tests__/schemas.test.ts` to cover schema defaults, midpoint insertion, lazy re-spacing, multi-card block moves, and `To-Do` pinned/unpinned isolation.
 
 **Validation Gate 1:**
 
@@ -57,16 +57,16 @@ Make moving cards on the Desktop Kanban Board feel tactile and immediate: pickin
 
 **Changes:**
 
-- [ ] Wire `sortOrder` into `apps/api/src/handlers/cards.ts`:
+- [x] Wire `sortOrder` into `apps/api/src/handlers/cards.ts`:
   - Persist optional `sortOrder` on `createCardHandler` and `updateCardHandler`, and track `sortOrder` in `TRACKED_CARD_DIFF_FIELDS`.
   - Clear `sortOrder: null` when `status` changes without an explicit `sortOrder`, on `changeCardStatusHandler`, on `completeCardHandler` (including recurring resets), and on `archiveCardHandler`.
   - Replace local `compareTodoCards` in `cards.ts` with shared `compareTodoCards`, `compareOrderedColumnCards`, and `compareSnoozedCards` in `listCardsHandler`.
-- [ ] Wire `sortOrder` into `apps/api/src/handlers/priorities.ts`:
+- [x] Wire `sortOrder` into `apps/api/src/handlers/priorities.ts`:
   - Apply optional `sortOrder` in `bulkUpdateCardsHandler` (clearing `sortOrder: null` when `status` changes without explicit `sortOrder`, or when archived), and include `sortOrder` in `BULK_TRACKED_DIFF_FIELDS`.
   - Clear `sortOrder: null` in `planBulkCompletion` (both non-recurring completion and recurring reset).
   - Verify `bulkUpdatePrioritiesHandler` never modifies `sortOrder`.
-- [ ] Expose optional `sortOrder` on `update_card` and `bulk_update_cards` schemas in `apps/api/src/mcp/server.ts`.
-- [ ] Add unit tests in `apps/api/src/__tests__/cards.unit.test.ts` and emulator tests in `apps/api/tests/prioritization.test.ts` / `apps/api/tests/bulk-safety.test.ts` covering `sortOrder` persistence, AI priority rescore preservation, status/complete/archive resets, and visibility isolation (`404` on unauthorized card IDs).
+- [x] Expose optional `sortOrder` on `update_card` and `bulk_update_cards` schemas in `apps/api/src/mcp/server.ts`.
+- [x] Add unit tests in `apps/api/src/__tests__/cards.unit.test.ts` and emulator tests in `apps/api/tests/prioritization.test.ts` / `apps/api/tests/bulk-safety.test.ts` covering `sortOrder` persistence, AI priority rescore preservation, status/complete/archive resets, and visibility isolation (`404` on unauthorized card IDs).
 
 **Validation Gate 2:**
 
@@ -80,19 +80,19 @@ Make moving cards on the Desktop Kanban Board feel tactile and immediate: pickin
 
 **Changes:**
 
-- [ ] Install `@dnd-kit/core`, `@dnd-kit/sortable`, and `@dnd-kit/utilities` in `apps/web/package.json`.
-- [ ] Add pure projection and optimistic cache update helpers in `apps/web/src/lib/kanbanBoard.ts` (and unit tests in `apps/web/src/__tests__/kanbanBoard.test.ts`):
+- [x] Install `@dnd-kit/core`, `@dnd-kit/sortable`, and `@dnd-kit/utilities` in `apps/web/package.json`.
+- [x] Add pure projection and optimistic cache update helpers in `apps/web/src/lib/kanbanBoard.ts` (and unit tests in `apps/web/src/__tests__/kanbanBoard.test.ts`):
   - Live drag-over column and `To-Do` group (`pinned` vs `unpinned`) projection so sibling cards shift apart smoothly during hover without mutating server state until drop.
   - Cross-column insertion index calculation, multi-select contiguous block resolution (`dragCardIds`), and optimistic `['cards', 'board', ...]` React Query cache updater.
-- [ ] Refactor `apps/web/src/components/KanbanBoardDnd.tsx`:
+- [x] Refactor `apps/web/src/components/KanbanBoardDnd.tsx`:
   - Configure `@dnd-kit` `DndContext` with `PointerSensor` (6px activation distance, `isKanbanDragBlockedTarget` guard, and post-drag click suppression), multi-container collision detection (`pointerWithin` with `closestCorners` fallback), and edge auto-scroll.
   - Render `<DragOverlay>` as a lifted floating hover card matching the source card's measured width, with elevated shadow, subtle tilt/scale (gated by reduced-motion preference), stacked multi-select badge (`Moving N cards`), and smooth settle `dropAnimation`.
   - Support `Escape` cancel to snap back cleanly without firing `onDrop`.
-- [ ] Update `apps/web/src/components/KanbanColumn.tsx` and `apps/web/src/pages/KanbanBoardPage.tsx`:
+- [x] Update `apps/web/src/components/KanbanColumn.tsx` and `apps/web/src/pages/KanbanBoardPage.tsx`:
   - Wrap columns (`Doing`, `Blocked`, `Done`, `Snoozed`) and `To-Do` (`pinned` / `unpinned`) groups in `SortableContext` (`verticalListSortingStrategy`) with `SortableCardRow` (`useSortable` GPU-composited `CSS.Transform.toString` and dashed drop-slot placeholder while dragging).
   - Use shared `compareTodoCards`, `compareOrderedColumnCards`, and `compareSnoozedCards` for board column sorting.
   - Perform optimistic React Query updates on drop via `computeReorderUpdates` + `bulkUpdateCards` (or `bulkCompleteCards` for `Done`, quick-edit snooze modal for `Snoozed`, and `deferUntil: null` wake for cards dragged out of `Snoozed`), rolling back and showing an error toast on failure.
-- [ ] Update `apps/web/src/index.css`:
+- [x] Update `apps/web/src/index.css`:
   - Add root `.kanban-dragging` class setting `cursor: grabbing` and `-webkit-user-select: none; user-select: none` for Safari text-selection suppression.
   - Gate spatial overlay tilt/scale and drop transitions inside `@media (prefers-reduced-motion: no-preference)`, keeping drop borders, dashed placeholders, and focus rings visible when `prefers-reduced-motion: reduce` is set.
   - Ensure drag-scrollable column containers do not use `scroll-behavior: smooth`.
@@ -110,12 +110,12 @@ Make moving cards on the Desktop Kanban Board feel tactile and immediate: pickin
 
 **Changes:**
 
-- [ ] Add `'move-up'` (`Shift+ArrowUp`) and `'move-down'` (`Shift+ArrowDown`) to `ListShortcutAction`, `isBoardColumnAction`, `plainListOrGlobal`, and `SHORTCUT_DEFINITIONS` in `apps/web/src/lib/shortcuts.ts`.
-- [ ] Extend `KanbanNavigation` in `apps/web/src/lib/kanbanBoard.ts` with `reorderCard: (direction: 'up' | 'down') => void` and wire `'move-up'` / `'move-down'` dispatch in `apps/web/src/hooks/useListKeyboardNav.tsx`.
-- [ ] Implement optimistic `reorderCard` in `apps/web/src/pages/KanbanBoardPage.tsx`:
+- [x] Add `'move-up'` (`Shift+ArrowUp`) and `'move-down'` (`Shift+ArrowDown`) to `ListShortcutAction`, `isBoardColumnAction`, `plainListOrGlobal`, and `SHORTCUT_DEFINITIONS` in `apps/web/src/lib/shortcuts.ts`.
+- [x] Extend `KanbanNavigation` in `apps/web/src/lib/kanbanBoard.ts` with `reorderCard: (direction: 'up' | 'down') => void` and wire `'move-up'` / `'move-down'` dispatch in `apps/web/src/hooks/useListKeyboardNav.tsx`.
+- [x] Implement optimistic `reorderCard` in `apps/web/src/pages/KanbanBoardPage.tsx`:
   - Compute target index within the active column/group (`To-Do` `pinned`, `To-Do` `unpinned`, `Doing`, or `Blocked`; no-op in `Done`/`Snoozed` or at group boundaries).
   - Persist via `computeReorderUpdates` + `bulkUpdateCards`, keep cursor focus on the moved card, scroll it into view (`block: 'nearest'`), and announce the new position via an `aria-live="polite"` region.
-- [ ] Add unit tests in `apps/web/src/__tests__/shortcuts.test.ts` and `apps/web/src/__tests__/kanbanBoard.test.ts`.
+- [x] Add unit tests in `apps/web/src/__tests__/shortcuts.test.ts` and `apps/web/src/__tests__/kanbanBoard.test.ts`.
 
 **Validation Gate 4:**
 
@@ -143,10 +143,10 @@ Walk through each discrete QA area live in desktop Chrome and Safari against the
 
 **Changes:**
 
-- [ ] Update `docs/PRD.md` (replace `"no fake within-column reordering"` with persisted `sortOrder`, animated board drag-and-drop, `To-Do` pinned/unpinned manual order across AI rescores, and `Shift+↑`/`Shift+↓` shortcuts).
+- [x] Update `docs/PRD.md` (replace `"no fake within-column reordering"` with persisted `sortOrder`, animated board drag-and-drop, `To-Do` pinned/unpinned manual order across AI rescores, and `Shift+↑`/`Shift+↓` shortcuts).
 - [ ] Mark all completed checkboxes in this file and set **Status** to `Complete`.
 - [ ] Move the row for `card-drag-reordering.md` from `Upcoming` to `Completed` in `docs/IMPLEMENTATION_PLAN.md` with a one-sentence summary.
-- [ ] Leave `README.md` unchanged unless a setup step or dependency note changed during execution.
+- [x] Leave `README.md` unchanged unless a setup step or dependency note changed during execution.
 
 **Final Validation Gate:**
 
