@@ -221,7 +221,29 @@ export function isCommandPaletteToggle(intent: KeyIntent): boolean {
   );
 }
 
+const CARD_DETAIL_DRAWER_SELECTOR = 'dialog.card-detail-drawer';
+
+function isOpenCardDetailDrawer(target: EventTarget | null): boolean {
+  const element = asClosestTarget(target);
+  return element?.closest(CARD_DETAIL_DRAWER_SELECTOR)?.open === true;
+}
+
+function isCardDetailActionKey(intent: KeyIntent): boolean {
+  if (intent.metaKey || intent.ctrlKey || intent.altKey || intent.shiftKey || intent.repeat) {
+    return false;
+  }
+  const key = intent.key.toLowerCase();
+  return key === 'c' || key === 'p' || key === 'r';
+}
+
 export function shouldDispatchShortcut(intent: KeyIntent, target: EventTarget | null): boolean {
+  if (
+    isCardDetailActionKey(intent) &&
+    !isEditableTarget(target) &&
+    isOpenCardDetailDrawer(target)
+  ) {
+    return true;
+  }
   if (isEditableTarget(target)) {
     return isCommandPaletteToggle(intent);
   }

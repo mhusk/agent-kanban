@@ -44,7 +44,7 @@ dialog.card-detail-drawer {
 }
 
 dialog.card-detail-drawer:modal {
-  width: min(36rem, 100vw);
+  width: min(48rem, 100vw);
   max-width: none;
   height: 100dvh;
   max-height: 100dvh;

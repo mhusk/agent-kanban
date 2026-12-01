@@ -81,6 +81,26 @@ describe('shortcut guards', () => {
     expect(shouldDispatchShortcut(key({ key: 'k', metaKey: true }), openDialog)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: 'k', ctrlKey: true }), roleDialog)).toBe(true);
     expect(shouldDispatchShortcut(key({ key: 'c' }), closedDialog)).toBe(true);
+
+    const drawer = target(
+      [DIALOG_SELECTOR, 'dialog.card-detail-drawer', ACTIVATION_TARGET_SELECTOR],
+      true,
+    );
+    const drawerField = target(
+      [
+        DIALOG_SELECTOR,
+        'dialog.card-detail-drawer',
+        EDITABLE_TARGET_SELECTOR,
+        ACTIVATION_TARGET_SELECTOR,
+      ],
+      true,
+    );
+    expect(shouldDispatchShortcut(key({ key: 'c' }), drawer)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: 'p' }), drawer)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: 'r' }), drawer)).toBe(true);
+    expect(shouldDispatchShortcut(key({ key: 'j' }), drawer)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: 'c', metaKey: true }), drawer)).toBe(false);
+    expect(shouldDispatchShortcut(key({ key: 'c' }), drawerField)).toBe(false);
     const button = target([ACTIVATION_TARGET_SELECTOR]);
     expect(isActivationTarget(button)).toBe(true);
     expect(isActivationTarget(plain)).toBe(false);

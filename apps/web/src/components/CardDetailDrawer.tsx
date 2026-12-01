@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { User } from '@agent-kanban/shared';
 import { useNavigate } from 'react-router-dom';
-import { CardDetailPage } from '../pages/CardDetailPage.js';
+import { DesktopCardPanel } from './DesktopCardPanel.js';
 
 export function CardDetailDrawer({ user }: { user: User }) {
   const navigate = useNavigate();
@@ -43,6 +43,8 @@ export function CardDetailDrawer({ user }: { user: User }) {
     const frame = window.requestAnimationFrame(restoreBoardScroll);
     return () => {
       window.cancelAnimationFrame(frame);
+      // Closing the dialog on unmount fires `close`. That must not navigate,
+      // or a remount (React Strict Mode) pops the card route.
       ignoreCloseRef.current = true;
       if (dialog.open) {
         dialog.close();
@@ -55,16 +57,24 @@ export function CardDetailDrawer({ user }: { user: User }) {
       ref={dialogRef}
       aria-label="Card details"
       className="card-detail-drawer"
-      onClose={close}
+      onCancel={(event) => {
+        if (
+          dialogRef.current?.querySelector(
+            '[data-inline-editor="open"], [data-addon-popover="open"]',
+          )
+        ) {
+          event.preventDefault();
+          return;
+        }
+        close();
+      }}
       onClick={(event) => {
         if (event.target === dialogRef.current) {
           close();
         }
       }}
     >
-      <div className="h-full overflow-y-auto p-4">
-        <CardDetailPage user={user} />
-      </div>
+      <DesktopCardPanel user={user} onClose={close} />
     </dialog>
   );
 }

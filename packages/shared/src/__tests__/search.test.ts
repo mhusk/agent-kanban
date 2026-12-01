@@ -96,6 +96,16 @@ describe('search tokenizer & card token builder', () => {
     expect(tokens).toContain('checklistitemtoken');
   });
 
+  it('matches words inside description marks and bullets', () => {
+    const tokens = buildSearchTokens({
+      title: 'Pantry',
+      description: '**filter**\n\n- oats',
+    });
+
+    expect(matchesSearchQuery(tokens, 'filter')).toBe(true);
+    expect(matchesSearchQuery(tokens, 'oats')).toBe(true);
+  });
+
   it('truncates words longer than MAX_SEARCH_PREFIX_LENGTH consistently in index and query', () => {
     const longWord = 'supercalifragilisticexpialidocious';
     expect(longWord.length).toBeGreaterThan(MAX_SEARCH_PREFIX_LENGTH);
