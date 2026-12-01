@@ -167,14 +167,16 @@ export function ClickToEditTitle({
           ) : null}
         </div>
       ) : (
-        <button
-          type="button"
-          aria-label={`${value}. Edit title`}
-          onClick={() => edit.setEditing(true)}
-          className="w-full rounded-lg px-1 py-0.5 text-left text-lg font-semibold wrap-break-word text-slate-900 hover:bg-slate-100"
-        >
-          {value}
-        </button>
+        <h1 className="m-0 text-lg font-semibold text-slate-900">
+          <button
+            type="button"
+            aria-label={`${value}. Edit title`}
+            onClick={() => edit.setEditing(true)}
+            className="w-full rounded-lg px-1 py-0.5 text-left font-semibold wrap-break-word hover:bg-slate-100"
+          >
+            {value}
+          </button>
+        </h1>
       )}
     </div>
   );
