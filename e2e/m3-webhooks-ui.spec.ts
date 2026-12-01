@@ -129,11 +129,9 @@ test.describe('M3.4 PWA Settings: Webhook Subscriptions Panel', () => {
         .getByText('https://alex-hooks.example.test/kanban'),
     ).toHaveCount(0);
 
-    // Create a Standard Webhooks (Grok) subscription, confirm badge + hidden secret + Refresh/lastDelivery display
-    const stdSecret = [
-      'whsec',
-      Buffer.from('standard-webhook-test-secret').toString('base64'),
-    ].join('_');
+    // Create a Standard Webhooks (Grok) subscription, confirm badge + hidden secret + Refresh/lastDelivery display.
+    // Obvious fixture only. A whsec_ prefix plus base64 matches GitHub's Stripe webhook signing-secret pattern.
+    const stdSecret = 'example-only-e2e-signing-secret';
     const webhooksAfterDelete = page.getByRole('region', { name: 'Webhook Subscriptions' });
     await webhooksAfterDelete.getByRole('button', { name: 'Add webhook' }).click();
     await webhooksAfterDelete
