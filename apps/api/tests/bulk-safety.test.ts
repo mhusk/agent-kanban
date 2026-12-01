@@ -749,4 +749,102 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     expect(cleared.data.cards[0]!.status).toBe('doing');
     expect(cleared.data.cards[0]!.followUpAt).toBeNull();
   });
+
+  it('clears sortOrder on complete, bulk complete, archive, and a status change without a new position', async () => {
+    const positioned = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Positioned complete', sortOrder: 3000 },
+    });
+    expect(positioned.status).toBe(201);
+    const completed = await apiRequest<{ card: Card }>(
+      `/api/cards/${positioned.data.card.id}/complete`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {},
+      },
+    );
+    expect(completed.status).toBe(200);
+    expect(completed.data.card.status).toBe('done');
+    expect(completed.data.card.sortOrder).toBeNull();
+
+    const bulkTarget = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Positioned bulk complete', sortOrder: 4000 },
+    });
+    const bulkDone = await apiRequest<{ cards: Card[] }>('/api/cards/bulk/complete', {
+      method: 'POST',
+      token: alexToken,
+      body: { cardIds: [bulkTarget.data.card.id] },
+    });
+    expect(bulkDone.status).toBe(200);
+    expect(bulkDone.data.cards[0]!.sortOrder).toBeNull();
+
+    const recurring = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Positioned recurring',
+        sortOrder: 8000,
+        due: '2026-05-01',
+        recurrence: { type: 'interval_after_completion', every: 7, unit: 'days' },
+      },
+    });
+    expect(recurring.status).toBe(201);
+    const reset = await apiRequest<{ card: Card; recurringReset: boolean }>(
+      `/api/cards/${recurring.data.card.id}/complete`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {},
+      },
+    );
+    expect(reset.status).toBe(200);
+    expect(reset.data.recurringReset).toBe(true);
+    expect(reset.data.card.status).toBe('todo');
+    expect(reset.data.card.sortOrder).toBeNull();
+
+    const archivedTarget = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Positioned archive', status: 'doing', sortOrder: 2500 },
+    });
+    const archived = await apiRequest<{ card: Card }>(
+      `/api/cards/${archivedTarget.data.card.id}/archive`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { archived: true },
+      },
+    );
+    expect(archived.status).toBe(200);
+    expect(archived.data.card.archived).toBe(true);
+    expect(archived.data.card.sortOrder).toBeNull();
+
+    const statusWithPosition = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Cross column drop', status: 'todo', sortOrder: 1000 },
+    });
+    const dropped = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: alexToken,
+      body: {
+        updates: [{ cardId: statusWithPosition.data.card.id, status: 'doing', sortOrder: 500 }],
+      },
+    });
+    expect(dropped.status).toBe(200);
+    expect(dropped.data.cards[0]!.status).toBe('doing');
+    expect(dropped.data.cards[0]!.sortOrder).toBe(500);
+
+    const clearedPosition = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: alexToken,
+      body: { updates: [{ cardId: statusWithPosition.data.card.id, status: 'blocked' }] },
+    });
+    expect(clearedPosition.status).toBe(200);
+    expect(clearedPosition.data.cards[0]!.sortOrder).toBeNull();
+  });
 });

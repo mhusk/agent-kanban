@@ -1,13 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { isCardDeferred, type Card, type CardStatus, type User } from '@agent-kanban/shared';
+import {
+  compareOrderedColumnCards,
+  compareSnoozedCards,
+  compareTodoCards,
+  isCardDeferred,
+  type Card,
+  type CardStatus,
+  type User,
+} from '@agent-kanban/shared';
 import { useLocation } from 'react-router-dom';
 import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
-import { CardRow, cardRowSelection } from '../components/CardRow.js';
+import { cardRowSelection } from '../components/CardRow.js';
 import { CardSearchField, FilterBar } from '../components/FilterBar.js';
-import { KanbanBoardDnd } from '../components/KanbanBoardDnd.js';
-import { ColumnCardComposer, KanbanColumn } from '../components/KanbanColumn.js';
+import {
+  KanbanBoardDnd,
+  useKanbanBoardDnd,
+  type KanbanDropResult,
+} from '../components/KanbanBoardDnd.js';
+import {
+  ColumnCardComposer,
+  KanbanColumn,
+  KanbanGroupFrame,
+  SortableCardRow,
+  idsToCards,
+} from '../components/KanbanColumn.js';
 import { QuickAddModal } from '../components/QuickAddModal.js';
 import { useOpenQuickEdit } from '../components/ShortcutChrome.js';
 import { useToast } from '../components/ToastProvider.js';
@@ -30,9 +49,17 @@ import { useAppAuth } from '../lib/auth.js';
 import { readBackgroundLocation } from '../lib/boardNavigation.js';
 import {
   adjacentStatusColumn,
+  applyBoardCardPatches,
+  buildKanbanGroups,
+  buildPositionalDropUpdates,
   columnDropUpdates,
+  columnForGroup,
+  keyboardReorderTarget,
+  type BoardCardPatch,
   type KanbanColumnId,
   type KanbanColumnSlice,
+  type KanbanGroupId,
+  type KanbanGroups,
 } from '../lib/kanbanBoard.js';
 import { formatSnoozeChips } from '../lib/scheduleUi.js';
 import { completeMessage, completeUndoUpdates, resolveActionCards } from '../lib/shortcuts.js';
@@ -58,28 +85,16 @@ export function splitPinnedTopFive(cards: readonly Card[]): {
   };
 }
 
-function compareTodo(left: Card, right: Card): number {
-  if (left.pinned !== right.pinned) {
-    return left.pinned ? -1 : 1;
+function compareDoneCards(left: Card, right: Card): number {
+  const updatedDiff = Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
+  if (updatedDiff !== 0) {
+    return updatedDiff;
   }
-  if (
-    left.priorityScore !== null &&
-    right.priorityScore !== null &&
-    left.priorityScore !== right.priorityScore
-  ) {
-    return right.priorityScore - left.priorityScore;
+  const createdDiff = Date.parse(right.createdAt) - Date.parse(left.createdAt);
+  if (createdDiff !== 0) {
+    return createdDiff;
   }
-  if (left.priorityScore !== null && right.priorityScore === null) {
-    return -1;
-  }
-  if (left.priorityScore === null && right.priorityScore !== null) {
-    return 1;
-  }
-  return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
-}
-
-function compareUpdatedDesc(left: Card, right: Card): number {
-  return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
+  return left.id.localeCompare(right.id);
 }
 
 function browserTimeZone(): string {
@@ -99,6 +114,16 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const showToast = useToast();
   const openQuickEdit = useOpenQuickEdit();
   const moveBusyRef = useRef(false);
+  const pendingDropRef = useRef<KanbanDropResult | null>(null);
+  const applyPositionalDropRef = useRef<(result: KanbanDropResult) => void>(() => {});
+  const finishMove = () => {
+    moveBusyRef.current = false;
+    const pending = pendingDropRef.current;
+    pendingDropRef.current = null;
+    if (pending) {
+      applyPositionalDropRef.current(pending);
+    }
+  };
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -106,6 +131,8 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [includeArchivedDone, setIncludeArchivedDone] = useState(false);
   const [showRemainingTodos, setShowRemainingTodos] = useState(false);
+  const [reorderAnnouncement, setReorderAnnouncement] = useState('');
+  const reorderScrollIdRef = useRef<string | null>(null);
   const [moreOptions, setMoreOptions] = useState<MoreOptionsDraft | null>(null);
   const [wakingId, setWakingId] = useState<string | null>(null);
   const searchSlot = useDesktopSearchSlot();
@@ -222,11 +249,11 @@ export function KanbanBoardPage({ user }: { user: User }) {
         }
       }
     }
-    todo.sort(compareTodo);
-    doing.sort(compareUpdatedDesc);
-    blocked.sort(compareUpdatedDesc);
-    done.sort(compareUpdatedDesc);
-    snoozed.sort(compareUpdatedDesc);
+    todo.sort(compareTodoCards);
+    doing.sort(compareOrderedColumnCards);
+    blocked.sort(compareOrderedColumnCards);
+    done.sort(compareDoneCards);
+    snoozed.sort(compareSnoozedCards);
     return { todo, doing, blocked, done, snoozed };
   }, [cardsQuery.data, includeArchivedDone, now, personFilter, selectedTag, user.id]);
 
@@ -238,6 +265,29 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const visibleTodo = showRemainingTodos
     ? [...todoSplit.above, ...todoSplit.remaining]
     : todoSplit.above;
+  const boardGroups = useMemo(
+    () =>
+      buildKanbanGroups({
+        todo: filtered.todo,
+        doing: filtered.doing,
+        blocked: filtered.blocked,
+        done: filtered.done,
+        snoozed: showSnoozed ? filtered.snoozed : [],
+        visibleTodoIds: visibleTodo.map((card) => card.id),
+      }),
+    [filtered, showSnoozed, visibleTodo],
+  );
+
+  useEffect(() => {
+    const cardId = reorderScrollIdRef.current;
+    if (!cardId) {
+      return;
+    }
+    reorderScrollIdRef.current = null;
+    document
+      .querySelector(`[data-card-row="${CSS.escape(cardId)}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [boardGroups, reorderAnnouncement]);
   const visibleCards = [
     ...visibleTodo,
     ...filtered.doing,
@@ -326,6 +376,87 @@ export function KanbanBoardPage({ user }: { user: User }) {
     />
   );
 
+  const errorMessage = (error: unknown) =>
+    isApiError(error) || error instanceof Error ? error.message : 'Unable to move the cards.';
+
+  const persistBoardPatches = async (updates: BoardCardPatch[]) => {
+    const snapshots = queryClient.getQueriesData<Card[]>({ queryKey: ['cards', 'board'] });
+    queryClient.setQueriesData<Card[]>({ queryKey: ['cards', 'board'] }, (current) =>
+      Array.isArray(current) ? applyBoardCardPatches(current, updates) : current,
+    );
+    try {
+      await bulkUpdateCards(
+        getAccessToken,
+        {
+          updates: updates.map((update) => ({
+            cardId: update.cardId,
+            ...(update.sortOrder !== undefined ? { sortOrder: update.sortOrder } : {}),
+            ...(update.status !== undefined ? { status: update.status } : {}),
+            ...(update.deferUntil !== undefined ? { deferUntil: update.deferUntil } : {}),
+            ...(update.pinned !== undefined ? { pinned: update.pinned } : {}),
+          })),
+        },
+        createIdempotencyKey('kanban-order'),
+      );
+      await invalidateCardsAndTags(queryClient);
+    } catch (error) {
+      for (const [key, data] of snapshots) {
+        queryClient.setQueryData(key, data);
+      }
+      showToast({ message: errorMessage(error) });
+    }
+  };
+
+  const serverGroupCards = (group: KanbanGroupId, groups: KanbanGroups): Card[] => {
+    const byId = new Map(visibleCards.map((card) => [card.id, card]));
+    return groups[group].flatMap((id) => {
+      const card = byId.get(id);
+      return card ? [card] : [];
+    });
+  };
+
+  const applyPositionalDrop = (result: KanbanDropResult) => {
+    if (result.cards.length === 0) {
+      return;
+    }
+    if (moveBusyRef.current) {
+      pendingDropRef.current = result;
+      return;
+    }
+    if (result.target === 'snoozed') {
+      if (result.origin !== 'snoozed') {
+        window.setTimeout(() => {
+          openQuickEdit('snooze', result.cards);
+        }, 50);
+      }
+      return;
+    }
+    if (result.target === 'done') {
+      if (result.origin !== 'done') {
+        void applyDrop(result.cards, 'done', result.origin);
+      }
+      return;
+    }
+    if (result.target !== 'todo' && result.target !== 'doing' && result.target !== 'blocked') {
+      return;
+    }
+    const updates = buildPositionalDropUpdates({
+      destination: serverGroupCards(result.targetGroup, boardGroups),
+      moving: result.cards,
+      targetIndex: result.targetIndex,
+      target: result.target,
+      now: new Date(),
+    });
+    if (updates.length === 0) {
+      return;
+    }
+    moveBusyRef.current = true;
+    void persistBoardPatches(updates).finally(() => {
+      finishMove();
+    });
+  };
+  applyPositionalDropRef.current = applyPositionalDrop;
+
   const applyDrop = async (
     dropped: readonly Card[],
     target: KanbanColumnId,
@@ -349,7 +480,6 @@ export function KanbanBoardPage({ user }: { user: User }) {
           createIdempotencyKey('kanban-complete'),
         );
         const undoUpdates = completeUndoUpdates(dropped, result.recurringResetCardIds);
-        moveBusyRef.current = false;
         await invalidateCardsAndTags(queryClient);
         showToast({
           message: completeMessage(dropped, result.recurringResetCardIds),
@@ -373,7 +503,6 @@ export function KanbanBoardPage({ user }: { user: User }) {
         return;
       }
       await bulkUpdateCards(getAccessToken, { updates }, createIdempotencyKey('kanban-move'));
-      moveBusyRef.current = false;
       await invalidateCardsAndTags(queryClient);
     } catch (error) {
       showToast({
@@ -381,7 +510,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
           isApiError(error) || error instanceof Error ? error.message : 'Unable to move the cards.',
       });
     } finally {
-      moveBusyRef.current = false;
+      finishMove();
     }
   };
 
@@ -404,7 +533,56 @@ export function KanbanBoardPage({ user }: { user: User }) {
     void applyDrop(cards, target, origin);
   };
 
-  useKanbanKeyboardNav({ columns: kanbanColumns, moveCards });
+  const reorderCard = (direction: 'up' | 'down') => {
+    if (!focusedCardId || moveBusyRef.current) {
+      return;
+    }
+    const card = visibleCards.find((candidate) => candidate.id === focusedCardId);
+    if (!card) {
+      return;
+    }
+    const group: KanbanGroupId = isCardDeferred(card, new Date())
+      ? 'snoozed'
+      : card.status === 'todo'
+        ? card.pinned
+          ? 'todo-pinned'
+          : 'todo-unpinned'
+        : card.status;
+    if (group === 'done' || group === 'snoozed') {
+      return;
+    }
+    const orderedIds = boardGroups[group];
+    const target = keyboardReorderTarget({ orderedIds, cardId: card.id, direction });
+    if (!target) {
+      return;
+    }
+    const column = columnForGroup(group);
+    if (column !== 'todo' && column !== 'doing' && column !== 'blocked') {
+      return;
+    }
+    const updates = buildPositionalDropUpdates({
+      destination: serverGroupCards(group, boardGroups),
+      moving: [card],
+      targetIndex: target.targetIndex,
+      target: column,
+      now: new Date(),
+    });
+    if (updates.length === 0) {
+      return;
+    }
+    const nextIndex =
+      direction === 'up' ? orderedIds.indexOf(card.id) - 1 : orderedIds.indexOf(card.id) + 1;
+    setReorderAnnouncement(
+      `Moved ${card.title} to position ${nextIndex + 1} of ${orderedIds.length}.`,
+    );
+    reorderScrollIdRef.current = card.id;
+    moveBusyRef.current = true;
+    void persistBoardPatches(updates).finally(() => {
+      finishMove();
+    });
+  };
+
+  useKanbanKeyboardNav({ columns: kanbanColumns, moveCards, reorderCard });
 
   const searchField = <CardSearchField searchText={searchText} onSearchChange={setSearchText} />;
 
@@ -459,12 +637,15 @@ export function KanbanBoardPage({ user }: { user: User }) {
         </p>
       ) : null}
 
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {reorderAnnouncement}
+      </div>
       <KanbanBoardDnd
         cards={visibleCards}
+        groups={boardGroups}
         selectedIds={selection.selectedIds}
-        onDrop={(dropped, target, origin) => {
-          void applyDrop(dropped, target, origin);
-        }}
+        usersById={usersById}
+        onDrop={applyPositionalDrop}
       >
         <div
           ref={scrollerRef}
@@ -610,54 +791,97 @@ function TodoColumnBody({
   selectionFor: (cardId: string) => ReturnType<typeof cardRowSelection>;
   linkState: unknown;
 }) {
-  if (above.length === 0 && remaining.length === 0) {
-    return <p className="px-1 py-4 text-center text-xs text-slate-500">No cards</p>;
+  const { projection, cardsById, draggingIds, draggingColumn } = useKanbanBoardDnd();
+  const serverCards = [...above, ...remaining];
+  const serverPinned = serverCards.filter((card) => card.pinned);
+  const serverUnpinned = serverCards.filter((card) => !card.pinned);
+  const keepDraggedCards = (server: readonly Card[], projected: Card[]): Card[] => {
+    if (draggingColumn !== 'todo') {
+      return projected;
+    }
+    const moving = new Set(draggingIds);
+    const stayed = server.filter(
+      (card) => moving.has(card.id) && !projected.some((item) => item.id === card.id),
+    );
+    return stayed.length > 0 ? [...stayed, ...projected] : projected;
+  };
+  const pinned = keepDraggedCards(
+    serverPinned,
+    projection ? idsToCards(projection.groups['todo-pinned'], cardsById) : serverPinned,
+  );
+  const visibleUnpinned = keepDraggedCards(
+    serverUnpinned,
+    projection
+      ? idsToCards(projection.groups['todo-unpinned'], cardsById)
+      : expanded
+        ? serverUnpinned
+        : serverUnpinned.slice(0, TOP_TODO_LIMIT),
+  );
+  const topUnpinned = visibleUnpinned.slice(0, TOP_TODO_LIMIT);
+  const restUnpinned = expanded || projection ? visibleUnpinned.slice(TOP_TODO_LIMIT) : [];
+  const moving = new Set(draggingIds);
+  const sortableId = (card: Card) => !moving.has(card.id) || draggingColumn === 'todo';
+  const row = (card: Card) =>
+    moving.has(card.id) && draggingColumn !== 'todo' ? (
+      <li
+        key={card.id}
+        aria-hidden="true"
+        className="min-h-16 rounded-xl border border-dashed border-slate-300"
+      />
+    ) : (
+      <SortableCardRow
+        key={card.id}
+        card={card}
+        usersById={usersById}
+        selection={selectionFor(card.id)}
+        linkState={linkState}
+      />
+    );
+
+  if (!projection && serverCards.length === 0) {
+    return (
+      <SortableContext items={[]} strategy={verticalListSortingStrategy}>
+        <KanbanGroupFrame groupId="todo-unpinned">
+          <p className="px-1 py-4 text-center text-xs text-slate-500">No cards</p>
+        </KanbanGroupFrame>
+      </SortableContext>
+    );
   }
+
   return (
     <div className="space-y-2">
-      {above.length > 0 ? (
-        <ul className="space-y-2">
-          {above.map((card) => (
-            <CardRow
-              key={card.id}
-              card={card}
-              usersById={usersById}
-              selection={selectionFor(card.id)}
-              linkState={linkState}
-            />
-          ))}
-        </ul>
-      ) : null}
-      <div className="flex items-center gap-2 py-1 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-        <span className="h-px flex-1 bg-slate-300" />
-        Top 5
-        <span className="h-px flex-1 bg-slate-300" />
-      </div>
-      {remaining.length > 0 ? (
-        <>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={onToggleExpanded}
-            className="min-h-11 w-full rounded-xl text-sm font-medium text-slate-700 hover:bg-white"
-          >
-            {expanded ? `Hide ${remaining.length} more` : `Show ${remaining.length} more`}
-          </button>
-          {expanded ? (
-            <ul className="space-y-2">
-              {remaining.map((card) => (
-                <CardRow
-                  key={card.id}
-                  card={card}
-                  usersById={usersById}
-                  selection={selectionFor(card.id)}
-                  linkState={linkState}
-                />
-              ))}
-            </ul>
+      <SortableContext
+        items={pinned.filter(sortableId).map((card) => card.id)}
+        strategy={verticalListSortingStrategy}
+      >
+        <KanbanGroupFrame groupId="todo-pinned">
+          {pinned.length > 0 ? <ul className="space-y-2">{pinned.map(row)}</ul> : null}
+        </KanbanGroupFrame>
+      </SortableContext>
+      <SortableContext
+        items={visibleUnpinned.filter(sortableId).map((card) => card.id)}
+        strategy={verticalListSortingStrategy}
+      >
+        <KanbanGroupFrame groupId="todo-unpinned">
+          {topUnpinned.length > 0 ? <ul className="space-y-2">{topUnpinned.map(row)}</ul> : null}
+          <div className="flex items-center gap-2 py-1 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+            <span className="h-px flex-1 bg-slate-300" />
+            Top 5
+            <span className="h-px flex-1 bg-slate-300" />
+          </div>
+          {remaining.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={onToggleExpanded}
+              className="min-h-11 w-full rounded-xl text-sm font-medium text-slate-700 hover:bg-white"
+            >
+              {expanded ? `Hide ${remaining.length} more` : `Show ${remaining.length} more`}
+            </button>
           ) : null}
-        </>
-      ) : null}
+          {restUnpinned.length > 0 ? <ul className="space-y-2">{restUnpinned.map(row)}</ul> : null}
+        </KanbanGroupFrame>
+      </SortableContext>
     </div>
   );
 }

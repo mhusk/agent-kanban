@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { CardSchema, type Card } from '@agent-kanban/shared';
 import {
   buildCardUrl,
+  compareOrderedColumnCards,
+  compareSnoozedCards,
   compareTodoCards,
+  compareUpdatedDesc,
   extractTrelloShortLink,
+  listCardComparator,
   nextMonotonicIso,
   paginateItemsByCursorAndBytes,
+  resolveSortOrder,
   toCompactCard,
   toPublicCard,
 } from '../handlers/cards.js';
@@ -130,6 +135,88 @@ describe('Card handler & service unit tests', () => {
       'c-unscored-late',
       'c-unscored-nodue-early',
     ]);
+  });
+
+  it('puts manual sortOrder ahead of priority in To-Do and null sortOrder ahead of positions in Doing', () => {
+    const manual = makeCard({ id: 'manual', sortOrder: 1000, priorityScore: 1 });
+    const scored = makeCard({ id: 'scored', sortOrder: null, priorityScore: 99 });
+    expect([scored, manual].sort(compareTodoCards).map((card) => card.id)).toEqual([
+      'manual',
+      'scored',
+    ]);
+
+    const fresh = makeCard({
+      id: 'fresh',
+      status: 'doing',
+      sortOrder: null,
+      updatedAt: '2026-05-03T00:00:00.000Z',
+    });
+    const placed = makeCard({
+      id: 'placed',
+      status: 'doing',
+      sortOrder: 1000,
+      updatedAt: '2026-05-04T00:00:00.000Z',
+    });
+    expect([placed, fresh].sort(compareOrderedColumnCards).map((card) => card.id)).toEqual([
+      'fresh',
+      'placed',
+    ]);
+  });
+
+  it('clears sortOrder when status changes or a card is archived unless a position is explicit', () => {
+    expect(
+      resolveSortOrder({
+        existing: 1000,
+        explicit: undefined,
+        statusChanged: true,
+        archived: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveSortOrder({
+        existing: 1000,
+        explicit: 2500,
+        statusChanged: true,
+        archived: false,
+      }),
+    ).toBe(2500);
+    expect(
+      resolveSortOrder({
+        existing: 1000,
+        explicit: undefined,
+        statusChanged: false,
+        archived: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveSortOrder({
+        existing: 1000,
+        explicit: undefined,
+        statusChanged: false,
+        archived: false,
+      }),
+    ).toBe(1000);
+  });
+
+  it('picks the column comparator for an unscoped list query', () => {
+    expect(
+      listCardComparator({ statusFilter: ['todo'], sort: undefined, allDeferred: false }),
+    ).toBe(compareTodoCards);
+    expect(
+      listCardComparator({ statusFilter: ['doing'], sort: undefined, allDeferred: false }),
+    ).toBe(compareOrderedColumnCards);
+    expect(
+      listCardComparator({ statusFilter: ['blocked'], sort: undefined, allDeferred: false }),
+    ).toBe(compareOrderedColumnCards);
+    expect(
+      listCardComparator({ statusFilter: ['done'], sort: undefined, allDeferred: false }),
+    ).toBe(compareUpdatedDesc);
+    expect(
+      listCardComparator({ statusFilter: undefined, sort: 'priority', allDeferred: true }),
+    ).toBe(compareTodoCards);
+    expect(
+      listCardComparator({ statusFilter: undefined, sort: undefined, allDeferred: true }),
+    ).toBe(compareSnoozedCards);
   });
 
   it('computes field diffs using deep structural equality', () => {

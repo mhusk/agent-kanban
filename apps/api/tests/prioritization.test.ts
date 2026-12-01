@@ -336,4 +336,76 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     expect(staleIds).toContain(staleCardId);
     expect(staleIds).not.toContain('card-seed-1');
   });
+
+  it('persists sortOrder across priority rescores and returns 404 for an unauthorized card id', async () => {
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: samToken,
+      body: { title: 'Manual order task', status: 'doing', sortOrder: 2000 },
+    });
+    expect(created.status).toBe(201);
+    expect(created.data.card.sortOrder).toBe(2000);
+
+    const moved = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: samToken,
+      body: { updates: [{ cardId: created.data.card.id, sortOrder: 1500 }] },
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.data.cards[0]!.sortOrder).toBe(1500);
+
+    const rescored = await apiRequest<{ cards: Card[] }>('/api/cards/priorities', {
+      method: 'PATCH',
+      token: samToken,
+      body: {
+        updates: [
+          {
+            cardId: created.data.card.id,
+            priorityScore: 70,
+            priorityReason: 'Still manually placed',
+          },
+        ],
+      },
+    });
+    expect(rescored.status).toBe(200);
+    expect(rescored.data.cards[0]!.priorityScore).toBe(70);
+    expect(rescored.data.cards[0]!.sortOrder).toBe(1500);
+
+    const statusReset = await apiRequest<{ card: Card }>(
+      `/api/cards/${created.data.card.id}/status`,
+      {
+        method: 'POST',
+        token: samToken,
+        body: { status: 'blocked' },
+      },
+    );
+    expect(statusReset.status).toBe(200);
+    expect(statusReset.data.card.status).toBe('blocked');
+    expect(statusReset.data.card.sortOrder).toBeNull();
+
+    const alexPrivate = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Alex only order',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: [],
+        sortOrder: 1000,
+      },
+    });
+    expect(alexPrivate.status).toBe(201);
+    const hidden = await apiRequest<ApiErrorBody>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: samToken,
+      body: { updates: [{ cardId: alexPrivate.data.card.id, sortOrder: 5 }] },
+    });
+    expect(hidden.status).toBe(404);
+    const stillPrivate = await apiRequest<{ card: Card }>(
+      `/api/cards/${alexPrivate.data.card.id}`,
+      {
+        token: alexToken,
+      },
+    );
+    expect(stillPrivate.data.card.sortOrder).toBe(1000);
+  });
 });

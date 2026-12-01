@@ -458,6 +458,7 @@ export function createMcpServer(
           dueHasTime: z.boolean().optional(),
           recurrence: RecurrenceSchema.nullable().optional(),
           pinned: z.boolean().optional(),
+          sortOrder: z.number().finite().nullable().optional(),
           deferUntil: IsoDateTimeSchema.nullable().optional(),
           followUpAt: IsoDateTimeSchema.nullable().optional(),
           waitingOn: WaitingOnInputSchema.optional(),
@@ -578,7 +579,7 @@ export function createMcpServer(
     'bulk_update_cards',
     {
       description:
-        'Atomically update status, tags, due, archive, assignees, deferUntil, followUpAt, pinned, or rescore across visible cards. Recurring cards cannot be set to done; use bulk_complete_cards. A follow-up datetime can only be set on a blocked card.',
+        'Atomically update status, tags, due, archive, assignees, deferUntil, followUpAt, pinned, sortOrder, or rescore across visible cards. Recurring cards cannot be set to done; use bulk_complete_cards. A follow-up datetime can only be set on a blocked card.',
       inputSchema: {
         updates: z.array(BulkCardUpdateItemSchema).min(1).max(200),
         idempotencyKey: z.string().optional(),

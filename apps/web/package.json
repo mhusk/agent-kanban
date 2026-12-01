@@ -5,6 +5,9 @@
   "type": "module",
   "dependencies": {
     "@agent-kanban/shared": "workspace:*",
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
     "@tanstack/react-query": "^5.108.3",
     "@workos-inc/authkit-react": "^0.16.3",
     "heic-to": "^1.6.7",
