@@ -144,6 +144,7 @@ export const CardSchema = z.object({
   dueHasTime: z.boolean().default(false),
   recurrence: RecurrenceSchema.nullable(),
   pinned: z.boolean().default(false),
+  sortOrder: z.number().finite().nullable().default(null),
   deferUntil: IsoDateTimeSchema.nullable().default(null),
   followUpAt: IsoDateTimeSchema.nullable().default(null),
   waitingOn: z.string().trim().min(1).max(200).nullable().default(null),
@@ -314,6 +315,7 @@ export const CreateCardInputSchema = z.object({
   dueHasTime: z.boolean().optional().default(false),
   recurrence: RecurrenceSchema.nullable().optional().default(null),
   pinned: z.boolean().optional().default(false),
+  sortOrder: z.number().finite().nullable().optional(),
   deferUntil: IsoDateTimeSchema.nullable().optional().default(null),
   followUpAt: IsoDateTimeSchema.nullable().optional().default(null),
   waitingOn: WaitingOnInputSchema.optional().default(null),
@@ -341,6 +343,7 @@ export const UpdateCardInputSchema = z
     dueHasTime: z.boolean().optional(),
     recurrence: RecurrenceSchema.nullable().optional(),
     pinned: z.boolean().optional(),
+    sortOrder: z.number().finite().nullable().optional(),
     deferUntil: IsoDateTimeSchema.nullable().optional(),
     followUpAt: IsoDateTimeSchema.nullable().optional(),
     waitingOn: WaitingOnInputSchema.optional(),
@@ -413,6 +416,7 @@ export const BulkCardUpdateItemSchema = z.object({
   deferUntil: IsoDateTimeSchema.nullable().optional(),
   followUpAt: IsoDateTimeSchema.nullable().optional(),
   pinned: z.boolean().optional(),
+  sortOrder: z.number().finite().nullable().optional(),
   rescoreRequested: z.boolean().optional(),
 });
 export type BulkCardUpdateItem = z.infer<typeof BulkCardUpdateItemSchema>;

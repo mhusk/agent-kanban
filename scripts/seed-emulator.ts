@@ -43,7 +43,7 @@ export function buildSeedCards(now: Date = new Date()): Card[] {
   const inThreeDaysIso = offsetIsoDays(now, 3);
   const inSevenDaysIso = offsetIsoDays(now, 7);
 
-  const rawCards: Card[] = [
+  const rawCards = [
     {
       id: 'card-seed-1',
       title: 'Schedule annual HVAC tune-up',

@@ -196,6 +196,10 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
         case 'move-right':
           kanbanRef.current?.current.moveCards(action === 'move-left' ? 'left' : 'right');
           return;
+        case 'move-up':
+        case 'move-down':
+          kanbanRef.current?.current.reorderCard(action === 'move-up' ? 'up' : 'down');
+          return;
         case 'toggle-selection': {
           const cardId = focusedIdRef.current;
           if (cardId) {

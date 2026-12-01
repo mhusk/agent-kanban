@@ -1,4 +1,5 @@
 import {
+  computeReorderUpdates,
   isCardDeferred,
   type BulkCardUpdateItem,
   type Card,
@@ -21,6 +22,7 @@ export interface KanbanColumnSlice {
 export interface KanbanNavigation {
   columns: readonly KanbanColumnSlice[];
   moveCards: (direction: 'left' | 'right') => void;
+  reorderCard: (direction: 'up' | 'down') => void;
 }
 
 const DRAG_BLOCK_SELECTOR = 'button, input, textarea, select, [role="checkbox"]';
@@ -154,4 +156,314 @@ function locateCard(
     }
   }
   return null;
+}
+
+export const KANBAN_GROUP_IDS = [
+  'todo-pinned',
+  'todo-unpinned',
+  'doing',
+  'blocked',
+  'done',
+  'snoozed',
+] as const;
+
+export type KanbanGroupId = (typeof KANBAN_GROUP_IDS)[number];
+
+export interface KanbanGroups {
+  'todo-pinned': string[];
+  'todo-unpinned': string[];
+  doing: string[];
+  blocked: string[];
+  done: string[];
+  snoozed: string[];
+}
+
+export interface KanbanDragProjection {
+  groups: KanbanGroups;
+  targetGroup: KanbanGroupId;
+  targetIndex: number;
+}
+
+export interface BoardCardPatch {
+  cardId: string;
+  sortOrder?: number | null;
+  status?: CardStatus;
+  deferUntil?: string | null;
+  pinned?: boolean;
+}
+
+export function emptyKanbanGroups(): KanbanGroups {
+  return {
+    'todo-pinned': [],
+    'todo-unpinned': [],
+    doing: [],
+    blocked: [],
+    done: [],
+    snoozed: [],
+  };
+}
+
+export function isKanbanGroupId(value: string): value is KanbanGroupId {
+  return (KANBAN_GROUP_IDS as readonly string[]).includes(value);
+}
+
+export function columnForGroup(group: KanbanGroupId): KanbanColumnId {
+  switch (group) {
+    case 'todo-pinned':
+    case 'todo-unpinned':
+      return 'todo';
+    case 'doing':
+    case 'blocked':
+    case 'done':
+    case 'snoozed':
+      return group;
+    default: {
+      const neverGroup: never = group;
+      return neverGroup;
+    }
+  }
+}
+
+export function buildKanbanGroups(input: {
+  todo: readonly Pick<Card, 'id' | 'pinned'>[];
+  doing: readonly Pick<Card, 'id'>[];
+  blocked: readonly Pick<Card, 'id'>[];
+  done: readonly Pick<Card, 'id'>[];
+  snoozed: readonly Pick<Card, 'id'>[];
+  visibleTodoIds: readonly string[];
+}): KanbanGroups {
+  const groups = emptyKanbanGroups();
+  const visibleTodo = new Set(input.visibleTodoIds);
+  for (const card of input.todo) {
+    if (!visibleTodo.has(card.id)) {
+      continue;
+    }
+    groups[card.pinned ? 'todo-pinned' : 'todo-unpinned'].push(card.id);
+  }
+  groups.doing = input.doing.map((card) => card.id);
+  groups.blocked = input.blocked.map((card) => card.id);
+  groups.done = input.done.map((card) => card.id);
+  groups.snoozed = input.snoozed.map((card) => card.id);
+  return groups;
+}
+
+export function findKanbanGroup(
+  groups: KanbanGroups,
+  cardId: string,
+): { group: KanbanGroupId; index: number } | null {
+  for (const group of KANBAN_GROUP_IDS) {
+    const index = groups[group].indexOf(cardId);
+    if (index >= 0) {
+      return { group, index };
+    }
+  }
+  return null;
+}
+
+function cloneGroups(groups: KanbanGroups): KanbanGroups {
+  return {
+    'todo-pinned': [...groups['todo-pinned']],
+    'todo-unpinned': [...groups['todo-unpinned']],
+    doing: [...groups.doing],
+    blocked: [...groups.blocked],
+    done: [...groups.done],
+    snoozed: [...groups.snoozed],
+  };
+}
+
+function todoHomeGroup(activeGroup: KanbanGroupId, activePinned: boolean): KanbanGroupId {
+  if (activeGroup === 'todo-pinned' || activeGroup === 'todo-unpinned') {
+    return activeGroup;
+  }
+  return activePinned ? 'todo-pinned' : 'todo-unpinned';
+}
+
+export function resolveDragMovingIds(input: {
+  groups: KanbanGroups;
+  dragIds: readonly string[];
+  activeId: string;
+  activeGroup: KanbanGroupId;
+}): string[] {
+  const selected = new Set(input.dragIds);
+  selected.add(input.activeId);
+  const visual = KANBAN_GROUP_IDS.flatMap((group) => input.groups[group]);
+  const ordered = visual.filter((id) => selected.has(id));
+  if (input.activeGroup === 'todo-pinned' || input.activeGroup === 'todo-unpinned') {
+    const sameGroup = ordered.filter((id) => input.groups[input.activeGroup].includes(id));
+    return sameGroup.length > 0 ? sameGroup : [input.activeId];
+  }
+  return ordered.length > 0 ? ordered : [input.activeId];
+}
+
+/**
+ * Live hover order. `targetIndex` is the insertion index after the moving ids
+ * are removed from the target group.
+ */
+export function projectKanbanDrag(input: {
+  groups: KanbanGroups;
+  movingIds: readonly string[];
+  overId: string | null;
+  overPlacement: 'before' | 'after';
+  activeGroup: KanbanGroupId;
+  activePinned: boolean;
+}): KanbanDragProjection {
+  const movingIds = input.movingIds.length > 0 ? [...input.movingIds] : [];
+  const movingSet = new Set(movingIds);
+  const origin = findKanbanGroup(input.groups, movingIds[0] ?? '');
+  const restoredIndex = (() => {
+    if (!origin) {
+      return 0;
+    }
+    const before = input.groups[origin.group]
+      .slice(0, origin.index)
+      .filter((id) => movingSet.has(id)).length;
+    return origin.index - before;
+  })();
+
+  if (movingIds.length === 0 || input.overId === null || movingSet.has(input.overId)) {
+    return {
+      groups: cloneGroups(input.groups),
+      targetGroup: origin?.group ?? input.activeGroup,
+      targetIndex: restoredIndex,
+    };
+  }
+
+  const groups = cloneGroups(input.groups);
+  for (const group of KANBAN_GROUP_IDS) {
+    groups[group] = groups[group].filter((id) => !movingSet.has(id));
+  }
+
+  let targetGroup: KanbanGroupId = input.activeGroup;
+  let targetIndex = restoredIndex;
+  if (isKanbanGroupId(input.overId)) {
+    targetGroup = input.overId;
+    targetIndex = input.overPlacement === 'before' ? 0 : groups[targetGroup].length;
+  } else {
+    const over = findKanbanGroup(groups, input.overId);
+    if (over) {
+      targetGroup = over.group;
+      targetIndex = over.index + (input.overPlacement === 'after' ? 1 : 0);
+    }
+  }
+
+  if (targetGroup === 'todo-pinned' || targetGroup === 'todo-unpinned') {
+    const home = todoHomeGroup(input.activeGroup, input.activePinned);
+    if (targetGroup !== home) {
+      targetGroup = home;
+      targetIndex = home === 'todo-pinned' ? groups['todo-pinned'].length : 0;
+    }
+  }
+
+  const bounded = Math.min(groups[targetGroup].length, Math.max(0, targetIndex));
+  groups[targetGroup] = [
+    ...groups[targetGroup].slice(0, bounded),
+    ...movingIds,
+    ...groups[targetGroup].slice(bounded),
+  ];
+  return { groups, targetGroup, targetIndex: bounded };
+}
+
+export function keyboardReorderTarget(input: {
+  orderedIds: readonly string[];
+  cardId: string;
+  direction: 'up' | 'down';
+}): { targetIndex: number } | null {
+  const index = input.orderedIds.indexOf(input.cardId);
+  if (index < 0) {
+    return null;
+  }
+  switch (input.direction) {
+    case 'up':
+      if (index === 0) {
+        return null;
+      }
+      return { targetIndex: index - 1 };
+    case 'down':
+      if (index >= input.orderedIds.length - 1) {
+        return null;
+      }
+      return { targetIndex: index + 1 };
+    default: {
+      const neverDirection: never = input.direction;
+      return neverDirection;
+    }
+  }
+}
+
+export function buildPositionalDropUpdates(input: {
+  destination: readonly Pick<Card, 'id' | 'sortOrder' | 'pinned' | 'status' | 'deferUntil'>[];
+  moving: readonly Pick<Card, 'id' | 'sortOrder' | 'pinned' | 'status' | 'deferUntil'>[];
+  targetIndex: number;
+  target: 'todo' | 'doing' | 'blocked';
+  now: Date;
+}): BulkCardUpdateItem[] {
+  if (input.moving.length === 0) {
+    return [];
+  }
+  const sortUpdates = computeReorderUpdates({
+    orderedCards: input.destination.map((card) => ({
+      id: card.id,
+      sortOrder: card.sortOrder,
+      pinned: card.pinned,
+    })),
+    movingIds: input.moving.map((card) => card.id),
+    targetIndex: input.targetIndex,
+    column: input.target,
+    incomingPinned: input.moving[0]?.pinned ?? false,
+  });
+  const sortById = new Map(sortUpdates.map((update) => [update.cardId, update.sortOrder]));
+  const movingById = new Map(input.moving.map((card) => [card.id, card]));
+  const items: BulkCardUpdateItem[] = [];
+  for (const update of sortUpdates) {
+    const moving = movingById.get(update.cardId);
+    if (!moving) {
+      items.push({ cardId: update.cardId, sortOrder: update.sortOrder });
+      continue;
+    }
+    const deferred = isCardDeferred(moving, input.now);
+    items.push({
+      cardId: moving.id,
+      sortOrder: update.sortOrder,
+      ...(moving.status !== input.target ? { status: input.target } : {}),
+      ...(deferred ? { deferUntil: null } : {}),
+    });
+  }
+  for (const moving of input.moving) {
+    if (sortById.has(moving.id)) {
+      continue;
+    }
+    const deferred = isCardDeferred(moving, input.now);
+    if (moving.status === input.target && !deferred) {
+      continue;
+    }
+    items.push({
+      cardId: moving.id,
+      ...(moving.status !== input.target ? { status: input.target } : {}),
+      ...(deferred ? { deferUntil: null } : {}),
+    });
+  }
+  return items;
+}
+
+export function applyBoardCardPatches<T extends { id: string }>(
+  cards: readonly T[],
+  patches: readonly BoardCardPatch[],
+): T[] {
+  if (patches.length === 0) {
+    return [...cards];
+  }
+  const byId = new Map(patches.map((patch) => [patch.cardId, patch]));
+  return cards.map((card) => {
+    const patch = byId.get(card.id);
+    if (!patch) {
+      return card;
+    }
+    return {
+      ...card,
+      ...(patch.sortOrder !== undefined ? { sortOrder: patch.sortOrder } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.deferUntil !== undefined ? { deferUntil: patch.deferUntil } : {}),
+      ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+    };
+  });
 }

@@ -56,8 +56,50 @@ dialog.card-detail-drawer:modal {
   display: none;
 }
 
-[data-card-row][data-dragging='true'] {
-  opacity: 0.45;
+.kanban-dragging,
+.kanban-dragging * {
+  cursor: grabbing;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+[data-kanban-scroll],
+[data-kanban-column-scroll] {
+  scroll-behavior: auto;
+  overflow-anchor: none;
+}
+
+.kanban-drop-placeholder {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+}
+
+.kanban-drop-placeholder > * {
+  visibility: hidden;
+}
+
+.kanban-drag-overlay {
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+}
+
+.kanban-drag-badge {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  border-radius: 9999px;
+  background: #0f172a;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: white;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kanban-drag-overlay {
+    transform: rotate(2deg) scale(1.02);
+  }
 }
 
 [data-card-row],
