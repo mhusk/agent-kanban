@@ -216,7 +216,7 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 - Unread count resets to `0` immediately or overdue cards don't alert right away: any visible granted client calls `POST /api/push/ack` (clearing the shared `unreadCount` across devices), and `scanDueCards` checks due/overdue/unsnooze/follow-up cards on its 15-minute schedule (once per due cycle). Desktop Chrome/macOS also ignores `app_badge` and respects macOS Focus settings.
 - `201` accepted by APNs with nothing shown on iPhone: ensure the Home Screen copy was added with **Open as Web App** on from the exact `PUBLIC_APP_ORIGIN`, or attach Safari's **Develop** Web Inspector from macOS to inspect the Home Screen web app.
 - Rotating `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` invalidates existing subscriptions (`VapidPkHashMismatch`); signed-in devices resync on launch or via **Turn off** → **Enable notifications**.
-- See [`docs/features/ios-home-screen-push.md`](features/ios-home-screen-push.md) for the full list of iOS and multi-device implementation gotchas.
+- See [`docs/features/completed/ios-home-screen-push.md`](features/completed/ios-home-screen-push.md) for the full list of iOS and multi-device implementation gotchas.
 
 ---
 
