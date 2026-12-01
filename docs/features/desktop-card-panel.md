@@ -200,8 +200,8 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Changes:**
 
-- [ ] Wire Members, Tags, and Dates in the add-on column to the existing popovers and card mutations. Each request sends `ifUpdatedAt` and only that control's fields.
-- [ ] Chips update from the saved card. Aware viewers are inside Members. Waiting on and check back are inside Dates and show as chips only when set.
+- [x] Wire Members, Tags, and Dates in the add-on column to the existing popovers and card mutations. Each request sends `ifUpdatedAt` and only that control's fields.
+- [x] Chips update from the saved card. Aware viewers are inside Members. Waiting on and check back are inside Dates and show as chips only when set.
 
 **Validation Gate 4:**
 

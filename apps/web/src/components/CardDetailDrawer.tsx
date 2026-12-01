@@ -58,7 +58,11 @@ export function CardDetailDrawer({ user }: { user: User }) {
       aria-label="Card details"
       className="card-detail-drawer"
       onCancel={(event) => {
-        if (dialogRef.current?.querySelector('[data-inline-editor="open"]')) {
+        if (
+          dialogRef.current?.querySelector(
+            '[data-inline-editor="open"], [data-addon-popover="open"]',
+          )
+        ) {
           event.preventDefault();
           return;
         }

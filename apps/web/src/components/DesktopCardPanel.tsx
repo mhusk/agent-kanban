@@ -1,6 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { isCardDeferred, type Card, type CardStatus, type User } from '@agent-kanban/shared';
+import {
+  isCardDeferred,
+  type Card,
+  type CardStatus,
+  type UpdateCardInput,
+  type User,
+} from '@agent-kanban/shared';
 import { X } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { useRegisterDetailCard } from '../hooks/useListKeyboardNav.js';
@@ -28,23 +34,13 @@ import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
+import { PanelAddOns } from './PanelAddOns.js';
 
 const STATUS_OPTIONS = [
   { status: 'todo', label: 'To-Do' },
   { status: 'doing', label: 'Doing' },
   { status: 'blocked', label: 'Blocked' },
 ] as const satisfies ReadonlyArray<{ status: CardStatus; label: string }>;
-
-const ADD_ON_LABELS = [
-  'Members',
-  'Tags',
-  'Dates',
-  'Checklist',
-  'Attachment',
-  'Link',
-  'Repeat',
-  'Snooze',
-] as const;
 
 function errorMessage(err: unknown): string {
   if (isApiError(err)) {
@@ -99,18 +95,6 @@ function Chip({ label, tone = 'neutral' }: { label: string; tone?: 'neutral' | '
   );
 }
 
-function AddOnButton({ label }: { label: string }) {
-  return (
-    <button
-      type="button"
-      disabled
-      className="h-8 w-full rounded-lg px-2 text-left text-xs font-medium text-slate-500"
-    >
-      {label}
-    </button>
-  );
-}
-
 export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () => void }) {
   const { id: cardId = '' } = useParams<{ id: string }>();
   const { getAccessToken } = useAppAuth();
@@ -122,6 +106,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
   const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
   const [pendingItemChecks, setPendingItemChecks] = useState<Record<string, boolean>>({});
   const postLock = useRef(false);
+  const saveChain = useRef(Promise.resolve());
   const platform = fieldSavePlatform();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -185,12 +170,12 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
     setActionError(errorMessage(err));
   };
 
-  const saveField = async (patch: { title: string } | { description: string }) => {
-    const current = queryClient.getQueryData<Card>(['card', cardId]);
-    if (!current) {
-      throw new Error('Card not loaded');
-    }
-    try {
+  const savePatch = (patch: Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>) => {
+    const run = saveChain.current.then(async () => {
+      const current = queryClient.getQueryData<Card>(['card', cardId]);
+      if (!current) {
+        throw new Error('Card not loaded');
+      }
       const updated = await updateCard(getAccessToken, cardId, {
         ...patch,
         ifUpdatedAt: current.updatedAt,
@@ -198,11 +183,18 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       queryClient.setQueryData(['card', cardId], updated);
       setActionError(null);
       void invalidateCardData();
-    } catch (err) {
+    });
+    saveChain.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run.catch((err: unknown) => {
       reportError(err);
       throw err;
-    }
+    });
   };
+
+  const saveField = (patch: { title: string } | { description: string }) => savePatch(patch);
 
   const statusMutation = useMutation({
     mutationFn: (nextStatus: CardStatus) => {
@@ -689,26 +681,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         </section>
       </div>
 
-      <nav
-        aria-label="Add to card"
-        className="min-h-0 overflow-y-auto border-l border-slate-200 px-2 pb-4"
-      >
-        <ul className="space-y-0.5">
-          {ADD_ON_LABELS.map((label) => (
-            <li key={label}>
-              <AddOnButton label={label} />
-            </li>
-          ))}
-          {card.status === 'blocked' ? (
-            <li>
-              <AddOnButton label="Follow-up" />
-            </li>
-          ) : null}
-          <li>
-            <AddOnButton label="Actions" />
-          </li>
-        </ul>
-      </nav>
+      <PanelAddOns card={card} users={users} onPatch={savePatch} />
     </div>
   );
 }
