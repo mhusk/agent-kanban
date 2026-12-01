@@ -680,11 +680,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
               label={`Follow up ${formatScheduleInstant(card.followUpAt, timeZone)}`}
               pressed={addon === 'follow-up'}
               editorLabel="Edit follow-up"
-              onClick={
-                card.status === 'blocked'
-                  ? () => toggleAddon('follow-up')
-                  : undefined
-              }
+              onClick={card.status === 'blocked' ? () => toggleAddon('follow-up') : undefined}
             />
           ) : null}
           {snoozed ? (
