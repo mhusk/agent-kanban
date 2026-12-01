@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { User } from '@agent-kanban/shared';
+import { fieldSaveKeyStateFromEvent, isFieldSaveShortcut } from '../lib/fieldSaveShortcut.js';
 import { getUserInitials } from '../lib/format.js';
 import {
   listMentionSuggestions,
@@ -17,6 +18,7 @@ export interface MentionTextareaProps {
   rows?: number;
   disabled?: boolean;
   className?: string;
+  onSaveKey?: () => void;
 }
 
 interface ActiveMentionToken {
@@ -56,6 +58,7 @@ export function MentionTextarea({
   rows = 2,
   disabled = false,
   className,
+  onSaveKey,
 }: MentionTextareaProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [caretIndex, setCaretIndex] = useState(value.length);
@@ -173,6 +176,11 @@ export function MentionTextarea({
         onKeyUp={(event) => syncCaretFromTarget(event.currentTarget)}
         onSelect={(event) => syncCaretFromTarget(event.currentTarget)}
         onKeyDown={(event) => {
+          if (onSaveKey && isFieldSaveShortcut(fieldSaveKeyStateFromEvent(event))) {
+            event.preventDefault();
+            onSaveKey();
+            return;
+          }
           if (!isOpen || !activeToken) {
             return;
           }

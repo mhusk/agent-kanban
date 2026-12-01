@@ -42,7 +42,7 @@ Order, top to bottom:
 1. **Title.** One title, as text. Click to edit. No second title field.
 2. **Status and Complete.** To-Do, Doing, and Blocked, plus one primary button: Complete, Complete & Reset when the card repeats, or Reopen to To-Do when a non-repeating card is done. Archive, Pin, and Request AI Rescore are not in this row.
 3. **Meta chips.** Due date, assigned people, and tags. A chip appears for a value that is set and is omitted when empty. Priority, when scored, is a chip here; the priority sentence opens from that chip. An unscored card shows no "Unscored" badge.
-4. **Description.** Formatted markdown at rest, after the markdown phase. Until that phase is approved, the resting text is plain, with line breaks kept. Empty text shows `Add a description…`. Click to edit.
+4. **Description.** A "Description" heading sits above the text, with a pencil icon that opens the editor. The text itself is also clickable. Formatted markdown at rest, after the markdown phase. Until that phase is approved, the resting text is plain, with line breaks kept. Empty text shows `Add a description…`.
 5. **Checklist.** Rendered only when the card has at least one checklist. Checking an item still saves immediately. Adding an item stays on that checklist. The "new checklist" field is not on this column.
 6. **Comments.** Existing comments, then the composer. An empty thread does not get a "No comments yet" line; the composer is the empty state.
 
@@ -127,11 +127,11 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Changes:**
 
-- [ ] Add `apps/web/src/lib/fieldSaveShortcut.ts`.
+- [x] Add `apps/web/src/lib/fieldSaveShortcut.ts`.
   - `isFieldSaveShortcut` is true for Enter with Command or Control, and false when Shift, Alt, repeat, or IME composition is set.
   - `formatFieldSaveHint('save' | 'post', 'mac' | 'other')` returns `⌘↩ to save`, `⌘↩ to post`, `Ctrl+Enter to save`, or `Ctrl+Enter to post`.
   - `formatTitleSaveHint('mac' | 'other')` returns `↩ or ⌘↩ to save` or `Enter or Ctrl+Enter to save`.
-- [ ] `apps/web/src/__tests__/fieldSaveShortcut.test.ts` locks those cases, including Shift+Enter, Alt+Enter, key repeat, and IME composition.
+- [x] `apps/web/src/__tests__/fieldSaveShortcut.test.ts` locks those cases, including Shift+Enter, Alt+Enter, key repeat, and IME composition.
 
 **Validation Gate 1:**
 
@@ -143,12 +143,12 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Changes:**
 
-- [ ] Add `apps/web/src/components/DesktopCardPanel.tsx` and render it from `CardDetailDrawer` instead of `CardDetailPage`.
-- [ ] Keep the dialog name `Card details`, Escape, backdrop close, and board-scroll restore. Set the width to the starting width in Assumptions.
-- [ ] Build the main column through comments, with a plain click-to-edit description. Title and description follow the editing rules above. Meta chips show real due, people, tags, and scored priority. The checklist block renders only when the card has one.
-- [ ] The add-on column lists its controls. They may be inactive until Phase 4. The first screen does not show the Details form, Save changes, or empty checklist, link, or attachment forms.
-- [ ] Add optional `onSaveKey` to `apps/web/src/components/MentionTextarea.tsx`. Handle it before the @ menu keys. The panel's comment form posts through it. `CardDetailPage` does not pass `onSaveKey`.
-- [ ] Do not add TipTap in this phase.
+- [x] Add `apps/web/src/components/DesktopCardPanel.tsx` and render it from `CardDetailDrawer` instead of `CardDetailPage`.
+- [x] Keep the dialog name `Card details`, Escape, backdrop close, and board-scroll restore. Set the width to the starting width in Assumptions.
+- [x] Build the main column through comments, with a plain click-to-edit description. Title and description follow the editing rules above. Meta chips show real due, people, tags, and scored priority. The checklist block renders only when the card has one.
+- [x] The add-on column lists its controls. They may be inactive until Phase 4. The first screen does not show the Details form, Save changes, or empty checklist, link, or attachment forms.
+- [x] Add optional `onSaveKey` to `apps/web/src/components/MentionTextarea.tsx`. Handle it before the @ menu keys. The panel's comment form posts through it. `CardDetailPage` does not pass `onSaveKey`.
+- [x] Do not add TipTap in this phase.
 
 **Validation Gate 2:**
 
