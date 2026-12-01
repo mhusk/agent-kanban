@@ -25,7 +25,8 @@ import { fieldSavePlatform, formatFieldSaveHint } from '../lib/fieldSaveShortcut
 import { formatActorLabel, formatDueMeta } from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
 import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
-import { ClickToEditDescription, ClickToEditTitle } from './ClickToEditText.js';
+import { ClickToEditTitle } from './ClickToEditText.js';
+import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
 
 const STATUS_OPTIONS = [
@@ -507,7 +508,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         ) : null}
 
         <div className="mt-4">
-          <ClickToEditDescription
+          <DescriptionEditor
             value={card.description}
             onSave={(description) => saveField({ description })}
           />

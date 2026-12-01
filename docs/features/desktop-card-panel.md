@@ -88,7 +88,7 @@ After Checkpoint A is approved, the panel description becomes a formatted field.
 - First version covers bold, italic, strikethrough, headings, bullets, numbered lists, links, inline code, and fenced code. Raw HTML is shown as text. Markdown images do not load remote URLs; the alt text shows as text. A leading `[ ]` or `[x]` stays text inside a bullet and does not become a checklist.
 - The field is formatted while typing. Paste of plain text is parsed as markdown. A pasted Trello description renders as formatted text.
 - Opening a card and saving without editing the description writes the original string back. Canonical markdown (`-` bullets, `**` bold) is saved after an actual edit.
-- Toolbar, shown only while the description editor is focused in this panel: Bold, Italic, Strikethrough, Heading, Bulleted list, Numbered list, Link, Code. Buttons use accessible names. Link asks for an `http` or `https` URL. Any other scheme is dropped. Toolbar clicks keep focus in the editor, so they are not a click outside.
+- Toolbar, shown only while the description editor is focused in this panel: Bold, Italic, Strikethrough, Heading, Bulleted list, Numbered list, Link, Code. Buttons use accessible names. Link opens a URL field in the toolbar. Only an `http` or `https` URL is applied. Any other scheme is refused. Toolbar clicks keep focus in the editor, so they are not a click outside.
 - Keyboard while the description is focused: Command/Control+B bold, Command/Control+I italic, Command/Control+Shift+S strikethrough, Command/Control+K link. The editor handles Command/Control+K so the command palette does not take it. The editor is a `contenteditable`, which the M8 shortcut rules already ignore.
 - Line-start typing, then Space: `*`, `-`, or `+` becomes a bullet; `1.` becomes a numbered list; `#` through `###` become headings. The same marks typed mid-sentence stay characters. `**text**`, `*text*`, `_text_`, `~~text~~`, and `` `text` `` format as you close them.
 - Editor library: TipTap (`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-link`, `@tiptap/markdown`).
@@ -172,13 +172,13 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Changes:**
 
-- [ ] Add `apps/web/src/lib/descriptionMarkdown.ts` with `parseDescriptionMarkdown` and `serializeDescriptionMarkdown` for the subset in Markdown description. Parsing yields a structured document. Serializing emits canonical markdown. Raw HTML and `javascript:` URLs never become elements or links. Image syntax becomes its alt text.
-- [ ] `apps/web/src/__tests__/descriptionMarkdown.test.ts` covers bold, italic, strike, a heading, a `*` bullet, a `-` bullet, a numbered item, a link, inline code, a fence, pasted HTML left as text, an unsafe URL dropped, and an image reduced to alt text. A round-trip of plain text stays plain text. Serializing the loaded document is not required to equal the original source; the test locks the canonical form.
-- [ ] In `packages/shared/src/__tests__/search.test.ts`, lock that `buildSearchTokens` on a description of `**filter**` plus a bullet line matches `filter` and the bullet's word through `matchesSearchQuery`. The tokenizer already splits on non-alphanumeric characters, so this is a regression lock unless a sample fails.
-- [ ] Add the TipTap dependencies listed above. Add `happy-dom` as a web dev dependency so editor tests can use a DOM. `apps/web/vitest.config.ts` stays `environment: 'node'`; the editor test file sets `@vitest-environment happy-dom`.
-- [ ] Add `apps/web/src/components/DescriptionEditor.tsx` and use it only from `DesktopCardPanel`. Resting view renders the formatted description and its links. The toolbar mounts only while the editor is focused. Paste runs the markdown parser. `onChange` reports serialized markdown and does not fire for the initial load.
-- [ ] Saving and discarding stay as specified in Editing title, description, and comments. The plain textarea from Phase 2 is removed from the panel.
-- [ ] `apps/web/src/__tests__/descriptionEditor.test.ts` loads `**Replace filter**\n\n* Order the size`, expects bold text and a bullet, applies bold to a selection with the Mod-b binding, and turns a line that is `*` plus Space into a bullet.
+- [x] Add `apps/web/src/lib/descriptionMarkdown.ts` with `parseDescriptionMarkdown` and `serializeDescriptionMarkdown` for the subset in Markdown description. Parsing yields a structured document. Serializing emits canonical markdown. Raw HTML and `javascript:` URLs never become elements or links. Image syntax becomes its alt text.
+- [x] `apps/web/src/__tests__/descriptionMarkdown.test.ts` covers bold, italic, strike, a heading, a `*` bullet, a `-` bullet, a numbered item, a link, inline code, a fence, pasted HTML left as text, an unsafe URL dropped, and an image reduced to alt text. A round-trip of plain text stays plain text. Serializing the loaded document is not required to equal the original source; the test locks the canonical form.
+- [x] In `packages/shared/src/__tests__/search.test.ts`, lock that `buildSearchTokens` on a description of `**filter**` plus a bullet line matches `filter` and the bullet's word through `matchesSearchQuery`. The tokenizer already splits on non-alphanumeric characters, so this is a regression lock unless a sample fails.
+- [x] Add the TipTap dependencies listed above. Add `happy-dom` as a web dev dependency so editor tests can use a DOM. `apps/web/vitest.config.ts` stays `environment: 'node'`; the editor test file sets `@vitest-environment happy-dom`.
+- [x] Add `apps/web/src/components/DescriptionEditor.tsx` and use it only from `DesktopCardPanel`. Resting view renders the formatted description and its links. The toolbar mounts only while the editor is focused. Paste runs the markdown parser. `onChange` reports serialized markdown and does not fire for the initial load.
+- [x] Saving and discarding stay as specified in Editing title, description, and comments. The plain textarea from Phase 2 is removed from the panel.
+- [x] `apps/web/src/__tests__/descriptionEditor.test.ts` loads `**Replace filter**\n\n* Order the size`, expects bold text and a bullet, applies bold to a selection with the Mod-b binding, and turns a line that is `*` plus Space into a bullet.
 
 **Validation Gate 3:**
 
@@ -191,10 +191,10 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Stop.** Do not start Phase 4 until Michael answers this checklist.
 
-- [ ] A desktop board card shows formatted description text, and editing supports bold, a bullet, and pasted markdown.
-- [ ] Command/Control+Return saves and returns to the formatted view. Escape discards unsaved typing.
-- [ ] The phone description is still the current textarea.
-- [ ] Reply with approval, or with the editor changes to make before the add-on column is wired.
+- [x] A desktop board card shows formatted description text, and editing supports bold, a bullet, and pasted markdown.
+- [x] Command/Control+Return saves and returns to the formatted view. Escape discards unsaved typing.
+- [x] The phone description is still the current textarea.
+- [x] Reply with approval, or with the editor changes to make before the add-on column is wired.
 
 ### Phase 4: Members, tags, and dates
 
