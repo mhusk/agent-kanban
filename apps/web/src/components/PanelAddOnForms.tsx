@@ -163,18 +163,24 @@ export function AttachmentForm({
         </ul>
       ) : null}
       <div>
-        <label htmlFor="panel-attachment" className="block text-xs font-semibold text-slate-700">
-          Photo or PDF
-        </label>
+        <p className="text-xs font-semibold text-slate-700">Photo or PDF</p>
         <input
           id="panel-attachment"
-          aria-label="Attachment file"
           type="file"
           accept="image/*,application/pdf"
           disabled={disabled || saving}
           onChange={onFile}
-          className="mt-1 block w-full text-xs text-slate-700"
+          className="visually-hidden"
         />
+        <label
+          htmlFor="panel-attachment"
+          className={[
+            'mt-1 inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 hover:border-slate-400 hover:bg-slate-100',
+            disabled || saving ? 'pointer-events-none opacity-60' : '',
+          ].join(' ')}
+        >
+          {saving ? 'Uploading…' : 'Choose a file'}
+        </label>
         {status ? <p className="mt-1 text-xs text-slate-500">{status}</p> : null}
       </div>
       <form
