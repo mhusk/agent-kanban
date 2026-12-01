@@ -95,7 +95,7 @@ After Checkpoint A is approved, the panel description becomes a formatted field.
 
 ### Values that show in the meta row only when set
 
-Waiting on, check back, repeat (the short cadence sentence), follow-up, snooze, and attachments. A file and a link count as one attachment. Editing them starts from the add-on column. Existing attachments list under the description. Their add form is not on the card until that add-on is used.
+Waiting on, check back, repeat (the short cadence sentence), follow-up, snooze, and attachments. A file and a link count as one attachment. Clicking a chip opens that field's add-on: due date, waiting on, and check back open Dates; a person opens Members; a tag opens Tags; repeat, snooze, follow-up, and the attachment count open those controls. Priority still opens its reason. Existing attachments list under the description. Their add form is not on the card until that add-on is used.
 
 Activity opens under the comments and starts closed.
 

@@ -47,7 +47,7 @@ import { CardLinkMark, cardLinkKindLabel } from './CardLinkMark.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
-import { PanelAddOns } from './PanelAddOns.js';
+import { PanelAddOns, type CardAddon } from './PanelAddOns.js';
 
 const STATUS_OPTIONS = [
   { status: 'todo', label: 'To-Do' },
@@ -92,19 +92,47 @@ function formatCommentTime(iso: string): string {
   }).format(new Date(ms));
 }
 
-function Chip({ label, tone = 'neutral' }: { label: string; tone?: 'neutral' | 'danger' | 'sky' }) {
+function Chip({
+  label,
+  tone = 'neutral',
+  onClick,
+  pressed = false,
+  editorLabel,
+}: {
+  label: string;
+  tone?: 'neutral' | 'danger' | 'sky';
+  onClick?: () => void;
+  pressed?: boolean;
+  editorLabel?: string;
+}) {
   const toneClass =
     tone === 'danger'
       ? 'bg-rose-50 text-rose-800'
       : tone === 'sky'
         ? 'bg-sky-50 text-sky-900'
         : 'bg-slate-100 text-slate-700';
+  const hoverClass = onClick
+    ? tone === 'danger'
+      ? 'cursor-pointer hover:bg-rose-100'
+      : tone === 'sky'
+        ? 'cursor-pointer hover:bg-sky-100'
+        : 'cursor-pointer hover:bg-slate-200'
+    : '';
+  const className = `inline-flex h-6 max-w-full items-center truncate rounded-full px-2 text-xs font-medium ${toneClass} ${hoverClass}`;
+  if (!onClick) {
+    return <span className={className}>{label}</span>;
+  }
   return (
-    <span
-      className={`inline-flex h-6 max-w-full items-center truncate rounded-full px-2 text-xs font-medium ${toneClass}`}
+    <button
+      type="button"
+      data-card-chip=""
+      aria-expanded={pressed}
+      aria-label={editorLabel ?? label}
+      onClick={onClick}
+      className={className}
     >
       {label}
-    </span>
+    </button>
   );
 }
 
@@ -116,6 +144,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
   const [notice, setNotice] = useState<string | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
+  const [addon, setAddon] = useState<CardAddon | null>(null);
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
   const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
@@ -519,6 +548,9 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       : card.recurrence !== null
         ? 'Complete & Reset'
         : 'Complete';
+  const toggleAddon = (panel: CardAddon) => {
+    setAddon((current) => (current === panel ? null : panel));
+  };
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_11.5rem] grid-rows-[auto_minmax(0,1fr)]">
@@ -573,18 +605,40 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         </div>
 
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {card.archived ? <Chip label="Archived" /> : null}
+          {card.archived ? (
+            <Chip
+              label="Archived"
+              pressed={addon === 'actions'}
+              editorLabel="Edit archive"
+              onClick={() => toggleAddon('actions')}
+            />
+          ) : null}
           {due ? (
             <Chip
               tone={due.isOverdue ? 'danger' : 'neutral'}
               label={due.isFirm ? `${due.label} · Firm` : due.label}
+              pressed={addon === 'dates'}
+              editorLabel="Edit due date"
+              onClick={() => toggleAddon('dates')}
             />
           ) : null}
           {assigned.map((name) => (
-            <Chip key={name} label={name} />
+            <Chip
+              key={name}
+              label={name}
+              pressed={addon === 'members'}
+              editorLabel="Edit members"
+              onClick={() => toggleAddon('members')}
+            />
           ))}
           {card.tags.map((tag) => (
-            <Chip key={tag} label={`#${tag}`} />
+            <Chip
+              key={tag}
+              label={`#${tag}`}
+              pressed={addon === 'tags'}
+              editorLabel="Edit tags"
+              onClick={() => toggleAddon('tags')}
+            />
           ))}
           {card.priorityScore !== null ? (
             <button
@@ -596,18 +650,51 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
               Priority {card.priorityScore}
             </button>
           ) : null}
-          {card.waitingOn ? <Chip label={`Waiting on ${card.waitingOn}`} /> : null}
-          {card.checkBackAt ? (
-            <Chip label={`Check back ${formatScheduleInstant(card.checkBackAt, timeZone)}`} />
+          {card.waitingOn ? (
+            <Chip
+              label={`Waiting on ${card.waitingOn}`}
+              pressed={addon === 'dates'}
+              editorLabel="Edit waiting on"
+              onClick={() => toggleAddon('dates')}
+            />
           ) : null}
-          {cadence ? <Chip label={cadence} /> : null}
+          {card.checkBackAt ? (
+            <Chip
+              label={`Check back ${formatScheduleInstant(card.checkBackAt, timeZone)}`}
+              pressed={addon === 'dates'}
+              editorLabel="Edit check back"
+              onClick={() => toggleAddon('dates')}
+            />
+          ) : null}
+          {cadence ? (
+            <Chip
+              label={cadence}
+              pressed={addon === 'repeat'}
+              editorLabel="Edit repeat"
+              onClick={() => toggleAddon('repeat')}
+            />
+          ) : null}
           {card.followUpAt ? (
             <Chip
               tone="sky"
               label={`Follow up ${formatScheduleInstant(card.followUpAt, timeZone)}`}
+              pressed={addon === 'follow-up'}
+              editorLabel="Edit follow-up"
+              onClick={
+                card.status === 'blocked'
+                  ? () => toggleAddon('follow-up')
+                  : undefined
+              }
             />
           ) : null}
-          {snoozed ? <Chip label={snoozed} /> : null}
+          {snoozed ? (
+            <Chip
+              label={snoozed}
+              pressed={addon === 'snooze'}
+              editorLabel="Edit snooze"
+              onClick={() => toggleAddon('snooze')}
+            />
+          ) : null}
           {card.links.length + attachments.length > 0 ? (
             <Chip
               label={
@@ -615,6 +702,9 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
                   ? '1 attachment'
                   : `${card.links.length + attachments.length} attachments`
               }
+              pressed={addon === 'attachment'}
+              editorLabel="Edit attachments"
+              onClick={() => toggleAddon('attachment')}
             />
           ) : null}
         </div>
@@ -874,6 +964,8 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         onRescore={rescoreTask}
         activityOpen={activityOpen}
         onToggleActivity={() => setActivityOpen((open) => !open)}
+        open={addon}
+        onOpenChange={setAddon}
       />
     </div>
   );

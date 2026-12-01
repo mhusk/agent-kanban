@@ -10,7 +10,7 @@ import {
 } from './PanelAddOnForms.js';
 import { TagPicker } from './TagPicker.js';
 
-type OpenPanel =
+export type CardAddon =
   | 'members'
   | 'tags'
   | 'dates'
@@ -74,6 +74,8 @@ export function PanelAddOns({
   onRescore,
   activityOpen,
   onToggleActivity,
+  open,
+  onOpenChange,
 }: {
   card: Card;
   users: readonly User[];
@@ -88,8 +90,9 @@ export function PanelAddOns({
   onRescore: () => Promise<void>;
   activityOpen: boolean;
   onToggleActivity: () => void;
+  open: CardAddon | null;
+  onOpenChange: (panel: CardAddon | null) => void;
 }) {
-  const [open, setOpen] = useState<OpenPanel | null>(null);
   const [pending, setPending] = useState(false);
   const pendingCount = useRef(0);
   const rootRef = useRef<HTMLElement>(null);
@@ -103,7 +106,10 @@ export function PanelAddOns({
       if (target instanceof Node && rootRef.current?.contains(target)) {
         return;
       }
-      setOpen(null);
+      if (target instanceof Element && target.closest('[data-card-chip]')) {
+        return;
+      }
+      onOpenChange(null);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') {
@@ -115,7 +121,7 @@ export function PanelAddOns({
       }
       event.preventDefault();
       event.stopPropagation();
-      setOpen(null);
+      onOpenChange(null);
     };
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey, true);
@@ -123,7 +129,7 @@ export function PanelAddOns({
       document.removeEventListener('mousedown', onPointer);
       document.removeEventListener('keydown', onKey, true);
     };
-  }, [open]);
+  }, [open, onOpenChange]);
 
   const run = async (patch: FieldPatch) => {
     pendingCount.current += 1;
@@ -138,8 +144,8 @@ export function PanelAddOns({
     }
   };
 
-  const toggle = (panel: OpenPanel) => {
-    setOpen((current) => (current === panel ? null : panel));
+  const toggle = (panel: CardAddon) => {
+    onOpenChange(open === panel ? null : panel);
   };
 
   return (
@@ -274,7 +280,7 @@ export function PanelAddOns({
                 onRescore={onRescore}
                 onToggleActivity={() => {
                   onToggleActivity();
-                  setOpen(null);
+                  onOpenChange(null);
                 }}
               />
             </Popover>
