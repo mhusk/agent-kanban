@@ -68,6 +68,7 @@ export function PanelAddOns({
   files,
   onAddLink,
   onDeleteLink,
+  onRenameLink,
   onUploadAttachment,
   onArchive,
   onRescore,
@@ -81,6 +82,7 @@ export function PanelAddOns({
   files: readonly { id: string; fileName: string }[];
   onAddLink: (url: string, label: string) => Promise<void>;
   onDeleteLink: (linkId: string) => Promise<void>;
+  onRenameLink: (linkId: string, label: string | null) => Promise<void>;
   onUploadAttachment: (file: File) => Promise<void>;
   onArchive: () => Promise<void>;
   onRescore: () => Promise<void>;
@@ -105,6 +107,10 @@ export function PanelAddOns({
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-link-title="editing"]')) {
         return;
       }
       event.preventDefault();
@@ -207,6 +213,7 @@ export function PanelAddOns({
                 disabled={pending}
                 onAddLink={onAddLink}
                 onDeleteLink={onDeleteLink}
+                onRenameLink={onRenameLink}
                 onUpload={onUploadAttachment}
               />
             </Popover>

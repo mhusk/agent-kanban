@@ -56,7 +56,7 @@ These controls are always available and never expand into an inline editor on th
 - Tags
 - Dates (due date, firm, time)
 - Checklist (create one)
-- Attachment. A file and a link live in this one control. A Google Doc or Google Sheet link shows that product's icon. With the card open, pasting a copied `http` or `https` link adds it. Pasting into the description, a comment, or another field stays in that field.
+- Attachment. A file and a link live in this one control. A Google Doc or Google Sheet link shows that product's icon. With the card open, pasting a copied `http` or `https` link adds it. Pasting into the description, a comment, or another field stays in that field. Rename sets the link title; a blank title shows the URL again.
 - Repeat
 - Snooze
 - Follow-up, only when the card is Blocked

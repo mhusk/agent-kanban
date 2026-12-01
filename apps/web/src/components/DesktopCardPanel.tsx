@@ -39,7 +39,7 @@ import { useAppAuth } from '../lib/auth.js';
 import { fieldSavePlatform, formatFieldSaveHint } from '../lib/fieldSaveShortcut.js';
 import { formatActivitySummary, formatActorLabel, formatDueMeta } from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
-import { cardLinkKind, cardLinkUrl } from '../lib/cardLink.js';
+import { cardLinkKind, cardLinkUrl, renamedCardLinks } from '../lib/cardLink.js';
 import { compressAttachmentFile } from '../lib/imageCompression.js';
 import { isEditableTarget } from '../lib/shortcuts.js';
 import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
@@ -261,6 +261,18 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
     runCardTask(async () => {
       const result = await deleteCardLink(getAccessToken, cardId, linkId);
       return result.card;
+    });
+
+  const renameLinkTask = (linkId: string, label: string | null) =>
+    runCardTask(async (current) => {
+      const links = renamedCardLinks(current.links, linkId, label);
+      if (!links) {
+        return;
+      }
+      return updateCard(getAccessToken, cardId, {
+        links,
+        ifUpdatedAt: current.updatedAt,
+      });
     });
 
   const addLinkRef = useRef(addLinkTask);
@@ -856,6 +868,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         files={attachments}
         onAddLink={addLinkTask}
         onDeleteLink={deleteLinkTask}
+        onRenameLink={renameLinkTask}
         onUploadAttachment={uploadAttachmentTask}
         onArchive={archiveTask}
         onRescore={rescoreTask}

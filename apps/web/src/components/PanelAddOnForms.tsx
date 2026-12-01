@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import type { Card, UpdateCardInput } from '@agent-kanban/shared';
 import { cardLinkUrl } from '../lib/cardLink.js';
 import { CardLinkMark } from './CardLinkMark.js';
@@ -92,12 +92,114 @@ export function ChecklistForm({
   );
 }
 
+function AttachmentLinkRow({
+  link,
+  disabled,
+  onDelete,
+  onRename,
+}: {
+  link: Card['links'][number];
+  disabled: boolean;
+  onDelete: (linkId: string) => Promise<void>;
+  onRename: (linkId: string, label: string | null) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const cancelRef = useRef(false);
+  const display = link.label ?? link.url;
+
+  const commit = () => {
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      return;
+    }
+    const next = draft.trim();
+    setEditing(false);
+    if (next === (link.label ?? '')) {
+      return;
+    }
+    void onRename(link.id, next.length > 0 ? next : null);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelRef.current = true;
+      setEditing(false);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.currentTarget.blur();
+    }
+  };
+
+  if (editing) {
+    return (
+      <li className="flex items-center gap-1" data-link-title="editing">
+        <CardLinkMark url={link.url} />
+        <input
+          aria-label={`Link title for ${display}`}
+          value={draft}
+          maxLength={200}
+          autoFocus
+          placeholder="Link title"
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={commit}
+          className="h-7 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-1.5 text-xs text-slate-900"
+        />
+      </li>
+    );
+  }
+
+  return (
+    <li className="flex items-center gap-1">
+      <a
+        href={link.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-sky-700 underline"
+      >
+        <CardLinkMark url={link.url} />
+        <span className="truncate">{display}</span>
+      </a>
+      <button
+        type="button"
+        aria-label={`Rename link ${display}`}
+        disabled={disabled}
+        onClick={() => {
+          cancelRef.current = false;
+          setDraft(link.label ?? '');
+          setEditing(true);
+        }}
+        className="h-7 shrink-0 rounded-md px-1.5 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-60"
+      >
+        Rename
+      </button>
+      <button
+        type="button"
+        aria-label={`Remove link ${display}`}
+        disabled={disabled}
+        onClick={() => {
+          void onDelete(link.id);
+        }}
+        className="h-7 shrink-0 rounded-md px-1.5 text-xs text-slate-600 hover:bg-slate-100 hover:text-rose-700 disabled:opacity-60"
+      >
+        Remove
+      </button>
+    </li>
+  );
+}
+
 export function AttachmentForm({
   card,
   files,
   disabled,
   onAddLink,
   onDeleteLink,
+  onRenameLink,
   onUpload,
 }: {
   card: Card;
@@ -105,6 +207,7 @@ export function AttachmentForm({
   disabled: boolean;
   onAddLink: (url: string, label: string) => Promise<void>;
   onDeleteLink: (linkId: string) => Promise<void>;
+  onRenameLink: (linkId: string, label: string | null) => Promise<void>;
   onUpload: (file: File) => Promise<void>;
 }) {
   const [url, setUrl] = useState('');
@@ -132,28 +235,13 @@ export function AttachmentForm({
       {card.links.length > 0 || files.length > 0 ? (
         <ul className="space-y-1">
           {card.links.map((link) => (
-            <li key={link.id} className="flex items-center gap-1">
-              <a
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-sky-700 underline"
-              >
-                <CardLinkMark url={link.url} />
-                <span className="truncate">{link.label ?? link.url}</span>
-              </a>
-              <button
-                type="button"
-                aria-label={`Remove link ${link.label ?? link.url}`}
-                disabled={disabled || saving}
-                onClick={() => {
-                  void onDeleteLink(link.id);
-                }}
-                className="h-7 shrink-0 rounded-md px-1.5 text-xs text-slate-600 hover:bg-slate-100 hover:text-rose-700 disabled:opacity-60"
-              >
-                Remove
-              </button>
-            </li>
+            <AttachmentLinkRow
+              key={link.id}
+              link={link}
+              disabled={disabled || saving}
+              onDelete={onDeleteLink}
+              onRename={onRenameLink}
+            />
           ))}
           {files.map((file) => (
             <li key={file.id} className="truncate text-xs text-slate-700">

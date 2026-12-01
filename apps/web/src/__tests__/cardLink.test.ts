@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardLinkKind, cardLinkUrl } from '../lib/cardLink.js';
+import { cardLinkKind, cardLinkUrl, renamedCardLinks } from '../lib/cardLink.js';
 
 describe('card link paste and icons', () => {
   it('accepts a single http or https url', () => {
@@ -21,5 +21,48 @@ describe('card link paste and icons', () => {
     );
     expect(cardLinkKind('https://docs.google.com/presentation/d/abc/edit')).toBe('web');
     expect(cardLinkKind('https://example.test/document/d/abc')).toBe('web');
+  });
+
+  it('renames one link title and keeps the other links', () => {
+    const links = [
+      {
+        id: 'lnk-doc',
+        url: 'https://docs.google.com/document/d/abc/edit',
+        label: null,
+      },
+      {
+        id: 'lnk-sheet',
+        url: 'https://docs.google.com/spreadsheets/d/sheet/edit',
+        label: 'Budget',
+      },
+    ];
+
+    expect(renamedCardLinks(links, 'lnk-doc', 'Pantry notes')).toEqual([
+      {
+        id: 'lnk-doc',
+        url: 'https://docs.google.com/document/d/abc/edit',
+        label: 'Pantry notes',
+      },
+      {
+        id: 'lnk-sheet',
+        url: 'https://docs.google.com/spreadsheets/d/sheet/edit',
+        label: 'Budget',
+      },
+    ]);
+    expect(renamedCardLinks(links, 'lnk-doc', '  ')).toBeNull();
+    expect(renamedCardLinks(links, 'lnk-sheet', '   ')).toEqual([
+      {
+        id: 'lnk-doc',
+        url: 'https://docs.google.com/document/d/abc/edit',
+        label: null,
+      },
+      {
+        id: 'lnk-sheet',
+        url: 'https://docs.google.com/spreadsheets/d/sheet/edit',
+        label: null,
+      },
+    ]);
+    expect(renamedCardLinks(links, 'lnk-sheet', 'Budget')).toBeNull();
+    expect(renamedCardLinks(links, 'missing', 'Notes')).toBeNull();
   });
 });
