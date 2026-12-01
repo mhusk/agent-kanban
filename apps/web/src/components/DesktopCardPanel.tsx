@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   isCardDeferred,
@@ -7,30 +7,43 @@ import {
   type UpdateCardInput,
   type User,
 } from '@agent-kanban/shared';
-import { X } from 'lucide-react';
+import { FileText, X } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { useRegisterDetailCard } from '../hooks/useListKeyboardNav.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import {
+  addCardLink,
   addChecklistItem,
+  archiveCard,
   changeCardStatus,
   completeCard,
+  confirmAttachmentUpload,
   createCardComment,
+  createChecklist,
+  deleteCardLink,
   deleteChecklistItem,
   fetchAgentConnections,
   fetchCard,
+  fetchCardActivity,
   fetchCardAttachments,
   fetchCardComments,
   fetchHouseholdUsers,
   isApiError,
+  requestAttachmentUploadUrl,
+  rescoreCard,
   updateCard,
   updateChecklistItem,
+  uploadFileToSignedUrl,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
 import { fieldSavePlatform, formatFieldSaveHint } from '../lib/fieldSaveShortcut.js';
-import { formatActorLabel, formatDueMeta } from '../lib/format.js';
+import { formatActivitySummary, formatActorLabel, formatDueMeta } from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
+import { cardLinkKind, cardLinkUrl } from '../lib/cardLink.js';
+import { compressAttachmentFile } from '../lib/imageCompression.js';
+import { isEditableTarget } from '../lib/shortcuts.js';
 import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
+import { CardLinkMark, cardLinkKindLabel } from './CardLinkMark.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
@@ -100,6 +113,8 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
@@ -162,13 +177,21 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       queryClient.invalidateQueries({ queryKey: ['card', cardId] }),
       queryClient.invalidateQueries({ queryKey: ['card-comments', cardId] }),
       queryClient.invalidateQueries({ queryKey: ['card-attachments', cardId] }),
+      queryClient.invalidateQueries({ queryKey: ['card-activity', cardId] }),
       invalidateCardsAndTags(queryClient),
     ]);
   };
 
   const reportError = (err: unknown) => {
+    setNotice(null);
     setActionError(errorMessage(err));
   };
+
+  const activityQuery = useQuery({
+    queryKey: ['card-activity', cardId],
+    queryFn: ({ signal }) => fetchCardActivity(getAccessToken, cardId, signal),
+    enabled: activityOpen && cardId.length > 0,
+  });
 
   const savePatch = (patch: Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>) => {
     const run = saveChain.current.then(async () => {
@@ -195,6 +218,101 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
   };
 
   const saveField = (patch: { title: string } | { description: string }) => savePatch(patch);
+
+  const runCardTask = (task: (current: Card) => Promise<Card | void>) => {
+    const run = saveChain.current.then(async () => {
+      const current = queryClient.getQueryData<Card>(['card', cardId]);
+      if (!current) {
+        throw new Error('Card not loaded');
+      }
+      const updated = await task(current);
+      if (updated) {
+        queryClient.setQueryData(['card', cardId], updated);
+      }
+      setActionError(null);
+      void invalidateCardData();
+    });
+    saveChain.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run.catch((err: unknown) => {
+      reportError(err);
+      throw err;
+    });
+  };
+
+  const createChecklistTask = (title: string) =>
+    runCardTask(async () => {
+      const result = await createChecklist(getAccessToken, cardId, { title });
+      return result.card;
+    });
+
+  const addLinkTask = (url: string, label: string) =>
+    runCardTask(async () => {
+      const result = await addCardLink(getAccessToken, cardId, {
+        url,
+        ...(label.length > 0 ? { label } : {}),
+      });
+      return result.card;
+    });
+
+  const deleteLinkTask = (linkId: string) =>
+    runCardTask(async () => {
+      const result = await deleteCardLink(getAccessToken, cardId, linkId);
+      return result.card;
+    });
+
+  const addLinkRef = useRef(addLinkTask);
+  addLinkRef.current = addLinkTask;
+  const pendingLinksRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      if (isEditableTarget(event.target)) {
+        return;
+      }
+      const url = cardLinkUrl(event.clipboardData?.getData('text/plain') ?? '');
+      if (!url) {
+        return;
+      }
+      const current = queryClient.getQueryData<Card>(['card', cardId]);
+      event.preventDefault();
+      if (current?.links.some((link) => link.url === url) || pendingLinksRef.current.has(url)) {
+        return;
+      }
+      pendingLinksRef.current.add(url);
+      void addLinkRef.current(url, '').finally(() => {
+        pendingLinksRef.current.delete(url);
+      });
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [cardId, queryClient]);
+
+  const uploadAttachmentTask = (file: File) =>
+    runCardTask(async () => {
+      const prepared = await compressAttachmentFile(file);
+      const { attachmentId, uploadUrl } = await requestAttachmentUploadUrl(getAccessToken, cardId, {
+        fileName: prepared.fileName,
+        contentType: prepared.contentType,
+        size: prepared.size,
+      });
+      await uploadFileToSignedUrl(uploadUrl, prepared.file, prepared.contentType);
+      await confirmAttachmentUpload(getAccessToken, cardId, attachmentId);
+    });
+
+  const archiveTask = () =>
+    runCardTask(async (current) =>
+      archiveCard(getAccessToken, cardId, !current.archived, { ifUpdatedAt: current.updatedAt }),
+    );
+
+  const rescoreTask = () =>
+    runCardTask(async (current) => {
+      const updated = await rescoreCard(getAccessToken, cardId, { ifUpdatedAt: current.updatedAt });
+      setNotice('AI rescore requested. The priority score was cleared.');
+      return updated;
+    });
 
   const statusMutation = useMutation({
     mutationFn: (nextStatus: CardStatus) => {
@@ -478,13 +596,12 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
             />
           ) : null}
           {snoozed ? <Chip label={snoozed} /> : null}
-          {card.links.length > 0 ? (
-            <Chip label={card.links.length === 1 ? '1 link' : `${card.links.length} links`} />
-          ) : null}
-          {attachments.length > 0 ? (
+          {card.links.length + attachments.length > 0 ? (
             <Chip
               label={
-                attachments.length === 1 ? '1 attachment' : `${attachments.length} attachments`
+                card.links.length + attachments.length === 1
+                  ? '1 attachment'
+                  : `${card.links.length + attachments.length} attachments`
               }
             />
           ) : null}
@@ -498,6 +615,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
             {actionError}
           </p>
         ) : null}
+        {notice ? <p className="mt-3 text-sm text-slate-600">{notice}</p> : null}
 
         <div className="mt-4">
           <DescriptionEditor
@@ -506,28 +624,33 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
           />
         </div>
 
-        {card.links.length > 0 ? (
+        {card.links.length > 0 || attachments.length > 0 ? (
           <ul className="mt-3 space-y-1">
-            {card.links.map((link) => (
-              <li key={link.id}>
-                <a
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block truncate text-sm font-medium text-sky-700 underline"
-                >
-                  {link.label ?? link.url}
-                </a>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-
-        {attachments.length > 0 ? (
-          <ul className="mt-2 space-y-1">
+            {card.links.map((link) => {
+              const kindLabel = cardLinkKindLabel(cardLinkKind(link.url));
+              const text = link.label ?? link.url;
+              return (
+                <li key={link.id}>
+                  <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={kindLabel ? `${kindLabel}: ${text}` : undefined}
+                    className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-sky-700 underline"
+                  >
+                    <CardLinkMark url={link.url} />
+                    <span className="truncate">{text}</span>
+                  </a>
+                </li>
+              );
+            })}
             {attachments.map((attachment) => (
-              <li key={attachment.id} className="truncate text-sm text-slate-700">
-                {attachment.fileName}
+              <li
+                key={attachment.id}
+                className="flex min-w-0 items-center gap-1.5 text-sm text-slate-700"
+              >
+                <FileText className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                <span className="truncate">{attachment.fileName}</span>
               </li>
             ))}
           </ul>
@@ -679,9 +802,66 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
             </div>
           </form>
         </section>
+
+        {activityOpen ? (
+          <section aria-label="Activity" className="mt-4 space-y-2">
+            <h2 className="text-xs font-semibold text-slate-500">Activity</h2>
+            {activityQuery.isPending ? <p className="text-xs text-slate-500">Loading…</p> : null}
+            {activityQuery.isError ? (
+              <p role="alert" className="text-sm text-rose-700">
+                {errorMessage(activityQuery.error)}
+              </p>
+            ) : null}
+            {activityQuery.data && activityQuery.data.activity.length === 0 ? (
+              <p className="text-xs text-slate-500">No activity recorded yet.</p>
+            ) : null}
+            {activityQuery.data && activityQuery.data.activity.length > 0 ? (
+              <ul className="space-y-2">
+                {activityQuery.data.activity.map((entry) => {
+                  const summary = formatActivitySummary(entry, usersById);
+                  return (
+                    <li key={entry.id} className="text-xs text-slate-700">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span>
+                          <strong className="font-semibold text-slate-900">
+                            {formatActorLabel(entry, usersById)}
+                          </strong>{' '}
+                          {summary.headline}
+                        </span>
+                        <span className="shrink-0 text-slate-500">
+                          {formatCommentTime(entry.createdAt)}
+                        </span>
+                      </div>
+                      {summary.details.length > 0 ? (
+                        <ul className="mt-0.5 space-y-0.5 pl-3 text-slate-600">
+                          {summary.details.map((detail, index) => (
+                            <li key={`${entry.id}-${index}`}>{detail}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </section>
+        ) : null}
       </div>
 
-      <PanelAddOns card={card} users={users} onPatch={savePatch} />
+      <PanelAddOns
+        card={card}
+        users={users}
+        onPatch={savePatch}
+        onCreateChecklist={createChecklistTask}
+        files={attachments}
+        onAddLink={addLinkTask}
+        onDeleteLink={deleteLinkTask}
+        onUploadAttachment={uploadAttachmentTask}
+        onArchive={archiveTask}
+        onRescore={rescoreTask}
+        activityOpen={activityOpen}
+        onToggleActivity={() => setActivityOpen((open) => !open)}
+      />
     </div>
   );
 }

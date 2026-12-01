@@ -56,8 +56,7 @@ These controls are always available and never expand into an inline editor on th
 - Tags
 - Dates (due date, firm, time)
 - Checklist (create one)
-- Attachment
-- Link
+- Attachment. A file and a link live in this one control. A Google Doc or Google Sheet link shows that product's icon. With the card open, pasting a copied `http` or `https` link adds it. Pasting into the description, a comment, or another field stays in that field.
 - Repeat
 - Snooze
 - Follow-up, only when the card is Blocked
@@ -96,7 +95,7 @@ After Checkpoint A is approved, the panel description becomes a formatted field.
 
 ### Values that show in the meta row only when set
 
-Waiting on, check back, repeat (the short cadence sentence), follow-up, snooze, links, and attachments. Editing them starts from the add-on column. Existing links and attachments list under the description. Their add forms are not on the card until that add-on is used.
+Waiting on, check back, repeat (the short cadence sentence), follow-up, snooze, and attachments. A file and a link count as one attachment. Editing them starts from the add-on column. Existing attachments list under the description. Their add form is not on the card until that add-on is used.
 
 Activity opens under the comments and starts closed.
 
@@ -214,10 +213,10 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Changes:**
 
-- [ ] Wire Checklist, Attachment, Link, Repeat, and Snooze. Follow-up shows only when `card.status === 'blocked'`.
-- [ ] Actions menu: Archive, Pin, Request AI Rescore, Activity. Activity expands under the comments and starts closed.
-- [ ] Set values for repeat, follow-up, snooze, links, and attachments appear as specified in the target layout.
-- [ ] `c`, `p`, and `r` still operate on the open card.
+- [x] Wire Checklist, Attachment, Link, Repeat, and Snooze. Follow-up shows only when `card.status === 'blocked'`.
+- [x] Actions menu: Archive, Pin, Request AI Rescore, Activity. Activity expands under the comments and starts closed.
+- [x] Set values for repeat, follow-up, snooze, links, and attachments appear as specified in the target layout.
+- [x] `c`, `p`, and `r` still operate on the open card.
 
 **Validation Gate 5:**
 

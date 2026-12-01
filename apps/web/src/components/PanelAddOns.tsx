@@ -1,10 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Card, UpdateCardInput, User } from '@agent-kanban/shared';
+import {
+  ActionsMenu,
+  AttachmentForm,
+  ChecklistForm,
+  FollowUpForm,
+  RepeatForm,
+  SnoozeForm,
+} from './PanelAddOnForms.js';
 import { TagPicker } from './TagPicker.js';
 
-const INACTIVE_LABELS = ['Checklist', 'Attachment', 'Link', 'Repeat', 'Snooze'] as const;
-
-type OpenPanel = 'members' | 'tags' | 'dates';
+type OpenPanel =
+  | 'members'
+  | 'tags'
+  | 'dates'
+  | 'checklist'
+  | 'attachment'
+  | 'repeat'
+  | 'snooze'
+  | 'follow-up'
+  | 'actions';
 type FieldPatch = Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>;
 
 function sameTags(left: readonly string[], right: readonly string[]): boolean {
@@ -45,26 +60,32 @@ function fromDateInput(raw: string, dueHasTime: boolean): string | null {
   return parsed.toISOString();
 }
 
-function InactiveButton({ label }: { label: string }) {
-  return (
-    <button
-      type="button"
-      disabled
-      className="h-8 w-full rounded-lg px-2 text-left text-xs font-medium text-slate-500"
-    >
-      {label}
-    </button>
-  );
-}
-
 export function PanelAddOns({
   card,
   users,
   onPatch,
+  onCreateChecklist,
+  files,
+  onAddLink,
+  onDeleteLink,
+  onUploadAttachment,
+  onArchive,
+  onRescore,
+  activityOpen,
+  onToggleActivity,
 }: {
   card: Card;
   users: readonly User[];
   onPatch: (patch: FieldPatch) => Promise<void>;
+  onCreateChecklist: (title: string) => Promise<void>;
+  files: readonly { id: string; fileName: string }[];
+  onAddLink: (url: string, label: string) => Promise<void>;
+  onDeleteLink: (linkId: string) => Promise<void>;
+  onUploadAttachment: (file: File) => Promise<void>;
+  onArchive: () => Promise<void>;
+  onRescore: () => Promise<void>;
+  activityOpen: boolean;
+  onToggleActivity: () => void;
 }) {
   const [open, setOpen] = useState<OpenPanel | null>(null);
   const [pending, setPending] = useState(false);
@@ -160,18 +181,97 @@ export function PanelAddOns({
             </Popover>
           ) : null}
         </li>
-        {INACTIVE_LABELS.map((label) => (
-          <li key={label}>
-            <InactiveButton label={label} />
-          </li>
-        ))}
+        <li className="relative">
+          <PanelButton
+            label="Checklist"
+            pressed={open === 'checklist'}
+            onClick={() => toggle('checklist')}
+          />
+          {open === 'checklist' ? (
+            <Popover label="Checklist">
+              <ChecklistForm disabled={pending} onCreate={onCreateChecklist} />
+            </Popover>
+          ) : null}
+        </li>
+        <li className="relative">
+          <PanelButton
+            label="Attachment"
+            pressed={open === 'attachment'}
+            onClick={() => toggle('attachment')}
+          />
+          {open === 'attachment' ? (
+            <Popover label="Attachment">
+              <AttachmentForm
+                card={card}
+                files={files}
+                disabled={pending}
+                onAddLink={onAddLink}
+                onDeleteLink={onDeleteLink}
+                onUpload={onUploadAttachment}
+              />
+            </Popover>
+          ) : null}
+        </li>
+        <li className="relative">
+          <PanelButton
+            label="Repeat"
+            pressed={open === 'repeat'}
+            onClick={() => toggle('repeat')}
+          />
+          {open === 'repeat' ? (
+            <Popover label="Repeat">
+              <RepeatForm card={card} disabled={pending} onPatch={run} />
+            </Popover>
+          ) : null}
+        </li>
+        <li className="relative">
+          <PanelButton
+            label="Snooze"
+            pressed={open === 'snooze'}
+            onClick={() => toggle('snooze')}
+          />
+          {open === 'snooze' ? (
+            <Popover label="Snooze">
+              <SnoozeForm card={card} disabled={pending} onPatch={run} />
+            </Popover>
+          ) : null}
+        </li>
         {card.status === 'blocked' ? (
-          <li>
-            <InactiveButton label="Follow-up" />
+          <li className="relative">
+            <PanelButton
+              label="Follow-up"
+              pressed={open === 'follow-up'}
+              onClick={() => toggle('follow-up')}
+            />
+            {open === 'follow-up' ? (
+              <Popover label="Follow-up">
+                <FollowUpForm card={card} disabled={pending} onPatch={run} />
+              </Popover>
+            ) : null}
           </li>
         ) : null}
-        <li>
-          <InactiveButton label="Actions" />
+        <li className="relative">
+          <PanelButton
+            label="Actions"
+            pressed={open === 'actions'}
+            onClick={() => toggle('actions')}
+          />
+          {open === 'actions' ? (
+            <Popover label="Actions">
+              <ActionsMenu
+                card={card}
+                disabled={pending}
+                activityOpen={activityOpen}
+                onArchive={onArchive}
+                onPin={() => run({ pinned: !card.pinned })}
+                onRescore={onRescore}
+                onToggleActivity={() => {
+                  onToggleActivity();
+                  setOpen(null);
+                }}
+              />
+            </Popover>
+          ) : null}
         </li>
       </ul>
     </nav>
