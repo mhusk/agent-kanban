@@ -19,6 +19,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`card-drag-reordering.md`](features/card-drag-reordering.md) | In Progress | Animated desktop Kanban drag-and-drop (`@dnd-kit` lifted hover preview and live card-parting), persisted manual `sortOrder` in To-Do, Doing, and Blocked, and `Shift+↑/↓` keyboard reordering. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
+| [`desktop-url-filters.md`](features/desktop-url-filters.md) | Draft | Hide the always-visible filter bar on desktop Board, open a compact type-to-filter popover with `f` (people + multi-tag AND), clear filters with `x` (moving card selection to `Shift+X`), and sync filters to bookmarkable URL query params (`?person=...&tag=...`). |
 | [`desktop-card-panel.md`](features/desktop-card-panel.md) | Draft | Desktop board slide-over becomes a Trello-style card with click-to-edit title, markdown description, meta chips, and compact add-ons. Phone, List, and direct card URLs stay on the current page. Human checkpoints before markdown and before add-ons. |
 
 ---
