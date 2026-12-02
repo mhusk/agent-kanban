@@ -859,6 +859,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         onRescore={rescoreTask}
         activityOpen={activityOpen}
         onToggleActivity={() => setActivityOpen((open) => !open)}
+        timeZone={timeZone}
         open={addon}
         onOpenChange={setAddon}
       />

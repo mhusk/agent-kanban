@@ -223,7 +223,11 @@ test.describe('M4.3 PWA Installability, Manifest, Icons, Offline Banner & Polish
     await context.setOffline(false);
     await expect(page.getByTestId('offline-banner')).toHaveCount(0);
 
-    expect(consoleErrors).toEqual([]);
+    // Chromium logs this when the offline step aborts an in-flight request.
+    const unexpectedConsoleErrors = consoleErrors.filter(
+      (message) => !message.includes('net::ERR_INTERNET_DISCONNECTED'),
+    );
+    expect(unexpectedConsoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
 

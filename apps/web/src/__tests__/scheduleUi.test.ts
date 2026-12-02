@@ -8,6 +8,7 @@ import {
   countSnoozedCards,
   formatScheduleCadence,
   formatSnoozeChips,
+  formatSnoozeUntil,
   groupUpcomingTimeline,
 } from '../lib/scheduleUi.js';
 
@@ -70,6 +71,7 @@ describe('schedule timezone buckets', () => {
       wakesLabel: 'Wakes in 3d',
       snoozedLabel: 'Snoozed until Mon',
     });
+    expect(formatSnoozeUntil(deferUntil, NY)).toBe('Jun 1, 12:00 AM');
 
     const snoozed = card({
       id: 'card-snoozed',
@@ -114,6 +116,13 @@ describe('schedule timezone buckets', () => {
         ?.items.some((item) => item.card.id === 'card-snoozed' && item.kind === 'occurrence'),
     ).toBe(true);
     expect(countSnoozedCards({ recurring: [{ card: snoozed }], deferredCards: [] }, now)).toBe(1);
+  });
+
+  it('formats the open snooze time on the same local instant the chip summarizes', () => {
+    const now = new Date('2026-06-01T16:00:00.000Z');
+    const deferUntil = '2026-06-05T00:00:00.000Z';
+    expect(formatSnoozeChips(deferUntil, NY, now).snoozedLabel).toBe('Snoozed until Thu');
+    expect(formatSnoozeUntil(deferUntil, NY)).toBe('Jun 4, 8:00 PM');
   });
 
   it('describes standard cron and interval cadence in editor sentences', () => {
