@@ -74,6 +74,7 @@ export function PanelAddOns({
   onRescore,
   activityOpen,
   onToggleActivity,
+  timeZone,
   open,
   onOpenChange,
 }: {
@@ -90,6 +91,7 @@ export function PanelAddOns({
   onRescore: () => Promise<void>;
   activityOpen: boolean;
   onToggleActivity: () => void;
+  timeZone: string;
   open: CardAddon | null;
   onOpenChange: (panel: CardAddon | null) => void;
 }) {
@@ -245,7 +247,7 @@ export function PanelAddOns({
           />
           {open === 'snooze' ? (
             <Popover label="Snooze">
-              <SnoozeForm card={card} disabled={pending} onPatch={run} />
+              <SnoozeForm card={card} disabled={pending} timeZone={timeZone} onPatch={run} />
             </Popover>
           ) : null}
         </li>

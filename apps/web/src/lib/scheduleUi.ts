@@ -108,6 +108,11 @@ export function formatSnoozeChips(
   return { wakesLabel, snoozedLabel };
 }
 
+/** Zoned clock time for the same instant `formatSnoozeChips` summarizes. */
+export function formatSnoozeUntil(deferUntil: string, timeZone: string): string {
+  return formatZonedDateTime(deferUntil, timeZone);
+}
+
 export function formatScheduleInstant(
   iso: string | null,
   timeZone: string,
@@ -125,6 +130,10 @@ export function formatScheduleInstant(
       timeZone: 'UTC',
     }).format(new Date(Date.UTC(year!, month! - 1, day!)));
   }
+  return formatZonedDateTime(iso, timeZone);
+}
+
+function formatZonedDateTime(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat(undefined, {
     month: 'short',
     day: 'numeric',
