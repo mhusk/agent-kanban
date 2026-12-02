@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import type { Card, UpdateCardInput } from '@agent-kanban/shared';
+import { isCardDeferred, type Card, type UpdateCardInput } from '@agent-kanban/shared';
 import { cardLinkUrl } from '../lib/cardLink.js';
 import { CardLinkMark } from './CardLinkMark.js';
 import {
@@ -12,7 +12,7 @@ import {
   type RecurrenceMode,
 } from '../lib/recurrenceUi.js';
 import { snoozeIsoFromLocalInput } from '../lib/quickEdit.js';
-import { buildFollowUpPresets, buildSnoozePresets } from '../lib/scheduleUi.js';
+import { buildFollowUpPresets, buildSnoozePresets, formatSnoozeUntil } from '../lib/scheduleUi.js';
 
 export type FieldPatch = Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>;
 
@@ -451,16 +451,24 @@ export function RepeatForm({
 export function SnoozeForm({
   card,
   disabled,
+  timeZone,
   onPatch,
 }: {
   card: Card;
   disabled: boolean;
+  timeZone: string;
   onPatch: (patch: FieldPatch) => Promise<void>;
 }) {
-  const presets = buildSnoozePresets(new Date());
+  const now = new Date();
+  const presets = buildSnoozePresets(now);
+  const snoozedUntil =
+    card.deferUntil !== null && isCardDeferred(card, now)
+      ? `Snoozed until ${formatSnoozeUntil(card.deferUntil, timeZone)}`
+      : null;
 
   return (
     <div className="space-y-2">
+      {snoozedUntil ? <p className="text-xs font-semibold text-slate-700">{snoozedUntil}</p> : null}
       {presets.map((preset) => (
         <ChoiceButton
           key={preset.id}
