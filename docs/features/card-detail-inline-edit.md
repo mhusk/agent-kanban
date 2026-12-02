@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-28
 - **Status:** Superseded
-- **Scope:** Absorbed into [`desktop-card-panel.md`](desktop-card-panel.md). Do not implement from this file.
+- **Scope:** Absorbed into [`desktop-card-panel.md`](completed/desktop-card-panel.md). Do not implement from this file.
 
 ## Goal
 

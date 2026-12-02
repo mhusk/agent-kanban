@@ -1,7 +1,7 @@
 # Implementation Plan: Follow-up on blocked cards
 
 - **Date:** 2026-11-28
-- **Status:** In Progress
+- **Status:** Complete
 - **Scope:** Card field `followUpAt`, status and archive writes, the 15-minute `scanDueCards` job, one new webhook event, Card Detail, the Active Blocked section, and Schedule Upcoming. No new tab and no keyboard shortcut. Building waits until asked. The next unchecked implementation step remains M6.3 `[HUMAN]`. This plan does not check off M6.3.
 
 ## Goal
@@ -103,7 +103,7 @@ This is separate from a due date and from snooze. A due date means the task itse
 
 - [x] `docs/PRD.md`: in the event-type list, add `card.follow_up_due`. In section 10, add a short bullet for blocked follow-up: one `followUpAt` on a blocked card, release to `todo` from `scanDueCards`, separate from `due` and `deferUntil`.
 - [x] `docs/DEPLOYMENT_SETUP.md`: record the new `cards` index (`archived`, `status`, `followUpAt`) next to the existing composite indexes.
-- [x] Mark the completed checkboxes in this file. Leave **Status** as `In Progress` until Phase 6 passes, then set it to `Complete`.
+- [x] Mark the completed checkboxes in this file. Leave **Status** as `In Progress` until Phase 6 passes, then set it to `Complete`. Status is `Complete`.
 
 **Validation Gate 5:**
 
@@ -117,10 +117,10 @@ Cloud deploy boundary. Local emulator tests do not prove the production composit
 
 **Manual setup and verification:**
 
-1. Push `main` and confirm GitHub Actions `ci.yml` and `deploy.yml` succeed.
-2. In Firebase Console → Firestore → Indexes, confirm the `cards` index (`archived ASC`, `status ASC`, `followUpAt ASC`) shows **Enabled**.
-3. Trigger or inspect `scanDueCards` in Cloud Scheduler / Cloud Functions logs and confirm a clean run with no `FAILED_PRECONDITION` and no IAM errors.
-4. Record index build time or other deploy notes in `docs/DEPLOYMENT_SETUP.md`.
+1. [x] Push `main` and confirm GitHub Actions `ci.yml` and `deploy.yml` succeed.
+2. [x] In Firebase Console → Firestore → Indexes, confirm the `cards` index (`archived ASC`, `status ASC`, `followUpAt ASC`) shows **Enabled**.
+3. [x] Trigger or inspect `scanDueCards` in Cloud Scheduler / Cloud Functions logs and confirm a clean run with no `FAILED_PRECONDITION` and no IAM errors.
+4. [x] Record index build time or other deploy notes in `docs/DEPLOYMENT_SETUP.md`. A separate index build duration was not recorded. Production follow-up release is confirmed live.
 
 **Validation Gate 6:**
 

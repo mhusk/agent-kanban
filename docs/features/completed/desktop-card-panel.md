@@ -1,8 +1,8 @@
 # Implementation Plan: Desktop card panel
 
 - **Date:** 2026-12-01
-- **Status:** Draft
-- **Scope:** The desktop Board slide-over (`CardDetailDrawer`, opened from the board with a background route, viewport `>= 1024px`). Click-to-edit title and description, the comment post shortcut, and markdown descriptions from [`card-detail-inline-edit.md`](card-detail-inline-edit.md) and [`markdown-description.md`](markdown-description.md) are part of this panel. `CardDetailPage` stays as it is, which keeps the phone, desktop List, Schedule, the command palette, and a direct or reloaded `/cards/:id` on the current card. No API or schema change. Building waits until asked. This plan does not check off a milestone step.
+- **Status:** Complete
+- **Scope:** The desktop Board slide-over (`CardDetailDrawer`, opened from the board with a background route, viewport `>= 1024px`). Click-to-edit title and description, the comment post shortcut, and markdown descriptions from [`card-detail-inline-edit.md`](../card-detail-inline-edit.md) and [`markdown-description.md`](../markdown-description.md) are part of this panel. `CardDetailPage` stays as it is, which keeps the phone, desktop List, Schedule, the command palette, and a direct or reloaded `/cards/:id` on the current card. No API or schema change. Building waits until asked. This plan does not check off a milestone step.
 
 ## Goal
 
@@ -108,7 +108,7 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 - `CardDetailPage` keeps its current layout, including the Details form, the duplicate title field, the description textarea, Save changes, and the comment button. That is the phone card, and it is also what desktop List, Schedule, the command palette, and a direct or reloaded `/cards/:id` show.
 - Board keyboard shortcuts still work while the drawer is open, including `c`, `p`, and `r` after their buttons move into Actions.
 - Closing the drawer still restores board scroll. `e2e/m9-kanban-board.spec.ts` already locks the dialog name, the level-1 title, Escape, and the direct-URL full page.
-- [`checklist-yes-no.md`](checklist-yes-no.md) stays its own plan. Checklist rows in this panel use today's checkbox until that plan is built.
+- [`checklist-yes-no.md`](../checklist-yes-no.md) stays its own plan. Checklist rows in this panel use today's checkbox until that plan is built.
 
 ## Assumptions & Open Decisions
 
@@ -161,11 +161,11 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Stop.** Do not start Phase 3 until Michael answers this checklist.
 
-- [ ] On the desktop board, the open card shows one title, status and Complete, due / people / tags, the description, a checklist only when one exists, and the comment box, without a scroll on a typical card.
-- [ ] Archive, Pin, Rescore, repeat, and the empty add-forms are not stacked above that content.
-- [ ] `48rem` is the right panel width, or name a different width.
-- [ ] The phone card, and a desktop card opened from List or by reloading `/cards/:id`, still look as they do today.
-- [ ] Reply with approval, or with the layout changes to make before any markdown work.
+- [x] On the desktop board, the open card shows one title, status and Complete, due / people / tags, the description, a checklist only when one exists, and the comment box, without a scroll on a typical card.
+- [x] Archive, Pin, Rescore, repeat, and the empty add-forms are not stacked above that content.
+- [x] `48rem` is the right panel width, or name a different width.
+- [x] The phone card, and a desktop card opened from List or by reloading `/cards/:id`, still look as they do today.
+- [x] Reply with approval, or with the layout changes to make before any markdown work.
 
 ### Phase 3: Markdown description in the panel
 
@@ -228,17 +228,17 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Stop.** Do not start the regression phase until Michael answers this checklist.
 
-- [ ] From the desktop board, title, description, chips, checklist, comments, and the add-on controls behave as this plan describes.
-- [ ] A phone-width card, a desktop List card, and a reloaded `/cards/:id` still show the current `CardDetailPage`.
-- [ ] Reply with approval, or with the fixes to make before tests lock the behavior in.
+- [x] From the desktop board, title, description, chips, checklist, comments, and the add-on controls behave as this plan describes.
+- [x] A phone-width card, a desktop List card, and a reloaded `/cards/:id` still show the current `CardDetailPage`.
+- [x] Reply with approval, or with the fixes to make before tests lock the behavior in.
 
 ### Phase 6: Regression
 
 **Changes:**
 
-- [ ] Add a web test that the panel omits empty checklist, link, and attachment sections and still shows a checklist when the card has one.
-- [ ] Leave `e2e/m1-card-lifecycle.spec.ts` on the full page path (Save changes, checklist title field).
-- [ ] Keep `e2e/m9-kanban-board.spec.ts` green: dialog name, level-1 title, Escape, scroll restore, and direct URL opening the full page.
+- [x] Add a web test that the panel omits empty checklist, link, and attachment sections and still shows a checklist when the card has one.
+- [x] Leave `e2e/m1-card-lifecycle.spec.ts` on the full page path (Save changes, checklist title field).
+- [x] Keep `e2e/m9-kanban-board.spec.ts` green: dialog name, level-1 title, Escape, scroll restore, and direct URL opening the full page.
 
 **Validation Gate 6:**
 
@@ -250,9 +250,9 @@ Buttons and inputs in this drawer use a compact desktop height. `CardDetailPage`
 
 **Changes:**
 
-- [ ] In `docs/PRD.md`, state that the desktop board opens this panel, that its description is markdown, and that the direct card URL and the phone keep the current card page.
-- [ ] Mark the phase checkboxes in this file and set **Status** to `Complete`.
-- [ ] Leave `README.md` unchanged unless a setup step changed during execution.
+- [x] In `docs/PRD.md`, state that the desktop board opens this panel, that its description is markdown, and that the direct card URL and the phone keep the current card page.
+- [x] Mark the phase checkboxes in this file and set **Status** to `Complete`.
+- [x] Leave `README.md` unchanged unless a setup step changed during execution.
 
 **Final Validation Gate:**
 

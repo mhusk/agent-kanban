@@ -240,6 +240,6 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 
 v1.1 uses the `deferUntil` index. `scanDueCards` queries non-archived cards whose `deferUntil` has elapsed, clears it, and emits `card.unsnoozed`. Until that index shows **Enabled** in Firebase Console → Firestore → Indexes, the query fails with `FAILED_PRECONDITION`.
 
-`scanDueCards` also queries non-archived blocked cards on `archived` ASC, `status` ASC, `followUpAt` ASC. That composite is in `firebase/firestore.indexes.json`. This guide does not record a production build time for it. Treat blocked follow-up release as live only after that index shows **Enabled** and a `scanDueCards` log has no `FAILED_PRECONDITION`.
+`scanDueCards` also queries non-archived blocked cards on `archived` ASC, `status` ASC, `followUpAt` ASC. That composite is in `firebase/firestore.indexes.json`. Production follow-up release is live: the index is **Enabled** and `scanDueCards` runs without `FAILED_PRECONDITION`. A separate index build duration was not recorded.
 
 Current `main` also ships the rest of v1.1 in the same Functions and Hosting deploy: shared tags (`GET /api/tags`, `POST /api/tags/rename`), Schedule (`GET /api/cards/recurring`), pin and rescore (`POST /api/cards/:id/rescore`), bulk complete (`POST /api/cards/bulk/complete`), and the desktop board. No separate production index build time is recorded in this guide. After deploy, confirm the `deferUntil` index is **Enabled** and that a `scanDueCards` log has no missing-index or IAM error before treating wake-up as live.

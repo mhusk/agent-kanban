@@ -1,7 +1,7 @@
 # Implementation Plan: Animated Board Drag-and-Drop & Persisted Card Reordering
 
 - **Date:** 2026-11-29
-- **Status:** In Progress
+- **Status:** Complete
 - **Scope:** Shared card schema & ordering helpers (`packages/shared`), Card API & MCP persistence (`apps/api`), and Desktop Kanban Board drag-and-drop & keyboard reordering (`apps/web`). Mobile/List drag-and-drop is deferred to a follow-up (though mobile lists automatically reflect the persisted order from the API). No new Firestore composite indexes or cloud primitives required. Building waits until asked.
 
 ## Goal
@@ -131,11 +131,11 @@ Make moving cards on the Desktop Kanban Board feel tactile and immediate: pickin
 
 Walk through each discrete QA area live in desktop Chrome and Safari against the deployed/local app (one area at a time—if anything fails, fix with a regression test, verify CI, and re-confirm):
 
-- [ ] **Area 1 — Within-column reorder & persistence:** Drag a card up and down in `To-Do` (within unpinned and within pinned), `Doing`, and `Blocked`; confirm sibling cards shift out of the way in real time and the order survives a hard reload.
-- [ ] **Area 2 — Cross-column hover, drop & special columns:** Drag a card between `To-Do`, `Doing`, and `Blocked` and observe the floating hover preview and target slot opening; drop onto `Done` (confirm completion + Undo toast, plus recurring reset) and `Snoozed` (confirm Snooze preset popover), and drag a card out of `Snoozed`.
-- [ ] **Area 3 — Multi-select drag:** Select multiple cards (`x` or checkboxes) and drag them together to another position or column; confirm the stacked `Moving N cards` preview and contiguous drop order.
-- [ ] **Area 4 — Keyboard reorder, Cancel & Reduced Motion:** Focus a card (`j`/`k`), press `Shift+↑` / `Shift+↓` to reorder within the list, press `Escape` mid-drag to cancel back to origin, and verify behavior with `prefers-reduced-motion: reduce` enabled.
-- [ ] **Area 5 — AI rescore preservation:** Run an AI priority update (`bulk_update_priorities`) while manually ordered `To-Do` cards exist; confirm scores update without scrambling manual positions.
+- [x] **Area 1 — Within-column reorder & persistence:** Drag a card up and down in `To-Do` (within unpinned and within pinned), `Doing`, and `Blocked`; confirm sibling cards shift out of the way in real time and the order survives a hard reload.
+- [x] **Area 2 — Cross-column hover, drop & special columns:** Drag a card between `To-Do`, `Doing`, and `Blocked` and observe the floating hover preview and target slot opening; drop onto `Done` (confirm completion + Undo toast, plus recurring reset) and `Snoozed` (confirm Snooze preset popover), and drag a card out of `Snoozed`.
+- [x] **Area 3 — Multi-select drag:** Select multiple cards (`x` or checkboxes) and drag them together to another position or column; confirm the stacked `Moving N cards` preview and contiguous drop order.
+- [x] **Area 4 — Keyboard reorder, Cancel & Reduced Motion:** Focus a card (`j`/`k`), press `Shift+↑` / `Shift+↓` to reorder within the list, press `Escape` mid-drag to cancel back to origin, and verify behavior with `prefers-reduced-motion: reduce` enabled.
+- [x] **Area 5 — AI rescore preservation:** Run an AI priority update (`bulk_update_priorities`) while manually ordered `To-Do` cards exist; confirm scores update without scrambling manual positions.
 
 ---
 
@@ -144,8 +144,8 @@ Walk through each discrete QA area live in desktop Chrome and Safari against the
 **Changes:**
 
 - [x] Update `docs/PRD.md` (replace `"no fake within-column reordering"` with persisted `sortOrder`, animated board drag-and-drop, `To-Do` pinned/unpinned manual order across AI rescores, and `Shift+↑`/`Shift+↓` shortcuts).
-- [ ] Mark all completed checkboxes in this file and set **Status** to `Complete`.
-- [ ] Move the row for `card-drag-reordering.md` from `Upcoming` to `Completed` in `docs/IMPLEMENTATION_PLAN.md` with a one-sentence summary.
+- [x] Mark all completed checkboxes in this file and set **Status** to `Complete`.
+- [x] Move the row for `card-drag-reordering.md` from `Upcoming` to `Completed` in `docs/IMPLEMENTATION_PLAN.md` with a one-sentence summary.
 - [x] Leave `README.md` unchanged unless a setup step or dependency note changed during execution.
 
 **Final Validation Gate:**
