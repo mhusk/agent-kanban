@@ -7,7 +7,7 @@ import {
   type UpdateCardInput,
   type User,
 } from '@agent-kanban/shared';
-import { FileText, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { useRegisterDetailCard } from '../hooks/useListKeyboardNav.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
@@ -39,15 +39,15 @@ import { useAppAuth } from '../lib/auth.js';
 import { fieldSavePlatform, formatFieldSaveHint } from '../lib/fieldSaveShortcut.js';
 import { formatActivitySummary, formatActorLabel, formatDueMeta } from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
-import { cardLinkKind, cardLinkUrl, renamedCardLinks } from '../lib/cardLink.js';
+import { cardLinkUrl, renamedCardLinks } from '../lib/cardLink.js';
 import { compressAttachmentFile } from '../lib/imageCompression.js';
 import { isEditableTarget } from '../lib/shortcuts.js';
 import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
-import { CardLinkMark, cardLinkKindLabel } from './CardLinkMark.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
 import { PanelAddOns, type CardAddon } from './PanelAddOns.js';
+import { PanelCardRecords } from './PanelCardRecords.js';
 
 const STATUS_OPTIONS = [
   { status: 'todo', label: 'To-Do' },
@@ -722,126 +722,25 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
           />
         </div>
 
-        {card.links.length > 0 || attachments.length > 0 ? (
-          <ul className="mt-3 space-y-1">
-            {card.links.map((link) => {
-              const kindLabel = cardLinkKindLabel(cardLinkKind(link.url));
-              const text = link.label ?? link.url;
-              return (
-                <li key={link.id}>
-                  <a
-                    href={link.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={kindLabel ? `${kindLabel}: ${text}` : undefined}
-                    className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-sky-700 underline"
-                  >
-                    <CardLinkMark url={link.url} />
-                    <span className="truncate">{text}</span>
-                  </a>
-                </li>
-              );
-            })}
-            {attachments.map((attachment) => (
-              <li
-                key={attachment.id}
-                className="flex min-w-0 items-center gap-1.5 text-sm text-slate-700"
-              >
-                <FileText className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
-                <span className="truncate">{attachment.fileName}</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-
-        {card.checklists.length > 0 ? (
-          <section aria-labelledby="panel-checklists-heading" className="mt-4 space-y-3">
-            <h2 id="panel-checklists-heading" className="text-xs font-semibold text-slate-500">
-              Checklists
-            </h2>
-            {card.checklists.map((checklist) => {
-              const draft = itemDrafts[checklist.id] ?? '';
-              return (
-                <div key={checklist.id}>
-                  <h3 className="text-sm font-semibold text-slate-900">{checklist.title}</h3>
-                  <ul className="mt-1">
-                    {checklist.items.map((item) => {
-                      const checked = pendingItemChecks[item.id] ?? item.checked;
-                      return (
-                        <li key={item.id} className="flex items-center gap-2">
-                          <label className="flex min-w-0 flex-1 items-center gap-2 py-1 text-sm">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(event) => {
-                                const nextChecked = event.target.checked;
-                                setPendingItemChecks((prev) => ({
-                                  ...prev,
-                                  [item.id]: nextChecked,
-                                }));
-                                toggleItemMutation.mutate({
-                                  checklistId: checklist.id,
-                                  itemId: item.id,
-                                  checked: nextChecked,
-                                });
-                              }}
-                              className="h-3.5 w-3.5 rounded border-slate-300"
-                            />
-                            <span
-                              className={checked ? 'text-slate-400 line-through' : 'text-slate-800'}
-                            >
-                              {item.text}
-                            </span>
-                          </label>
-                          <button
-                            type="button"
-                            aria-label={`Delete item ${item.text}`}
-                            onClick={() =>
-                              deleteItemMutation.mutate({
-                                checklistId: checklist.id,
-                                itemId: item.id,
-                              })
-                            }
-                            className="h-7 rounded-md px-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-rose-700"
-                          >
-                            Remove
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <form
-                    className="mt-1 flex gap-1.5"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const text = draft.trim();
-                      if (text) {
-                        addChecklistItemMutation.mutate({ checklistId: checklist.id, text });
-                      }
-                    }}
-                  >
-                    <input
-                      type="text"
-                      aria-label={`Add item to ${checklist.title}`}
-                      placeholder="Add item"
-                      value={draft}
-                      onChange={(event) =>
-                        setItemDrafts((prev) => ({ ...prev, [checklist.id]: event.target.value }))
-                      }
-                      className="h-8 min-w-0 flex-1 rounded-lg border border-slate-300 px-2 text-sm"
-                    />
-                    <button
-                      type="submit"
-                      className="h-8 rounded-lg border border-slate-300 px-2 text-xs font-semibold text-slate-800"
-                    >
-                      Add
-                    </button>
-                  </form>
-                </div>
-              );
-            })}
-          </section>
-        ) : null}
+        <PanelCardRecords
+          links={card.links}
+          attachments={attachments}
+          checklists={card.checklists}
+          itemDrafts={itemDrafts}
+          pendingItemChecks={pendingItemChecks}
+          onToggleItem={(input) => {
+            setPendingItemChecks((prev) => ({
+              ...prev,
+              [input.itemId]: input.checked,
+            }));
+            toggleItemMutation.mutate(input);
+          }}
+          onDeleteItem={(input) => deleteItemMutation.mutate(input)}
+          onDraftChange={(checklistId, value) =>
+            setItemDrafts((prev) => ({ ...prev, [checklistId]: value }))
+          }
+          onAddItem={(checklistId, text) => addChecklistItemMutation.mutate({ checklistId, text })}
+        />
 
         <section aria-label="Comments" className="mt-4 space-y-2">
           {comments.length > 0 ? (
