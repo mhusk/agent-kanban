@@ -838,7 +838,7 @@ function TodoColumnBody({
       />
     );
 
-  if (!projection && serverCards.length === 0) {
+  if (pinned.length === 0 && visibleUnpinned.length === 0) {
     return (
       <SortableContext items={[]} strategy={verticalListSortingStrategy}>
         <KanbanGroupFrame groupId="todo-unpinned">
@@ -850,19 +850,21 @@ function TodoColumnBody({
 
   return (
     <div className="space-y-2">
-      <SortableContext
-        items={pinned.filter(sortableId).map((card) => card.id)}
-        strategy={verticalListSortingStrategy}
-      >
-        <KanbanGroupFrame groupId="todo-pinned">
-          {pinned.length > 0 ? <ul className="space-y-2">{pinned.map(row)}</ul> : null}
-        </KanbanGroupFrame>
-      </SortableContext>
+      {pinned.length > 0 ? (
+        <SortableContext
+          items={pinned.filter(sortableId).map((card) => card.id)}
+          strategy={verticalListSortingStrategy}
+        >
+          <KanbanGroupFrame groupId="todo-pinned">
+            <ul className="space-y-2">{pinned.map(row)}</ul>
+          </KanbanGroupFrame>
+        </SortableContext>
+      ) : null}
       <SortableContext
         items={visibleUnpinned.filter(sortableId).map((card) => card.id)}
         strategy={verticalListSortingStrategy}
       >
-        <KanbanGroupFrame groupId="todo-unpinned">
+        <KanbanGroupFrame groupId="todo-unpinned" className="space-y-2">
           {topUnpinned.length > 0 ? <ul className="space-y-2">{topUnpinned.map(row)}</ul> : null}
           <div className="flex items-center gap-2 py-1 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
             <span className="h-px flex-1 bg-slate-300" />

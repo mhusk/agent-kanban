@@ -143,15 +143,21 @@ export function idsToCards(ids: readonly string[], cardsById: ReadonlyMap<string
 export function KanbanGroupFrame({
   groupId,
   droppable = true,
+  className,
   children,
 }: {
   groupId: KanbanGroupId;
   droppable?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   const { setNodeRef } = useDroppable({ id: groupId, disabled: !droppable });
   return (
-    <div ref={droppable ? setNodeRef : undefined} data-kanban-group={groupId} className="min-h-8">
+    <div
+      ref={droppable ? setNodeRef : undefined}
+      data-kanban-group={groupId}
+      className={['min-h-8', className].filter(Boolean).join(' ')}
+    >
       {children}
     </div>
   );

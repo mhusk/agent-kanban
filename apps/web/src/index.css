@@ -69,6 +69,10 @@ dialog.card-detail-drawer:modal {
   overflow-anchor: none;
 }
 
+[data-kanban-column-scroll] {
+  scroll-padding-bottom: 0.5rem;
+}
+
 .kanban-drop-placeholder {
   border-style: dashed;
   background: transparent;

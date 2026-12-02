@@ -145,6 +145,13 @@ test.describe('M9.1 desktop kanban board', () => {
     await expect(doing).toBeVisible();
     await expect(blocked).toBeVisible();
     await expect(done).toBeVisible();
+    const firstTodoBox = await todo.locator('[data-card-row]').first().boundingBox();
+    const firstDoingBox = await doing.locator('[data-card-row]').first().boundingBox();
+    expect(firstTodoBox).not.toBeNull();
+    expect(firstDoingBox).not.toBeNull();
+    if (firstTodoBox && firstDoingBox) {
+      expect(Math.abs(firstTodoBox.y - firstDoingBox.y)).toBeLessThan(2);
+    }
     await expect(todo.getByText('Top 5')).toBeVisible();
     await expect(todo.getByRole('link', { name: 'Board Todo 6' })).toHaveCount(0);
     await todo.getByRole('button', { name: 'Show 1 more' }).click();
