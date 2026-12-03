@@ -1,7 +1,14 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Activity, AgentConnection, Card, Comment, Event } from '@agent-kanban/shared';
+import {
+  computeNextDueDate,
+  type Activity,
+  type AgentConnection,
+  type Card,
+  type Comment,
+  type Event,
+} from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -521,5 +528,81 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
       alexConn.data.connection.id,
     ]);
     expect((await db.collection('events').get()).size).toBe(before + 1);
+  });
+
+  it('shifts checklist item dates on a weekly reset and leaves undated items on the card schedule', async () => {
+    const recurrence = {
+      type: 'interval_after_completion' as const,
+      every: 1,
+      unit: 'weeks' as const,
+      timezone: 'America/New_York',
+    };
+    const dated = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Weekly cabin checklist',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-05',
+        recurrence,
+        checklists: [
+          {
+            title: 'Close up',
+            items: [
+              { text: 'Shut the water', due: '2026-12-05', checked: true },
+              { text: 'Lock the shed', due: '2026-12-10' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(dated.status).toBe(201);
+    const datedComplete = await apiRequest<{ card: Card }>(
+      `/api/cards/${dated.data.card.id}/complete`,
+      { method: 'POST', token: alexToken, body: {} },
+    );
+    expect(datedComplete.status).toBe(200);
+    expect(datedComplete.data.card.due).toBe('2026-12-12');
+    expect(datedComplete.data.card.dueHasTime).toBe(false);
+    expect(
+      datedComplete.data.card.checklists[0]?.items.map((entry) => [
+        entry.text,
+        entry.due,
+        entry.checked,
+      ]),
+    ).toEqual([
+      ['Shut the water', '2026-12-12', false],
+      ['Lock the shed', '2026-12-17', false],
+    ]);
+
+    const plainDue = '2026-12-05';
+    const plain = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Weekly undated checklist',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: plainDue,
+        recurrence,
+        checklists: [{ title: 'Walk', items: [{ text: 'Check the gate', checked: true }] }],
+      },
+    });
+    expect(plain.status).toBe(201);
+    const plainComplete = await apiRequest<{ card: Card }>(
+      `/api/cards/${plain.data.card.id}/complete`,
+      { method: 'POST', token: alexToken, body: {} },
+    );
+    expect(plainComplete.status).toBe(200);
+    const completedAt = plainComplete.data.card.lastCompletedAt;
+    expect(completedAt).toBeTruthy();
+    expect(plainComplete.data.card.due).toBe(
+      computeNextDueDate(recurrence, completedAt!, plainDue, 'America/New_York', {
+        dueHasTime: false,
+      }),
+    );
+    expect(plainComplete.data.card.checklists[0]?.items[0]?.due).toBeNull();
+    expect(plainComplete.data.card.checklists[0]?.items[0]?.checked).toBe(false);
   });
 });

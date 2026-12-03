@@ -29,7 +29,7 @@ const attachment: Attachment = {
 const checklist: Checklist = {
   id: 'chk_01',
   title: 'Steps',
-  items: [{ id: 'item_01', text: 'Install new filter', checked: false }],
+  items: [{ id: 'item_01', text: 'Install new filter', checked: false, due: null }],
 };
 
 let root: Root | null = null;
@@ -61,6 +61,7 @@ function renderRecords(input: {
         itemDrafts={{}}
         pendingItemChecks={{}}
         onToggleItem={() => undefined}
+        onItemDueChange={() => undefined}
         onDeleteItem={() => undefined}
         onDraftChange={() => undefined}
         onAddItem={() => undefined}
@@ -85,6 +86,47 @@ describe('desktop panel card records', () => {
     expect(view.textContent).toContain('Install new filter');
     expect(view.querySelector('a')).toBeNull();
     expect(view.textContent).not.toContain('invoice.pdf');
+  });
+
+  it('shows an item due date and reports changes and clears', () => {
+    const dated: Checklist = {
+      ...checklist,
+      items: [{ id: 'item_01', text: 'Install new filter', checked: false, due: '2026-12-05' }],
+    };
+    const updates: Array<string | null> = [];
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <PanelCardRecords
+          links={[]}
+          attachments={[]}
+          checklists={[dated]}
+          itemDrafts={{}}
+          pendingItemChecks={{}}
+          onToggleItem={() => undefined}
+          onItemDueChange={(input) => updates.push(input.due)}
+          onDeleteItem={() => undefined}
+          onDraftChange={() => undefined}
+          onAddItem={() => undefined}
+        />,
+      );
+    });
+    const input = container.querySelector<HTMLInputElement>('input[type="date"]');
+    expect(input?.getAttribute('aria-label')).toBe('Due date for Install new filter');
+    expect(input?.value).toBe('2026-12-05');
+
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      valueSetter?.call(input, '2026-12-10');
+      input?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    act(() => {
+      valueSetter?.call(input, '');
+      input?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(updates).toEqual(['2026-12-10', null]);
   });
 
   it('shows a link and a file without a checklist heading', () => {

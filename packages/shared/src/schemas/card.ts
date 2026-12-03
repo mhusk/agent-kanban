@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   CardDueSchema,
   EntityIdSchema,
+  IsoDateOnlySchema,
   HttpUrlSchema,
   IanaTimezoneSchema,
   IsoDateTimeSchema,
@@ -18,6 +19,7 @@ export const ChecklistItemSchema = z.object({
   id: EntityIdSchema,
   text: z.string().trim().min(1).max(500),
   checked: z.boolean().default(false),
+  due: IsoDateOnlySchema.nullable().default(null),
 });
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 
@@ -208,6 +210,7 @@ export const CreateChecklistInputSchema = z.object({
       z.object({
         text: z.string().trim().min(1).max(500),
         checked: z.boolean().optional().default(false),
+        due: IsoDateOnlySchema.nullable().optional().default(null),
       }),
     )
     .optional()
@@ -230,6 +233,7 @@ export const UpdateChecklistInputSchema = z
           id: EntityIdSchema.optional(),
           text: z.string().trim().min(1).max(500),
           checked: z.boolean().optional().default(false),
+          due: IsoDateOnlySchema.nullable().optional(),
         }),
       )
       .optional(),
@@ -244,6 +248,7 @@ export type UpdateChecklistInput = z.infer<typeof UpdateChecklistInputSchema>;
 export const CreateChecklistItemInputSchema = z.object({
   text: z.string().trim().min(1).max(500),
   checked: z.boolean().optional().default(false),
+  due: IsoDateOnlySchema.nullable().optional().default(null),
   ifUpdatedAt: IsoDateTimeSchema.optional(),
   note: NoteSchema.optional(),
 });
@@ -253,11 +258,12 @@ export const UpdateChecklistItemInputSchema = z
   .object({
     text: z.string().trim().min(1).max(500).optional(),
     checked: z.boolean().optional(),
+    due: IsoDateOnlySchema.nullable().optional(),
     ifUpdatedAt: IsoDateTimeSchema.optional(),
     note: NoteSchema.optional(),
   })
-  .refine((v) => v.text !== undefined || v.checked !== undefined, {
-    message: 'At least one of "text" or "checked" must be provided',
+  .refine((v) => v.text !== undefined || v.checked !== undefined || v.due !== undefined, {
+    message: 'At least one of "text", "checked", or "due" must be provided',
   });
 export type UpdateChecklistItemInput = z.infer<typeof UpdateChecklistItemInputSchema>;
 

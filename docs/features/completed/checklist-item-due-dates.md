@@ -1,8 +1,8 @@
 # Implementation Plan: Due dates on checklist items
 
 - **Date:** 2026-12-03
-- **Status:** Draft
-- **Scope:** Checklist item schema, checklist write handlers, card create, recurring and bulk complete, MCP `manage_checklist` and `toggle_checklist_item`, the desktop card panel, and Card Detail. The board already shows `card.due`. No new event, webhook, Firestore index, or MCP tool. Building waits until asked.
+- **Status:** Complete
+- **Scope:** Checklist item schema, checklist write handlers, card create, recurring and bulk complete, MCP `manage_checklist` and `toggle_checklist_item`, the desktop card panel, and Card Detail. The board already shows `card.due`. No new event, webhook, Firestore index, or MCP tool.
 
 ## Goal
 
@@ -19,7 +19,7 @@ A checklist item can have a calendar due date. The card's due date becomes the e
 - Confirmed: the server stores the result on `card.due`. Board sort, filters, due-soon and overdue scans, webhooks, and agents read that field. There is no new event type. When the stored due date changes, clear `dueSoonNotifiedAt` and `overdueNotifiedAt`, the same way a normal due edit does.
 - Confirmed: repeating completion shifts every dated item, then sets the card due date from the earliest open item. See Phase 3. A repeating card whose items have no dates keeps today's reset.
 - The stored field is `due` on the checklist item, nullable, defaulting to `null` when an old card omits it. Search tokens stay the item text.
-- [`checklist-yes-no.md`](checklist-yes-no.md) is a separate draft. `due` and a future `declined` flag are independent. Whichever plan lands second must keep the other's field on item objects and on recurring reset.
+- [`checklist-yes-no.md`](../checklist-yes-no.md) is a separate draft. `due` and a future `declined` flag are independent. Whichever plan lands second must keep the other's field on item objects and on recurring reset.
 - Trello import stays undated. Checklist rows from an export do not gain dates.
 - REST and MCP call the same handlers. Tool count stays 25.
 
@@ -44,12 +44,12 @@ flowchart TD
 
 **Changes:**
 
-- [ ] Add `due` to `ChecklistItemSchema` in `packages/shared/src/schemas/card.ts`: a calendar date or `null`, default `null` when omitted. Add optional `due` to create-item, create-checklist, replace-items, and update-item payloads. An update may send only `due`. `null` clears the item date.
-- [ ] Add `packages/shared/src/utils/checklistDue.ts`.
+- [x] Add `due` to `ChecklistItemSchema` in `packages/shared/src/schemas/card.ts`: a calendar date or `null`, default `null` when omitted. Add optional `due` to create-item, create-checklist, replace-items, and update-item payloads. An update may send only `due`. `null` clears the item date.
+- [x] Add `packages/shared/src/utils/checklistDue.ts`.
   - `earliestOpenChecklistDue(checklists)` returns the earliest `YYYY-MM-DD` among unchecked items that have a date, or `null`.
   - `applyChecklistDueRollup(previousChecklists, nextChecklists, currentDue, currentDueHasTime)` follows the flowchart above and returns the next `{ due, dueHasTime }`.
   - `shiftChecklistItemDates(checklists, shift)` moves every dated item, checked or not. An interval shift adds `{ every, unit }` in the recurrence timezone. A day shift adds a calendar-day count. Undated items stay undated.
-- [ ] `packages/shared/src/__tests__/checklistDue.test.ts` locks the 5 December / 10 December case, checking the earlier item, clearing when the last dated item is checked, an overdue item beating a later one, two checklists, undated items ignored, a hand-set card date kept when no item has a date, that hand-set date cleared once a dated item existed and is then checked, unchecking a dated item, a one-week interval shift of 5 December and 10 December to 12 December and 17 December, and a legacy item object without `due` parsing as `null` in `packages/shared/src/__tests__/schemas.test.ts`.
+- [x] `packages/shared/src/__tests__/checklistDue.test.ts` locks the 5 December / 10 December case, checking the earlier item, clearing when the last dated item is checked, an overdue item beating a later one, two checklists, undated items ignored, a hand-set card date kept when no item has a date, that hand-set date cleared once a dated item existed and is then checked, unchecking a dated item, a one-week interval shift of 5 December and 10 December to 12 December and 17 December, and a legacy item object without `due` parsing as `null` in `packages/shared/src/__tests__/schemas.test.ts`.
 
 **Validation Gate 1:**
 
@@ -61,11 +61,11 @@ flowchart TD
 
 **Changes:**
 
-- [ ] In `apps/api/src/handlers/checklists.ts`, create, replace, add, update, and delete items and checklists through `applyChecklistDueRollup`. Copy `due` onto each stored item. Include the item date and, when it changes, the card `due` in the activity diff.
-- [ ] In `apps/api/src/handlers/cards.ts`, card create copies item `due` and runs the same rollup. A create payload with an item due 5 December stores that as the card due date even if the payload also sends a later card due date. A create payload with no item dates keeps the submitted card due date.
-- [ ] When the rollup changes `card.due`, set `dueSoonNotifiedAt` and `overdueNotifiedAt` to `null`.
-- [ ] In `apps/api/src/mcp/server.ts`, add optional `due` to `manage_checklist` and `toggle_checklist_item`. Both tools keep calling the existing checklist handlers. No new tool.
-- [ ] Extend `apps/api/tests/checklists-search.test.ts`: add items due 5 December and 10 December and expect the card due date to be 5 December; check the 5 December item and expect 10 December; check the 10 December item and expect `due: null`; delete the earliest dated item and expect the next one; a hidden card still returns `404`.
+- [x] In `apps/api/src/handlers/checklists.ts`, create, replace, add, update, and delete items and checklists through `applyChecklistDueRollup`. Copy `due` onto each stored item. Include the item date and, when it changes, the card `due` in the activity diff.
+- [x] In `apps/api/src/handlers/cards.ts`, card create copies item `due` and runs the same rollup. A create payload with an item due 5 December stores that as the card due date even if the payload also sends a later card due date. A create payload with no item dates keeps the submitted card due date.
+- [x] When the rollup changes `card.due`, set `dueSoonNotifiedAt` and `overdueNotifiedAt` to `null`.
+- [x] In `apps/api/src/mcp/server.ts`, add optional `due` to `manage_checklist` and `toggle_checklist_item`. Both tools keep calling the existing checklist handlers. No new tool.
+- [x] Extend `apps/api/tests/checklists-search.test.ts`: add items due 5 December and 10 December and expect the card due date to be 5 December; check the 5 December item and expect 10 December; check the 10 December item and expect `due: null`; delete the earliest dated item and expect the next one; a hidden card still returns `404`.
 
 **Validation Gate 2:**
 
@@ -77,12 +77,12 @@ flowchart TD
 
 **Changes:**
 
-- [ ] Share one helper between single complete in `apps/api/src/handlers/cards.ts` and bulk complete in `apps/api/src/handlers/priorities.ts`.
-- [ ] If no checklist item has a date, keep today's reset: uncheck every item and set the card due date from `computeNextDueDate`.
-- [ ] If any item has a date, shift every dated item, uncheck all items, then set the card due date from `earliestOpenChecklistDue`. Recompute `deferUntil` from that date with `dueHasTime: false`. The card due date stays a calendar date even when the cron next instant has a time.
-- [ ] Interval rules add the same `every` and `unit` in the recurrence timezone to each item date.
-- [ ] Cron rules add the calendar-day gap between the card's current due date and `computeNextDueDate`. If the card has no due date, use the earliest item date as that anchor.
-- [ ] Extend `apps/api/tests/comments-recurrence.test.ts` and `apps/api/tests/bulk-safety.test.ts`: a weekly card whose items are due 5 December and 10 December completes to unchecked items due 12 December and 17 December, and the card due date is 12 December. A repeating card with no item dates still advances only the card due date.
+- [x] Share one helper between single complete in `apps/api/src/handlers/cards.ts` and bulk complete in `apps/api/src/handlers/priorities.ts`.
+- [x] If no checklist item has a date, keep today's reset: uncheck every item and set the card due date from `computeNextDueDate`.
+- [x] If any item has a date, shift every dated item, uncheck all items, then set the card due date from `earliestOpenChecklistDue`. Recompute `deferUntil` from that date with `dueHasTime: false`. The card due date stays a calendar date even when the cron next instant has a time.
+- [x] Interval rules add the same `every` and `unit` in the recurrence timezone to each item date.
+- [x] Cron rules add the calendar-day gap between the card's current due date and `computeNextDueDate`. If the card has no due date, use the earliest item date as that anchor.
+- [x] Extend `apps/api/tests/comments-recurrence.test.ts` and `apps/api/tests/bulk-safety.test.ts`: a weekly card whose items are due 5 December and 10 December completes to unchecked items due 12 December and 17 December, and the card due date is 12 December. A repeating card with no item dates still advances only the card due date.
 
 **Validation Gate 3:**
 
@@ -94,10 +94,10 @@ flowchart TD
 
 **Changes:**
 
-- [ ] In `apps/web/src/lib/api.ts`, `addChecklistItem` and `updateChecklistItem` accept `due`.
-- [ ] On each item row in `apps/web/src/components/PanelCardRecords.tsx` and `apps/web/src/pages/CardDetailPage.tsx`, add a date input. Empty sends `due: null`. The add row stays text-only; the new row shows the date input after it appears.
-- [ ] Optimistic checklist updates use `applyChecklistDueRollup` so the card due chip moves before the response, and roll back the item date and the card due date together on error.
-- [ ] Extend `apps/web/src/__tests__/panelCardRecords.test.tsx` so a dated item renders its date and changing or clearing that date calls the update callback with `due`.
+- [x] In `apps/web/src/lib/api.ts`, `addChecklistItem` and `updateChecklistItem` accept `due`.
+- [x] On each item row in `apps/web/src/components/PanelCardRecords.tsx` and `apps/web/src/pages/CardDetailPage.tsx`, add a date input. Empty sends `due: null`. The add row stays text-only; the new row shows the date input after it appears.
+- [x] Optimistic checklist updates use `applyChecklistDueRollup` so the card due chip moves before the response, and roll back the item date and the card due date together on error.
+- [x] Extend `apps/web/src/__tests__/panelCardRecords.test.tsx` so a dated item renders its date and changing or clearing that date calls the update callback with `due`.
 
 **Validation Gate 4:**
 
@@ -110,10 +110,10 @@ flowchart TD
 
 **Changes:**
 
-- [ ] In `docs/PRD.md`, describe a checklist item due date as an optional calendar date, describe the card due date as the earliest open item date, and describe a recurring reset as shifting those item dates before unchecking them.
-- [ ] In `README.md`, note that `manage_checklist` and `toggle_checklist_item` accept an optional item `due`.
-- [ ] Record any gate failure that came from a second complete path skipping the shift, or from a rollup that cleared a hand-set date on an undated list.
-- [ ] Mark the phase checkboxes in this file and set **Status** to `Complete`. In `docs/IMPLEMENTATION_PLAN.md`, move this feature's link line from Upcoming to Completed.
+- [x] In `docs/PRD.md`, describe a checklist item due date as an optional calendar date, describe the card due date as the earliest open item date, and describe a recurring reset as shifting those item dates before unchecking them.
+- [x] In `README.md`, note that `manage_checklist` and `toggle_checklist_item` accept an optional item `due`.
+- [x] The rollup kept a hand-set date on an undated list, and both complete paths shifted dated items. The first emulator run failed because `firebase emulators:exec` serves `apps/api/dist/index.js`; `pnpm --filter @agent-kanban/api build` then the same tests passed.
+- [x] Mark the phase checkboxes in this file and set **Status** to `Complete`. In `docs/IMPLEMENTATION_PLAN.md`, move this feature's link line from Upcoming to Completed.
 
 **Final Validation Gate:**
 

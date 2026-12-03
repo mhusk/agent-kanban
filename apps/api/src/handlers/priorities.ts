@@ -7,7 +7,7 @@ import {
   CommentSchema,
   SmartQueryInputSchema,
   UserSchema,
-  computeNextDueDate,
+  applyRecurringChecklistReset,
   computeRecurrenceDeferUntil,
   isCardDeferred,
   isDueSoon,
@@ -395,10 +395,20 @@ function planBulkCompletion(
   }
 
   let nextDue: string;
+  let nextDueHasTime: boolean;
+  let resetChecklists: Checklist[];
   try {
-    nextDue = computeNextDueDate(existing.recurrence, nowIso, existing.due, householdTimezone, {
+    const reset = applyRecurringChecklistReset({
+      checklists: existing.checklists,
+      recurrence: existing.recurrence,
+      completedAt: nowIso,
+      currentDue: existing.due,
       dueHasTime: existing.dueHasTime,
+      defaultTimezone: householdTimezone,
     });
+    nextDue = reset.due;
+    nextDueHasTime = reset.dueHasTime;
+    resetChecklists = reset.checklists;
   } catch (error) {
     throw new AppError(
       400,
@@ -414,7 +424,7 @@ function planBulkCompletion(
       nextDue,
       nowIso,
       householdTimezone,
-      { dueHasTime: existing.dueHasTime },
+      { dueHasTime: nextDueHasTime },
     );
   } catch (error) {
     throw new AppError(
@@ -423,14 +433,6 @@ function planBulkCompletion(
       error instanceof Error ? error.message : 'Invalid card recurrence rule',
     );
   }
-
-  const resetChecklists: Checklist[] = existing.checklists.map((checklist) => ({
-    ...checklist,
-    items: checklist.items.map((item) => ({
-      ...item,
-      checked: false,
-    })),
-  }));
 
   const followUpAt = resolveFollowUpAt({
     status: 'todo',
@@ -442,6 +444,7 @@ function planBulkCompletion(
     ...existing,
     status: 'todo',
     due: nextDue,
+    dueHasTime: nextDueHasTime,
     checklists: resetChecklists,
     priorityScore: null,
     priorityReason: null,

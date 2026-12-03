@@ -36,6 +36,7 @@ import {
   uploadFileToSignedUrl,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import { patchChecklistItem } from '../lib/checklistItemPatch.js';
 import { fieldSavePlatform, formatFieldSaveHint } from '../lib/fieldSaveShortcut.js';
 import { formatActivitySummary, formatActorLabel, formatDueMeta } from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
@@ -412,19 +413,10 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       await queryClient.cancelQueries({ queryKey: ['card', cardId] });
       const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
       if (previousCard) {
-        queryClient.setQueryData<Card>(['card', cardId], {
-          ...previousCard,
-          checklists: previousCard.checklists.map((checklist) =>
-            checklist.id === checklistId
-              ? {
-                  ...checklist,
-                  items: checklist.items.map((item) =>
-                    item.id === itemId ? { ...item, checked } : item,
-                  ),
-                }
-              : checklist,
-          ),
-        });
+        queryClient.setQueryData<Card>(
+          ['card', cardId],
+          patchChecklistItem(previousCard, checklistId, itemId, { checked }),
+        );
       }
       return { previousCard };
     },
@@ -446,6 +438,42 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         delete next[variables.itemId];
         return next;
       });
+      setActionError(null);
+    },
+    onSettled: () => {
+      void invalidateCardData();
+    },
+  });
+
+  const updateItemDueMutation = useMutation({
+    mutationFn: ({
+      checklistId,
+      itemId,
+      due,
+    }: {
+      checklistId: string;
+      itemId: string;
+      due: string | null;
+    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { due }),
+    onMutate: async ({ checklistId, itemId, due }) => {
+      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
+      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
+      if (previousCard) {
+        queryClient.setQueryData<Card>(
+          ['card', cardId],
+          patchChecklistItem(previousCard, checklistId, itemId, { due }),
+        );
+      }
+      return { previousCard };
+    },
+    onError: (err, _variables, context) => {
+      if (context?.previousCard) {
+        queryClient.setQueryData(['card', cardId], context.previousCard);
+      }
+      reportError(err);
+    },
+    onSuccess: (result) => {
+      queryClient.setQueryData(['card', cardId], result.card);
       setActionError(null);
     },
     onSettled: () => {
@@ -735,6 +763,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
             }));
             toggleItemMutation.mutate(input);
           }}
+          onItemDueChange={(input) => updateItemDueMutation.mutate(input)}
           onDeleteItem={(input) => deleteItemMutation.mutate(input)}
           onDraftChange={(checklistId, value) =>
             setItemDrafts((prev) => ({ ...prev, [checklistId]: value }))

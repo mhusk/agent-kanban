@@ -8,6 +8,7 @@ import {
   CreateChecklistInputSchema,
   EntityIdSchema,
   EventTypeSchema,
+  IsoDateOnlySchema,
   IsoDateTimeSchema,
   NormalizedTagsSchema,
   NoteSchema,
@@ -657,11 +658,13 @@ export function createMcpServer(
               id: EntityIdSchema.optional(),
               text: z.string().trim().min(1).max(500),
               checked: z.boolean().optional(),
+              due: IsoDateOnlySchema.nullable().optional(),
             }),
           )
           .optional(),
         text: z.string().trim().min(1).max(500).optional(),
         checked: z.boolean().optional(),
+        due: IsoDateOnlySchema.nullable().optional(),
         ifUpdatedAt: IsoDateTimeSchema.optional(),
         note: NoteSchema.optional(),
         agentName: z.string().trim().min(1).max(120).optional(),
@@ -691,13 +694,15 @@ export function createMcpServer(
   server.registerTool(
     'toggle_checklist_item',
     {
-      description: 'Toggle `checked` or update `text` on a checklist item.',
+      description:
+        'Toggle `checked`, update `text`, or set `due` (YYYY-MM-DD or null) on a checklist item.',
       inputSchema: {
         cardId: EntityIdSchema,
         checklistId: EntityIdSchema,
         itemId: EntityIdSchema,
         checked: z.boolean().optional(),
         text: z.string().trim().min(1).max(500).optional(),
+        due: IsoDateOnlySchema.nullable().optional(),
         ifUpdatedAt: IsoDateTimeSchema.optional(),
         note: NoteSchema.optional(),
         agentName: z.string().trim().min(1).max(120).optional(),

@@ -40,6 +40,7 @@ import {
   updateChecklistItem,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import { patchChecklistItem } from '../lib/checklistItemPatch.js';
 import { formatActivitySummary, formatActorLabel, getChecklistProgress } from '../lib/format.js';
 import { normalizeTagList } from '../lib/tagPicker.js';
 import {
@@ -658,17 +659,10 @@ export function CardDetailPage({ user }: { user: User }) {
       await queryClient.cancelQueries({ queryKey: ['card', cardId] });
       const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
       if (previousCard) {
-        queryClient.setQueryData<Card>(['card', cardId], {
-          ...previousCard,
-          checklists: previousCard.checklists.map((chk) =>
-            chk.id === checklistId
-              ? {
-                  ...chk,
-                  items: chk.items.map((it) => (it.id === itemId ? { ...it, checked } : it)),
-                }
-              : chk,
-          ),
-        });
+        queryClient.setQueryData<Card>(
+          ['card', cardId],
+          patchChecklistItem(previousCard, checklistId, itemId, { checked }),
+        );
       }
       return { previousCard };
     },
@@ -690,6 +684,42 @@ export function CardDetailPage({ user }: { user: User }) {
         delete next[variables.itemId];
         return next;
       });
+      setActionError(null);
+    },
+    onSettled: () => {
+      void invalidateCardData();
+    },
+  });
+
+  const updateItemDueMutation = useMutation({
+    mutationFn: ({
+      checklistId,
+      itemId,
+      due,
+    }: {
+      checklistId: string;
+      itemId: string;
+      due: string | null;
+    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { due }),
+    onMutate: async ({ checklistId, itemId, due }) => {
+      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
+      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
+      if (previousCard) {
+        queryClient.setQueryData<Card>(
+          ['card', cardId],
+          patchChecklistItem(previousCard, checklistId, itemId, { due }),
+        );
+      }
+      return { previousCard };
+    },
+    onError: (err, _variables, context) => {
+      if (context?.previousCard) {
+        queryClient.setQueryData(['card', cardId], context.previousCard);
+      }
+      handleMutationError(err);
+    },
+    onSuccess: (result) => {
+      queryClient.setQueryData(['card', cardId], result.card);
       setActionError(null);
     },
     onSettled: () => {
@@ -1519,6 +1549,20 @@ export function CardDetailPage({ user }: { user: User }) {
                           {item.text}
                         </span>
                       </label>
+                      <input
+                        type="date"
+                        aria-label={`Due date for ${item.text}`}
+                        value={item.due ?? ''}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          updateItemDueMutation.mutate({
+                            checklistId: checklist.id,
+                            itemId: item.id,
+                            due: value.length > 0 ? value : null,
+                          });
+                        }}
+                        className="min-h-11 shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-700"
+                      />
                       <button
                         type="button"
                         aria-label={`Delete item ${item.text}`}

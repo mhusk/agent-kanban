@@ -10,6 +10,7 @@ export function PanelCardRecords({
   itemDrafts,
   pendingItemChecks,
   onToggleItem,
+  onItemDueChange,
   onDeleteItem,
   onDraftChange,
   onAddItem,
@@ -20,6 +21,7 @@ export function PanelCardRecords({
   itemDrafts: Readonly<Record<string, string>>;
   pendingItemChecks: Readonly<Record<string, boolean>>;
   onToggleItem: (input: { checklistId: string; itemId: string; checked: boolean }) => void;
+  onItemDueChange: (input: { checklistId: string; itemId: string; due: string | null }) => void;
   onDeleteItem: (input: { checklistId: string; itemId: string }) => void;
   onDraftChange: (checklistId: string, value: string) => void;
   onAddItem: (checklistId: string, text: string) => void;
@@ -91,6 +93,20 @@ export function PanelCardRecords({
                             {item.text}
                           </span>
                         </label>
+                        <input
+                          type="date"
+                          aria-label={`Due date for ${item.text}`}
+                          value={item.due ?? ''}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            onItemDueChange({
+                              checklistId: checklist.id,
+                              itemId: item.id,
+                              due: value.length > 0 ? value : null,
+                            });
+                          }}
+                          className="h-7 shrink-0 rounded-md border border-slate-300 px-1 text-xs text-slate-700"
+                        />
                         <button
                           type="button"
                           aria-label={`Delete item ${item.text}`}
