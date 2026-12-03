@@ -171,7 +171,9 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
     // Completing again early must strictly advance the due date forward
     await completeBtn.click();
     await expect(main.getByText('Completed and reset for the next occurrence.')).toBeVisible();
-    await expect.poll(() => main.getByLabel('Due date', { exact: true }).inputValue()).not.toBe(firstResetDue);
+    await expect
+      .poll(() => main.getByLabel('Due date', { exact: true }).inputValue())
+      .not.toBe(firstResetDue);
     const secondResetDue = await main.getByLabel('Due date', { exact: true }).inputValue();
     expect(Date.parse(secondResetDue)).toBeGreaterThan(Date.parse(firstResetDue));
 
