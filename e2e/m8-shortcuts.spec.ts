@@ -143,7 +143,7 @@ test.describe('M8.1 keyboard shortcuts', () => {
     await page.keyboard.press('k');
     await expect(row(page, ALPHA)).toHaveAttribute('data-list-cursor', 'true');
 
-    await page.keyboard.press('x');
+    await page.keyboard.press('Shift+X');
     await expect(page.getByText('1 selected')).toBeVisible();
     await expect(row(page, ALPHA).getByRole('checkbox')).toBeChecked();
     await page.keyboard.press('Escape');

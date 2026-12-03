@@ -22,6 +22,8 @@ export function quickEditKindFromAction(action: GlobalShortcutAction): QuickEdit
     case 'pin':
     case 'rescore':
     case 'complete':
+    case 'toggle-filters':
+    case 'clear-filters':
       return null;
     default: {
       const neverAction: never = action;

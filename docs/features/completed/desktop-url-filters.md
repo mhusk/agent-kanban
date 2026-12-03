@@ -1,8 +1,8 @@
 # Implementation Plan: Desktop URL-Backed Quick Filters
 
 - **Date:** 2026-11-30
-- **Status:** Draft
-- **Scope:** Hide the always-visible `FilterBar` on the desktop Kanban Board (`>= 1024px`, Board mode), replace it with a compact `Filter` button and keyboard-first `BoardFilterPopover` (`f` to open/toggle, `x` to clear with Undo toast, `Shift+X` for card selection), support single-select People + multi-tag **AND** filtering with live counts backed by bookmarkable URL query parameters (`?person=...&tag=...`), and show removable inline chips + `Clear` only while filters are active. Search text (`/`), `Show Snoozed`, `Include archived`, and mobile/list `FilterBar` stay unchanged. No backend API, Firestore index, or cloud primitive changes required. Implementation waits for explicit go-ahead.
+- **Status:** Complete
+- **Scope:** Hide the always-visible `FilterBar` on the desktop Kanban Board (`>= 1024px`, Board mode), replace it with a compact `Filter` button and keyboard-first `BoardFilterPopover` (`f` to open/toggle, `x` to clear with Undo toast, `Shift+X` for card selection), support single-select People + multi-tag **AND** filtering with live counts backed by bookmarkable URL query parameters (`?person=...&tag=...`), and show removable inline chips + `Clear` only while filters are active. Search text (`/`), `Show Snoozed`, `Include archived`, and mobile/list `FilterBar` stay unchanged. No backend API, Firestore index, or cloud primitive changes required.
 
 ## Goal
 
@@ -47,7 +47,7 @@
 
 **Changes:**
 
-- [ ] Create `apps/web/src/lib/boardFilters.ts` with pure helpers:
+- [x] Create `apps/web/src/lib/boardFilters.ts` with pure helpers:
   - `parseBoardFiltersFromSearch(searchParams)`: parses `person` (`'all' | 'me' | string`) and `tag` (`string[]`, supporting both comma-separated `?tag=errands,home` and repeated `?tag=errands&tag=home`, normalized via `normalizeTag`, deduplicated, and sorted).
   - `serializeBoardFiltersToSearchParams(currentParams, filters, users)`: updates `person` (`'me'` for `"Assigned to me"`, canonical lowercase handle for another household member, or omitted for `'all'`) and `tag` (sorted comma-separated list or omitted when empty) while preserving unrelated query parameters.
   - `resolvePersonFilterUser(personFilter, users, currentUserId)`: maps `'me'` or matching `handle`/`@handle`/`userId` to a resolved member, distinguishes unresolved cold-load (`users` empty) from an unknown handle after `users` loads, and supports zero-match safe filtering.
@@ -55,7 +55,7 @@
   - `filterBoardOptions(query, users, availableTags, selectedTags, currentUserId)`: combines `availableTags` with any active `selectedTags` absent from current cards and filters People and Tags by the popover search query.
   - `computeBoardFilterCounts(visibleCards, filters, users, currentUserId, availableTags)`: computes live matching card counts for each Person option (under active tags) and each Tag option (for an unselected tag, the count if added to current filters; for an already-selected tag, the current filtered count).
   - `resolveQuickAddFilterDefaults(filters, users, currentUserId)`: returns `{ assignedUserIds, awareUserIds, tags }` for inline Quick-Add / `More options` (assigning the filtered household member when resolved while keeping `currentUserId` in `awareUserIds` so visibility isolation is preserved).
-- [ ] Add unit tests in `apps/web/src/__tests__/boardFilters.test.ts` covering comma and repeated `?tag=` params, normalization/deduplication, `person=me` vs `?person=<handle>` vs `@handle` / `userId` resolution, unknown handle cold-load and zero-match behavior, preserving unrelated query params, multi-tag AND matching, live counts (`computeBoardFilterCounts`), and Quick-Add defaults (`resolveQuickAddFilterDefaults`).
+- [x] Add unit tests in `apps/web/src/__tests__/boardFilters.test.ts` covering comma and repeated `?tag=` params, normalization/deduplication, `person=me` vs `?person=<handle>` vs `@handle` / `userId` resolution, unknown handle cold-load and zero-match behavior, preserving unrelated query params, multi-tag AND matching, live counts (`computeBoardFilterCounts`), and Quick-Add defaults (`resolveQuickAddFilterDefaults`).
 
 **Validation Gate 1:**
 
@@ -69,18 +69,18 @@
 
 **Changes:**
 
-- [ ] Update `apps/web/src/lib/shortcuts.ts`:
+- [x] Update `apps/web/src/lib/shortcuts.ts`:
   - Add `'toggle-filters'` (`f`) and `'clear-filters'` (`x`) to `GlobalShortcutAction`.
   - Move `'toggle-selection'` from `x` to `Shift+X` (`intent.shiftKey && intent.key.toLowerCase() === 'x'`).
   - Update `SHORTCUT_DEFINITIONS` (which drives `ShortcutsHelpModal`) for `f` (`Filter board`), `x` (`Clear filters`), and `Shift+X` (`Toggle selection`).
-- [ ] Update `apps/web/src/hooks/useListKeyboardNav.tsx`:
+- [x] Update `apps/web/src/hooks/useListKeyboardNav.tsx`:
   - Add `boardFilterRef` and `useRegisterBoardFilters` (mirroring `kanbanRef`) to expose `{ open, toggle, clear }` from `KanbanBoardPage.tsx`.
   - Include `boardFilterRef.current?.current.open` in `Escape` close priority (`nextEscapeStep`).
-- [ ] Update `apps/web/src/hooks/useGlobalShortcuts.ts`:
+- [x] Update `apps/web/src/hooks/useGlobalShortcuts.ts`:
   - Dispatch `'toggle-filters'` and `'clear-filters'` against `boardFilterRef` (safe no-op outside desktop Board or when no filters are active).
-- [ ] Update `apps/web/src/components/CommandPalette.tsx` and `apps/web/src/components/AppShell.tsx`:
+- [x] Update `apps/web/src/components/CommandPalette.tsx` and `apps/web/src/components/AppShell.tsx`:
   - Add `Filter board` (`f`) and `Clear filters` (`x`) board palette actions.
-- [ ] Update `apps/web/src/__tests__/shortcuts.test.ts` to cover `f` (`toggle-filters`), `x` (`clear-filters`), and `Shift+X` (`toggle-selection`).
+- [x] Update `apps/web/src/__tests__/shortcuts.test.ts` to cover `f` (`toggle-filters`), `x` (`clear-filters`), and `Shift+X` (`toggle-selection`).
 
 **Validation Gate 2:**
 
@@ -94,15 +94,15 @@
 
 **Changes:**
 
-- [ ] Create `apps/web/src/components/BoardFilterPopover.tsx`:
+- [x] Create `apps/web/src/components/BoardFilterPopover.tsx`:
   - Native `<dialog>` popover matching `ShortcutsHelpModal` / `QuickActionPopover` Chrome `requestAnimationFrame` close pattern.
   - Auto-focused type-to-filter input (`aria-label="Filter people and tags"`), `ArrowDown` / `ArrowUp` option navigation, and `Esc` / backdrop click to close.
   - Pressing `Enter` when a query is typed or an option is arrow-highlighted toggles that option, **clears the type-to-filter input**, and **keeps the popover open** for stacking another filter; pressing `Enter` when the input is empty and no option is arrow-highlighted closes the popover.
   - **People** section (`All people`, `Assigned to me`, and household members) and multi-select **Tags** section (combining `availableTags` + any active URL tags not on currently loaded cards), each displaying **live matching card counts** and a `"Matches cards with all selected tags"` note.
   - `Clear all` action button and footer shortcut/bookmark hint (`f` to open, `x` to clear, bookmark URL to save).
-- [ ] Update `apps/web/src/components/QuickAddModal.tsx`:
+- [x] Update `apps/web/src/components/QuickAddModal.tsx`:
   - Add optional `initialAssignedUserIds?: readonly string[]` prop (defaulting to `[currentUser.id]`, keeping `currentUser.id` in `awareUserIds` when assigned to another household member) so `More options` from `ColumnCardComposer` preserves both filtered tags and filtered person.
-- [ ] Update `apps/web/src/pages/KanbanBoardPage.tsx`:
+- [x] Update `apps/web/src/pages/KanbanBoardPage.tsx`:
   - Replace `selectedTag` and `personFilter` `useState` with URL-backed `useSearchParams()` (`{ replace: true }`).
   - Remove `<FilterBar>` from the desktop Board while keeping the portaled `CardSearchField`.
   - Add a compact `Filter` button (`ListFilter` icon + active filter count badge) in the Board header beside `Show Snoozed` and `Select`.
@@ -111,7 +111,7 @@
   - Render a compact `"No cards match your filters"` banner with a `Clear` (`x`) button when `hasActiveFilters && visibleCards.length === 0`.
   - Pass `resolveQuickAddFilterDefaults(...)` into `createMutation` and `More options` (`QuickAddModal`), update `cardSelectionContextKey` to include `selectedTags`, and register `useRegisterBoardFilters`.
   - In `clearFilters()` (invoked by `x`, header `Clear`, popover `Clear all`, or empty-state `Clear`), snapshot the previous `person`/`tag` params and call `showToast({ message: 'Filters cleared', undo: () => restorePreviousFilters() })`.
-- [ ] Verify `apps/web/src/components/AppShell.tsx` drawer (`backgroundLocation`) and `ScheduleDialog` / `SettingsDialog` preserve active `?person=...&tag=...` query params on `/` when opened and closed.
+- [x] Verify `apps/web/src/components/AppShell.tsx` drawer (`backgroundLocation`) and `ScheduleDialog` / `SettingsDialog` preserve active `?person=...&tag=...` query params on `/` when opened and closed.
 
 **Validation Gate 3:**
 
@@ -125,8 +125,8 @@
 
 **Changes:**
 
-- [ ] Update `e2e/m8-shortcuts.spec.ts` and `e2e/m9-kanban-dnd-keys.spec.ts` from `page.keyboard.press('x')` to `page.keyboard.press('Shift+X')` for card selection.
-- [ ] Add `e2e/desktop-url-filters.spec.ts` covering:
+- [x] Update `e2e/m8-shortcuts.spec.ts` and `e2e/m9-kanban-dnd-keys.spec.ts` from `page.keyboard.press('x')` to `page.keyboard.press('Shift+X')` for card selection.
+- [x] Add `e2e/desktop-url-filters.spec.ts` covering:
   - Hidden-by-default Board filters (no inline `FilterBar` on desktop Board; compact `Filter` header button visible).
   - Pressing `f` opens `BoardFilterPopover`, typing narrows People & Tags with live card counts, `Enter` toggles and clears the input while keeping the popover open for stacking multiple tags, `Enter` on empty input (or `Esc`) closes, and URL query params update (`?person=me` / `?person=sam`, `?tag=errands,home`) with AND filtering.
   - `To-Do` auto-expands beyond 5 matching cards while filtered, and `"No cards match your filters"` + `Clear` appears when 0 cards match.
@@ -135,7 +135,7 @@
   - Pressing `x` (or clicking `Clear`) clears People and Tags filters, removes `?person`/`?tag` from the URL, leaves search text (`/`), `Show Snoozed`, and `Include archived` untouched, and shows `"Filters cleared"` toast with working `Undo`.
   - Opening/closing the Card Detail drawer and `ScheduleDialog` / `SettingsDialog` preserves active URL filters.
   - `Shift+X` toggles card selection; mobile viewport (`< 1024px`) continues to render `<FilterBar>` unchanged and resizing back to `>= 1024px` re-applies the URL filters.
-- [ ] Complete the `[HUMAN]` Live Walkthrough against the running app across three discrete areas:
+- [x] Complete the `[HUMAN]` Live Walkthrough against the running app across three discrete areas:
   1. **Clean Board & `f` popover:** Confirm no inline filter bar appears when unfiltered, press `f`, type + `Enter` to stack a person and multiple tags (checking live counts and input reset), verify To-Do auto-expands and 0-match shows the empty-state banner, and test inline Quick-Add inheriting active filters.
   2. **URL bookmarks & `x` clear + Undo:** Copy/bookmark a filtered URL, open it in a fresh tab/reload to verify state restores cleanly, then press `x` to clear filters without disturbing search text or `Show Snoozed`, and verify toast `Undo` restores them.
   3. **Shortcut ergonomics & mobile parity:** Verify `Shift+X` toggles card selection, `Esc` closes the filter popover cleanly, opening a card drawer keeps the filtered URL intact, and mobile view (`< 1024px`) keeps the existing `FilterBar`.
@@ -152,9 +152,9 @@
 
 **Changes:**
 
-- [ ] Update `docs/PRD.md` and `README.md` with desktop Board URL filters (`?person=...&tag=...`), `f` filter popover, `x` clear filters (with Undo toast), `Shift+X` toggle selection, and Quick-Add filter inheritance.
-- [ ] Check off completed items in `docs/features/desktop-url-filters.md` and set **Status** to `Complete`.
-- [ ] Move the feature entry in `docs/IMPLEMENTATION_PLAN.md` from `## Upcoming` to `## Completed`.
+- [x] Update `docs/PRD.md` and `README.md` with desktop Board URL filters (`?person=...&tag=...`), `f` filter popover, `x` clear filters (with Undo toast), `Shift+X` toggle selection, and Quick-Add filter inheritance.
+- [x] Check off completed items in `docs/features/desktop-url-filters.md` and set **Status** to `Complete`.
+- [x] Move the feature entry in `docs/IMPLEMENTATION_PLAN.md` from `## Upcoming` to `## Completed`.
 
 **Final Validation Gate:**
 

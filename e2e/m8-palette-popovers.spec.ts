@@ -105,6 +105,7 @@ test.describe('M8.2 quick-edit popovers and command palette', () => {
     await expect(tags).toHaveCount(0);
     await expect(cardLink(page)).toContainText('#errand');
 
+    await page.getByRole('heading', { level: 1, name: 'To-Do' }).click();
     await page.keyboard.press('d');
     const due = page.getByRole('dialog', { name: 'Due date' });
     await expect(due.getByRole('button', { name: 'Today', exact: true })).toBeFocused();
@@ -112,6 +113,7 @@ test.describe('M8.2 quick-edit popovers and command palette', () => {
     await expect(due).toHaveCount(0);
     await expect(cardLink(page)).toContainText('Today');
 
+    await page.getByRole('heading', { level: 1, name: 'To-Do' }).click();
     await page.keyboard.press('m');
     const members = page.getByRole('dialog', { name: 'Members' });
     await expect(
@@ -121,6 +123,7 @@ test.describe('M8.2 quick-edit popovers and command palette', () => {
     await expect(members).toHaveCount(0);
     await expect(cardLink(page).getByLabel('Assigned to Alex Rivera')).toBeVisible();
 
+    await page.getByRole('heading', { level: 1, name: 'To-Do' }).click();
     await page.keyboard.press('h');
     const snooze = page.getByRole('dialog', { name: 'Snooze' });
     await expect(snooze.getByRole('button', { name: 'Tomorrow AM' })).toBeFocused();

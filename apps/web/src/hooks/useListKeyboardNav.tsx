@@ -35,6 +35,13 @@ export interface ListRegistration {
   clearSelection: () => void;
 }
 
+export interface BoardFilterControls {
+  open: boolean;
+  toggle: () => void;
+  close: () => void;
+  clear: () => void;
+}
+
 export interface PopoverControls {
   quickAddOpen: boolean;
   cheatsheetOpen: boolean;
@@ -67,6 +74,7 @@ interface ListCursorContextValue {
   focusedIdRef: MutableRefObject<string | null>;
   openCardStateRef: MutableRefObject<{ backgroundLocation: Location } | null>;
   kanbanRef: MutableRefObject<MutableRefObject<KanbanNavigation> | null>;
+  boardFilterRef: MutableRefObject<MutableRefObject<BoardFilterControls> | null>;
 }
 
 const ListCursorContext = createContext<ListCursorContextValue | null>(null);
@@ -106,6 +114,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
   });
   const openCardStateRef = useRef<{ backgroundLocation: Location } | null>(null);
   const kanbanRef = useRef<MutableRefObject<KanbanNavigation> | null>(null);
+  const boardFilterRef = useRef<MutableRefObject<BoardFilterControls> | null>(null);
   const globalHandlerRef = useRef<(decision: ShortcutDecision) => void>(() => undefined);
   focusedIdRef.current = focusedCardId;
 
@@ -211,7 +220,13 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
           const cardId = focusedIdRef.current;
           if (cardId) {
             const state = openCardStateRef.current;
-            navigate(`/cards/${cardId}`, state ? { state } : undefined);
+            navigate(
+              {
+                pathname: `/cards/${cardId}`,
+                search: state?.backgroundLocation.search ?? '',
+              },
+              state ? { state } : undefined,
+            );
           }
           return;
         }
@@ -225,12 +240,16 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
               controls.settingsOpen ||
               controls.paletteOpen ||
               controls.quickEditOpen ||
-              controls.drawerOpen,
+              controls.drawerOpen ||
+              boardFilterRef.current?.current.open === true,
             selectedCount: list?.selectedIds.length ?? 0,
             focusedCardId: focusedIdRef.current,
           });
           switch (step) {
             case 'close-popover':
+              if (boardFilterRef.current?.current.open) {
+                boardFilterRef.current.current.close();
+              }
               if (controls.quickAddOpen) controls.closeQuickAdd();
               if (controls.cheatsheetOpen) controls.closeCheatsheet();
               if (controls.scheduleOpen) controls.closeSchedule();
@@ -310,6 +329,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
       focusedIdRef,
       openCardStateRef,
       kanbanRef,
+      boardFilterRef,
     }),
     [attachDetail, attachList, detachDetail, detachList, focusCard, focusedCardId, hoverCard],
   );
@@ -340,6 +360,21 @@ export function useRegisterListCursor(registration: ListRegistration): {
   }, [api.attachList, api.detachList]);
 
   return { focusedCardId: api.focusedCardId };
+}
+
+export function useRegisterBoardFilters(controls: BoardFilterControls): void {
+  const api = useListKeyboardNav();
+  const sourceRef = useRef(controls);
+  sourceRef.current = controls;
+
+  useEffect(() => {
+    api.boardFilterRef.current = sourceRef;
+    return () => {
+      if (api.boardFilterRef.current === sourceRef) {
+        api.boardFilterRef.current = null;
+      }
+    };
+  }, [api.boardFilterRef]);
 }
 
 export function useRegisterDetailCard(card: Card | null): void {

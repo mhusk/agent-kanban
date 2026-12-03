@@ -60,7 +60,9 @@ export type GlobalShortcutAction =
   | 'assign-me'
   | 'pin'
   | 'rescore'
-  | 'complete';
+  | 'complete'
+  | 'toggle-filters'
+  | 'clear-filters';
 
 export type ShortcutDecision =
   | { type: 'ignore' }
@@ -107,7 +109,9 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'board-list', keys: 'b', label: 'Board or Mobile', group: 'Navigation' },
   { id: 'column-left', keys: '←', label: 'Previous column', group: 'Navigation' },
   { id: 'column-right', keys: '→', label: 'Next column', group: 'Navigation' },
-  { id: 'select', keys: 'x', label: 'Toggle selection', group: 'Selection' },
+  { id: 'select', keys: 'Shift+X', label: 'Toggle selection', group: 'Selection' },
+  { id: 'filter-board', keys: 'f', label: 'Filter board', group: 'Selection' },
+  { id: 'clear-filters', keys: 'x', label: 'Clear filters', group: 'Selection' },
   { id: 'archive', keys: 'c', label: 'Archive or unarchive', group: 'Card actions' },
   { id: 'assign', keys: 'Space', label: 'Assign to me', group: 'Card actions' },
   { id: 'pin', keys: 'p', label: 'Pin or unpin', group: 'Card actions' },
@@ -327,6 +331,9 @@ function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
   if (intent.shiftKey && intent.key === 'ArrowDown') {
     return { type: 'list', action: 'move-down' };
   }
+  if (intent.shiftKey && intent.key.toLowerCase() === 'x') {
+    return { type: 'list', action: 'toggle-selection' };
+  }
   if (intent.shiftKey) {
     return { type: 'ignore' };
   }
@@ -346,7 +353,9 @@ function plainListOrGlobal(intent: KeyIntent): ShortcutDecision {
     case ']':
       return { type: 'list', action: 'move-right' };
     case 'x':
-      return { type: 'list', action: 'toggle-selection' };
+      return { type: 'global', action: 'clear-filters' };
+    case 'f':
+      return { type: 'global', action: 'toggle-filters' };
     case 'Enter':
     case 'o':
       return { type: 'list', action: 'open-card' };

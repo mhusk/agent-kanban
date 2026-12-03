@@ -8,7 +8,13 @@ import type { QuickEditKind } from '../lib/shortcuts.js';
 export type PaletteInstantAction = 'complete' | 'archive' | 'pin' | 'rescore';
 
 export type BoardPaletteAction =
-  'toggle-view' | 'column-left' | 'column-right' | 'move-left' | 'move-right';
+  | 'toggle-view'
+  | 'column-left'
+  | 'column-right'
+  | 'move-left'
+  | 'move-right'
+  | 'toggle-filters'
+  | 'clear-filters';
 
 interface PaletteCommand {
   id: string;
@@ -103,6 +109,20 @@ export function CommandPalette({
         section: 'Navigate',
         keys: 'b',
         run: () => onBoard('toggle-view'),
+      },
+      {
+        id: 'filter-board',
+        label: 'Filter board',
+        section: 'Navigate',
+        keys: 'f',
+        run: () => onBoard('toggle-filters'),
+      },
+      {
+        id: 'clear-filters',
+        label: 'Clear filters',
+        section: 'Actions',
+        keys: 'x',
+        run: () => onBoard('clear-filters'),
       },
       {
         id: 'column-left',

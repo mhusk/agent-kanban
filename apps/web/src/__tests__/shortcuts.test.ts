@@ -132,6 +132,14 @@ describe('decideShortcut', () => {
       action: 'cursor-up',
     });
     expect(decideShortcut(key({ key: 'x' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'clear-filters',
+    });
+    expect(decideShortcut(key({ key: 'f' }), null, now).decision).toEqual({
+      type: 'global',
+      action: 'toggle-filters',
+    });
+    expect(decideShortcut(key({ key: 'X', shiftKey: true }), null, now).decision).toEqual({
       type: 'list',
       action: 'toggle-selection',
     });

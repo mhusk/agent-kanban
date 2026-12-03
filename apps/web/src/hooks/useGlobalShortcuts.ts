@@ -40,6 +40,8 @@ type CardShortcutAction = Exclude<
   | 'edit-tags'
   | 'edit-due'
   | 'edit-snooze'
+  | 'toggle-filters'
+  | 'clear-filters'
 >;
 
 function errorMessage(error: unknown): string {
@@ -233,6 +235,14 @@ export function useGlobalShortcuts(options: {
           }
           if (decision.action === 'command-palette') {
             optionsRef.current.togglePalette();
+            return;
+          }
+          if (decision.action === 'toggle-filters') {
+            cursor.boardFilterRef.current?.current.toggle();
+            return;
+          }
+          if (decision.action === 'clear-filters') {
+            cursor.boardFilterRef.current?.current.clear();
             return;
           }
           const quickEdit = quickEditKindFromAction(decision.action);

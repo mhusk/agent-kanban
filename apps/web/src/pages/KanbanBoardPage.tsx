@@ -11,10 +11,12 @@ import {
   type CardStatus,
   type User,
 } from '@agent-kanban/shared';
-import { useLocation } from 'react-router-dom';
+import { ListFilter } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { BoardFilterPopover } from '../components/BoardFilterPopover.js';
 import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
 import { cardRowSelection } from '../components/CardRow.js';
-import { CardSearchField, FilterBar } from '../components/FilterBar.js';
+import { CardSearchField } from '../components/FilterBar.js';
 import {
   KanbanBoardDnd,
   useKanbanBoardDnd,
@@ -31,9 +33,9 @@ import { QuickAddModal } from '../components/QuickAddModal.js';
 import { useOpenQuickEdit } from '../components/ShortcutChrome.js';
 import { useToast } from '../components/ToastProvider.js';
 import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
-import { invalidateCardsAndTags, type PersonFilterValue } from '../hooks/useFilteredCards.js';
+import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { useKanbanKeyboardNav } from '../hooks/useKanbanKeyboardNav.js';
-import { useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
+import { useRegisterBoardFilters, useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
 import {
   bulkCompleteCards,
   bulkUpdateCards,
@@ -46,6 +48,18 @@ import {
   updateCardDeferUntil,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import {
+  boardFiltersAreActive,
+  cardMatchesBoardFilters,
+  computeBoardFilterCounts,
+  emptyBoardFilters,
+  parseBoardFiltersFromSearch,
+  personFilterLabel,
+  resolvePersonFilterUser,
+  resolveQuickAddFilterDefaults,
+  serializeBoardFiltersToSearchParams,
+  type BoardFilters,
+} from '../lib/boardFilters.js';
 import { readBackgroundLocation } from '../lib/boardNavigation.js';
 import {
   adjacentStatusColumn,
@@ -63,7 +77,7 @@ import {
 } from '../lib/kanbanBoard.js';
 import { formatSnoozeChips } from '../lib/scheduleUi.js';
 import { completeMessage, completeUndoUpdates, resolveActionCards } from '../lib/shortcuts.js';
-import { cardMatchesSelectedTag, collectAvailableTags } from '../lib/tagPicker.js';
+import { collectAvailableTags } from '../lib/tagPicker.js';
 
 const TOP_TODO_LIMIT = 5;
 
@@ -71,6 +85,7 @@ interface MoreOptionsDraft {
   title: string;
   status: CardStatus;
   tags: string[];
+  assignedUserIds: string[];
 }
 
 export function splitPinnedTopFive(cards: readonly Card[]): {
@@ -107,8 +122,10 @@ function browserTimeZone(): string {
 
 export function KanbanBoardPage({ user }: { user: User }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const background = readBackgroundLocation(location.state);
-  const linkState = { backgroundLocation: background ?? location };
+  const filterLocation = background ?? location;
+  const linkState = { backgroundLocation: filterLocation };
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
   const showToast = useToast();
@@ -126,8 +143,13 @@ export function KanbanBoardPage({ user }: { user: User }) {
   };
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [personFilter, setPersonFilter] = useState<PersonFilterValue>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filters = useMemo(
+    () => parseBoardFiltersFromSearch(new URLSearchParams(filterLocation.search)),
+    [filterLocation.search],
+  );
+  const locationRef = useRef(location);
+  locationRef.current = location;
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [includeArchivedDone, setIncludeArchivedDone] = useState(false);
   const [showRemainingTodos, setShowRemainingTodos] = useState(false);
@@ -209,16 +231,10 @@ export function KanbanBoardPage({ user }: { user: User }) {
       if (card.archived && !(includeArchivedDone && card.status === 'done')) {
         return false;
       }
-      if (!cardMatchesSelectedTag(card.tags, selectedTag)) {
+      if (!showSnoozed && isCardDeferred(card, now)) {
         return false;
       }
-      if (personFilter === 'me') {
-        return card.assignedUserIds.includes(user.id);
-      }
-      if (personFilter !== 'all') {
-        return card.assignedUserIds.includes(personFilter);
-      }
-      return true;
+      return cardMatchesBoardFilters(card, filters, users, user.id);
     });
     const snoozed: Card[] = [];
     const todo: Card[] = [];
@@ -255,16 +271,36 @@ export function KanbanBoardPage({ user }: { user: User }) {
     done.sort(compareDoneCards);
     snoozed.sort(compareSnoozedCards);
     return { todo, doing, blocked, done, snoozed };
-  }, [cardsQuery.data, includeArchivedDone, now, personFilter, selectedTag, user.id]);
+  }, [cardsQuery.data, filters, includeArchivedDone, now, showSnoozed, user.id, users]);
 
   const availableTags = useMemo(
     () => collectAvailableTags(cardsQuery.data ?? []),
     [cardsQuery.data],
   );
+  const filtersActive = boardFiltersAreActive(filters);
+  const countableCards = useMemo(() => {
+    return (cardsQuery.data ?? []).filter((card) => {
+      if (card.archived && !(includeArchivedDone && card.status === 'done')) {
+        return false;
+      }
+      if (!showSnoozed && isCardDeferred(card, now)) {
+        return false;
+      }
+      return true;
+    });
+  }, [cardsQuery.data, includeArchivedDone, now, showSnoozed]);
+  const filterCounts = useMemo(
+    () => computeBoardFilterCounts(countableCards, filters, users, user.id, availableTags),
+    [availableTags, countableCards, filters, user.id, users],
+  );
+  const quickAddDefaults = useMemo(
+    () => resolveQuickAddFilterDefaults(filters, users, user.id),
+    [filters, user.id, users],
+  );
+  const personLabel = personFilterLabel(resolvePersonFilterUser(filters.person, users, user.id));
   const todoSplit = useMemo(() => splitPinnedTopFive(filtered.todo), [filtered.todo]);
-  const visibleTodo = showRemainingTodos
-    ? [...todoSplit.above, ...todoSplit.remaining]
-    : todoSplit.above;
+  const todoExpanded = showRemainingTodos || filtersActive;
+  const visibleTodo = todoExpanded ? [...todoSplit.above, ...todoSplit.remaining] : todoSplit.above;
   const boardGroups = useMemo(
     () =>
       buildKanbanGroups({
@@ -310,7 +346,13 @@ export function KanbanBoardPage({ user }: { user: User }) {
   }, [filtered.blocked, filtered.doing, filtered.done, filtered.snoozed, showSnoozed, visibleTodo]);
   const selection = useCardSelection(
     orderedIds,
-    cardSelectionContextKey(['board', searchText, selectedTag, personFilter, showSnoozed]),
+    cardSelectionContextKey([
+      'board',
+      searchText,
+      filters.person,
+      filters.tags.join(','),
+      showSnoozed,
+    ]),
   );
   const { focusedCardId } = useRegisterListCursor({
     orderedIds,
@@ -335,9 +377,10 @@ export function KanbanBoardPage({ user }: { user: User }) {
         {
           title: input.title,
           status: input.status,
-          assignedUserIds: [user.id],
-          awareUserIds,
-          ...(selectedTag !== null ? { tags: [selectedTag] } : {}),
+          assignedUserIds: quickAddDefaults.assignedUserIds,
+          awareUserIds:
+            quickAddDefaults.awareUserIds.length > 0 ? quickAddDefaults.awareUserIds : awareUserIds,
+          ...(quickAddDefaults.tags.length > 0 ? { tags: quickAddDefaults.tags } : {}),
         },
         createIdempotencyKey(`kanban-${input.status}`),
       );
@@ -359,6 +402,69 @@ export function KanbanBoardPage({ user }: { user: User }) {
 
   const selectionFor = (cardId: string) => cardRowSelection(selection, cardId);
 
+  const commitFilters = (next: BoardFilters, baseSearch: string) => {
+    const params = serializeBoardFiltersToSearchParams(
+      new URLSearchParams(baseSearch),
+      next,
+      users,
+    );
+    const search = params.toString();
+    const nextSearch = search.length > 0 ? `?${search}` : '';
+    const current = locationRef.current;
+    const currentBackground = readBackgroundLocation(current.state);
+    if (currentBackground) {
+      navigate(
+        { pathname: current.pathname, search: nextSearch },
+        {
+          replace: true,
+          state: { backgroundLocation: { ...currentBackground, search: nextSearch } },
+        },
+      );
+      return;
+    }
+    navigate({ pathname: current.pathname, search: nextSearch }, { replace: true });
+  };
+
+  const clearFilters = () => {
+    if (!boardFiltersAreActive(filters)) {
+      return;
+    }
+    const baseSearch = filterLocation.search;
+    const previous = filters;
+    commitFilters(emptyBoardFilters(), baseSearch);
+    setFilterOpen(false);
+    showToast({
+      message: 'Filters cleared',
+      undo: () => commitFilters(previous, baseSearch),
+    });
+  };
+
+  useRegisterBoardFilters({
+    open: filterOpen,
+    toggle: () => setFilterOpen((open) => !open),
+    close: () => setFilterOpen(false),
+    clear: clearFilters,
+  });
+
+  const setPerson = (person: string) => {
+    commitFilters({ person, tags: filters.tags }, filterLocation.search);
+  };
+
+  const toggleTag = (tag: string) => {
+    const tags = filters.tags.includes(tag)
+      ? filters.tags.filter((current) => current !== tag)
+      : [...filters.tags, tag];
+    commitFilters({ person: filters.person, tags }, filterLocation.search);
+  };
+
+  const filterCount = (filters.person === 'all' ? 0 : 1) + filters.tags.length;
+  const matchedCount =
+    filtered.todo.length +
+    filtered.doing.length +
+    filtered.blocked.length +
+    filtered.done.length +
+    filtered.snoozed.length;
+
   const composerFor = (status: 'todo' | 'doing' | 'blocked', label: string) => (
     <ColumnCardComposer
       columnLabel={label}
@@ -370,7 +476,8 @@ export function KanbanBoardPage({ user }: { user: User }) {
         setMoreOptions({
           title: draftTitle,
           status,
-          tags: selectedTag === null ? [] : [selectedTag],
+          tags: quickAddDefaults.tags,
+          assignedUserIds: quickAddDefaults.assignedUserIds,
         });
       }}
     />
@@ -588,7 +695,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
 
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3">
-      {searchSlot ? createPortal(searchField, searchSlot) : null}
+      {searchSlot ? createPortal(searchField, searchSlot) : searchField}
       <div className="shrink-0 space-y-2">
         <div className="flex items-center justify-between gap-3">
           <h1 id="main-content" tabIndex={-1} className="text-2xl font-semibold tracking-tight">
@@ -607,21 +714,55 @@ export function KanbanBoardPage({ user }: { user: User }) {
             >
               Show Snoozed
             </button>
+            <button
+              type="button"
+              aria-expanded={filterOpen}
+              aria-haspopup="dialog"
+              onClick={() => setFilterOpen((open) => !open)}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800"
+            >
+              <ListFilter className="h-4 w-4" aria-hidden="true" />
+              Filter
+              {filterCount > 0 ? (
+                <span className="rounded-full bg-slate-900 px-1.5 text-xs text-white tabular-nums">
+                  {filterCount}
+                </span>
+              ) : null}
+            </button>
             <SelectModeButton pressed={selection.selectMode} onClick={selection.toggleSelectMode} />
           </div>
         </div>
-        <FilterBar
-          searchText={searchText}
-          onSearchChange={setSearchText}
-          personFilter={personFilter}
-          onPersonFilterChange={setPersonFilter}
-          selectedTag={selectedTag}
-          onTagChange={setSelectedTag}
-          availableTags={availableTags}
-          users={users}
-          currentUserId={user.id}
-          showSearch={searchSlot === null}
-        />
+        {filtersActive ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {personLabel ? (
+              <button
+                type="button"
+                onClick={() => setPerson('all')}
+                className="inline-flex h-7 items-center rounded-full bg-slate-900 px-2 text-xs font-medium text-white"
+              >
+                {`${personLabel} ×`}
+              </button>
+            ) : null}
+            {filters.tags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => toggleTag(tag)}
+                className="inline-flex h-7 items-center rounded-full bg-sky-700 px-2 text-xs font-medium text-white"
+              >
+                {`#${tag} ×`}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex h-7 items-center rounded-full px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Clear
+              <span className="ml-1 font-normal text-slate-500">x</span>
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {cardsQuery.isError ? (
@@ -640,6 +781,20 @@ export function KanbanBoardPage({ user }: { user: User }) {
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {reorderAnnouncement}
       </div>
+      {filtersActive && matchedCount === 0 ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+          <p>No cards match your filters</p>
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+          >
+            Clear
+            <span className="ml-1 font-normal text-slate-500">x</span>
+          </button>
+        </div>
+      ) : null}
+
       <KanbanBoardDnd
         cards={visibleCards}
         groups={boardGroups}
@@ -664,7 +819,8 @@ export function KanbanBoardPage({ user }: { user: User }) {
               <TodoColumnBody
                 above={todoSplit.above}
                 remaining={todoSplit.remaining}
-                expanded={showRemainingTodos}
+                expanded={todoExpanded}
+                lockExpanded={filtersActive}
                 onToggleExpanded={() => setShowRemainingTodos((current) => !current)}
                 usersById={usersById}
                 selectionFor={selectionFor}
@@ -760,8 +916,21 @@ export function KanbanBoardPage({ user }: { user: User }) {
           initialTitle={moreOptions.title}
           initialStatus={moreOptions.status}
           initialTags={moreOptions.tags}
+          initialAssignedUserIds={moreOptions.assignedUserIds}
         />
       ) : null}
+      <BoardFilterPopover
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        filters={filters}
+        users={users}
+        currentUserId={user.id}
+        availableTags={availableTags}
+        counts={filterCounts}
+        onPersonChange={setPerson}
+        onToggleTag={toggleTag}
+        onClear={clearFilters}
+      />
     </section>
   );
 }
@@ -778,6 +947,7 @@ function TodoColumnBody({
   above,
   remaining,
   expanded,
+  lockExpanded = false,
   onToggleExpanded,
   usersById,
   selectionFor,
@@ -786,6 +956,7 @@ function TodoColumnBody({
   above: readonly Card[];
   remaining: readonly Card[];
   expanded: boolean;
+  lockExpanded?: boolean;
   onToggleExpanded: () => void;
   usersById: ReadonlyMap<string, User>;
   selectionFor: (cardId: string) => ReturnType<typeof cardRowSelection>;
@@ -871,7 +1042,7 @@ function TodoColumnBody({
             Top 5
             <span className="h-px flex-1 bg-slate-300" />
           </div>
-          {remaining.length > 0 ? (
+          {remaining.length > 0 && !lockExpanded ? (
             <button
               type="button"
               aria-expanded={expanded}

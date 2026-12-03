@@ -92,6 +92,10 @@ export function QuickActionPopover({
     }
     if (!open) {
       if (dialog.open) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && dialog.contains(active)) {
+          active.blur();
+        }
         dialog.close();
       }
       return;

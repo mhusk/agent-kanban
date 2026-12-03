@@ -200,7 +200,12 @@ test.describe('M9.1 desktop kanban board', () => {
 
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
-    await expect(page.getByRole('option', { name: 'Sam Rivera (@sam)' })).toBeAttached();
+    await expect(page.getByRole('combobox', { name: 'Filter by person' })).toHaveCount(0);
+    await page.keyboard.press('f');
+    const filterDialog = page.getByRole('dialog', { name: 'Filter board' });
+    await expect(filterDialog.getByRole('button', { name: /Sam Rivera/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(filterDialog).toHaveCount(0);
     const doingColumn = page.getByRole('region', { name: 'Doing' });
     await doingColumn.getByRole('button', { name: '+ Add a card' }).click();
     await doingColumn.getByLabel('Add a card to Doing').fill('Board Inline Doing');
