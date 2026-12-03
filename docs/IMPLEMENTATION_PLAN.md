@@ -17,6 +17,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
+| [`checklist-item-due-dates.md`](features/checklist-item-due-dates.md) | Draft | Optional calendar due date on each checklist item. The card due date becomes the earliest open item date, clears when none remain, and a repeating completion shifts every item date forward by the card's step. |
 
 ---
 
