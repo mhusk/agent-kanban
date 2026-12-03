@@ -14,11 +14,12 @@ import {
   RescoreCardInputSchema,
   SearchCardsQuerySchema,
   UpdateCardInputSchema,
+  applyChecklistDueRollup,
+  applyRecurringChecklistReset,
   buildSearchTokens,
   compareOrderedColumnCards,
   compareSnoozedCards,
   compareTodoCards,
-  computeNextDueDate,
   computeRecurrenceDeferUntil,
   extractDueCalendarDate,
   isCardDeferred,
@@ -567,6 +568,7 @@ export async function createCardHandler(
           id: `chki-${crypto.randomUUID()}`,
           text: item.text,
           checked: item.checked ?? false,
+          due: item.due ?? null,
         })),
       }));
 
@@ -610,7 +612,13 @@ export async function createCardHandler(
         description: input.description,
         checklists,
       });
-      const normalizedDue = normalizeDueWrite(input.due, input.dueHasTime);
+      const writtenDue = normalizeDueWrite(input.due, input.dueHasTime);
+      const normalizedDue = applyChecklistDueRollup(
+        [],
+        checklists,
+        writtenDue.due,
+        writtenDue.dueHasTime,
+      );
       const tz = options.householdTimezone ?? getConfig().householdTimezone;
       const checkBackAt = resolveCheckBackAtIso(input.checkBackAt, tz);
       const followUpAt = resolveFollowUpAt({
@@ -1406,11 +1414,21 @@ export async function completeCardHandler(
     }
 
     const defaultTz = deps.householdTimezone ?? getConfig().householdTimezone;
+    let resetChecklists: Checklist[];
     let nextDue: string;
+    let nextDueHasTime: boolean;
     try {
-      nextDue = computeNextDueDate(existing.recurrence, nowIso, existing.due, defaultTz, {
+      const reset = applyRecurringChecklistReset({
+        checklists: existing.checklists,
+        recurrence: existing.recurrence,
+        completedAt: nowIso,
+        currentDue: existing.due,
         dueHasTime: existing.dueHasTime,
+        defaultTimezone: defaultTz,
       });
+      resetChecklists = reset.checklists;
+      nextDue = reset.due;
+      nextDueHasTime = reset.dueHasTime;
     } catch (error) {
       throw new AppError(
         400,
@@ -1422,7 +1440,7 @@ export async function completeCardHandler(
     let deferUntil: string | null;
     try {
       deferUntil = computeRecurrenceDeferUntil(existing.recurrence, nextDue, nowIso, defaultTz, {
-        dueHasTime: existing.dueHasTime,
+        dueHasTime: nextDueHasTime,
       });
     } catch (error) {
       throw new AppError(
@@ -1431,14 +1449,6 @@ export async function completeCardHandler(
         error instanceof Error ? error.message : 'Invalid card recurrence rule',
       );
     }
-
-    const resetChecklists: Checklist[] = existing.checklists.map((chk) => ({
-      ...chk,
-      items: chk.items.map((item) => ({
-        ...item,
-        checked: false,
-      })),
-    }));
 
     const followUpAt = resolveFollowUpAt({
       status: 'todo',
@@ -1450,6 +1460,7 @@ export async function completeCardHandler(
       ...existing,
       status: 'todo',
       due: nextDue,
+      dueHasTime: nextDueHasTime,
       checklists: resetChecklists,
       priorityScore: null,
       priorityReason: null,

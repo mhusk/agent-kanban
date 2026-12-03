@@ -24,6 +24,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
+- [`checklist-item-due-dates.md`](features/completed/checklist-item-due-dates.md) — **Complete.** Optional calendar due date on each checklist item. The card due date becomes the earliest open item date, clears when none remain, and a repeating completion shifts every item date forward by the card's step.
 - [`desktop-url-filters.md`](features/completed/desktop-url-filters.md) — **Complete.** Desktop board filters are a compact `f` popover for one person and multiple tags, stored in `?person=` and `?tag=`. `x` clears them with Undo. Card selection is `Shift+X`.
 - [`desktop-card-panel.md`](features/completed/desktop-card-panel.md) — **Complete.** Desktop board slide-over is a Trello-style card with click-to-edit title, markdown description, meta chips, and compact add-ons. Phone, List, and direct card URLs stay on the current page.
 - [`blocked-follow-up.md`](features/completed/blocked-follow-up.md) — **Complete.** Optional `followUpAt` datetime on blocked cards; `scanDueCards` returns the card to To-Do and emits `card.follow_up_due` when due.

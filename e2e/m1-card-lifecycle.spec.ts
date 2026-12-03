@@ -165,14 +165,16 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
     await expect(completeBtn).toBeVisible();
     await completeBtn.click();
     await expect(main.getByText('Completed and reset for the next occurrence.')).toBeVisible();
-    const firstResetDue = await main.getByLabel('Due date').inputValue();
+    const firstResetDue = await main.getByLabel('Due date', { exact: true }).inputValue();
     expect(firstResetDue).not.toBe('');
 
     // Completing again early must strictly advance the due date forward
     await completeBtn.click();
     await expect(main.getByText('Completed and reset for the next occurrence.')).toBeVisible();
-    await expect.poll(() => main.getByLabel('Due date').inputValue()).not.toBe(firstResetDue);
-    const secondResetDue = await main.getByLabel('Due date').inputValue();
+    await expect
+      .poll(() => main.getByLabel('Due date', { exact: true }).inputValue())
+      .not.toBe(firstResetDue);
+    const secondResetDue = await main.getByLabel('Due date', { exact: true }).inputValue();
     expect(Date.parse(secondResetDue)).toBeGreaterThan(Date.parse(firstResetDue));
 
     // Reload and verify reset state + preserved comment/link + Activity Log
@@ -182,7 +184,7 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
       'true',
     );
     await expect(main.getByRole('checkbox', { name: 'Pack water bottles' })).not.toBeChecked();
-    await expect(main.getByLabel('Due date')).not.toHaveValue('');
+    await expect(main.getByLabel('Due date', { exact: true })).not.toHaveValue('');
     await expect(main.getByRole('link', { name: 'Trail map' })).toBeVisible();
     await expect(main.getByText('Hey @sam bring sunscreen', { exact: true })).toBeVisible();
 

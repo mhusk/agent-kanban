@@ -441,4 +441,151 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     });
     expect(emptyQ.status).toBe(400);
   });
+
+  it('rolls the card due date up from open checklist item dates', async () => {
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Pack the lake cabin',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-20T15:00:00.000Z',
+        dueHasTime: true,
+        checklists: [
+          {
+            title: 'Before leaving',
+            items: [
+              { text: 'Shut the water', due: '2026-12-05' },
+              { text: 'Lock the shed', due: '2026-12-10' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.data.card.due).toBe('2026-12-05');
+    expect(created.data.card.dueHasTime).toBe(false);
+    const cardId = created.data.card.id;
+    const checklistId = created.data.card.checklists[0]!.id;
+    const fifth = created.data.card.checklists[0]!.items.find(
+      (entry) => entry.due === '2026-12-05',
+    )!;
+    const tenth = created.data.card.checklists[0]!.items.find(
+      (entry) => entry.due === '2026-12-10',
+    )!;
+
+    await db.collection('cards').doc(cardId).update({
+      dueSoonNotifiedAt: '2026-12-01T12:00:00.000Z',
+      overdueNotifiedAt: '2026-12-02T12:00:00.000Z',
+    });
+
+    const checkedFifth = await apiRequest<{ card: Card; item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklistId}/items/${fifth.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { checked: true },
+      },
+    );
+    expect(checkedFifth.status).toBe(200);
+    expect(checkedFifth.data.card.due).toBe('2026-12-10');
+    expect(checkedFifth.data.card.dueSoonNotifiedAt).toBeNull();
+    expect(checkedFifth.data.card.overdueNotifiedAt).toBeNull();
+
+    const activity = await apiRequest<{ activity: Activity[] }>(`/api/cards/${cardId}/activity`, {
+      token: alexToken,
+    });
+    const checkedAct = activity.data.activity.find(
+      (entry) => entry.action === 'card.checklist_item_updated',
+    );
+    expect(checkedAct?.diff.due).toEqual({ from: '2026-12-05', to: '2026-12-10' });
+
+    const checkedTenth = await apiRequest<{ card: Card }>(
+      `/api/cards/${cardId}/checklists/${checklistId}/items/${tenth.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { checked: true },
+      },
+    );
+    expect(checkedTenth.status).toBe(200);
+    expect(checkedTenth.data.card.due).toBeNull();
+    expect(checkedTenth.data.card.dueHasTime).toBe(false);
+
+    const reopened = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Return to the lake cabin',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        checklists: [
+          {
+            title: 'Open up',
+            items: [
+              { text: 'Turn the water on', due: '2026-12-05' },
+              { text: 'Unlock the shed', due: '2026-12-10' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(reopened.status).toBe(201);
+    const reopenChecklist = reopened.data.card.checklists[0]!;
+    const earliest = reopenChecklist.items.find((entry) => entry.due === '2026-12-05')!;
+    const deleted = await apiRequest<{ card: Card }>(
+      `/api/cards/${reopened.data.card.id}/checklists/${reopenChecklist.id}/items/${earliest.id}`,
+      { method: 'DELETE', token: alexToken },
+    );
+    expect(deleted.status).toBe(200);
+    expect(deleted.data.card.due).toBe('2026-12-10');
+
+    const undated = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Buy groceries',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-20',
+        checklists: [{ title: 'Store', items: [{ text: 'Milk' }] }],
+      },
+    });
+    expect(undated.status).toBe(201);
+    expect(undated.data.card.due).toBe('2026-12-20');
+    const milk = undated.data.card.checklists[0]!.items[0]!;
+    const toggledMilk = await apiRequest<{ card: Card }>(
+      `/api/cards/${undated.data.card.id}/checklists/${undated.data.card.checklists[0]!.id}/items/${milk.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { checked: true },
+      },
+    );
+    expect(toggledMilk.status).toBe(200);
+    expect(toggledMilk.data.card.due).toBe('2026-12-20');
+
+    const hidden = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Private packing list',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: [],
+        checklists: [{ title: 'Bag', items: [{ text: 'Raincoat', due: '2026-12-05' }] }],
+      },
+    });
+    expect(hidden.status).toBe(201);
+    const hiddenItem = hidden.data.card.checklists[0]!.items[0]!;
+    const samPatch = await apiRequest<ApiErrorBody>(
+      `/api/cards/${hidden.data.card.id}/checklists/${hidden.data.card.checklists[0]!.id}/items/${hiddenItem.id}`,
+      {
+        method: 'PATCH',
+        token: samToken,
+        body: { due: '2026-12-10' },
+      },
+    );
+    expect(samPatch.status).toBe(404);
+  });
 });

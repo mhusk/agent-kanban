@@ -69,7 +69,7 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, email notific
 - **States:** Every card has one `status`: `todo`, `doing`, `blocked`, or `done`.
 - **Visibility:** A user can read/write a card if their `userId` is in `assignedUserIds` (one or more drivers) or `awareUserIds` (viewers).
 - **Prioritization:** Single `priorityScore` (`0–100`, nullable when newly created/unscored) and `priorityReason` (short string). Default `To-Do` sort: `priorityScore DESC`, `due ASC`, `createdAt ASC`. UI displays the top 5 `To-Do` cards with remaining cards collapsed beneath.
-- **Due Dates:** Optional. Stored in UTC ISO 8601 with `dueFirm` (boolean—indicates real consequences if missed) and `dueHasTime` (boolean). Date-only dues evaluate to end-of-day in the configured household IANA timezone (`HOUSEHOLD_TIMEZONE`, DST-aware).
+- **Due Dates:** Optional. Stored in UTC ISO 8601 with `dueFirm` (boolean—indicates real consequences if missed) and `dueHasTime` (boolean). Date-only dues evaluate to end-of-day in the configured household IANA timezone (`HOUSEHOLD_TIMEZONE`, DST-aware). A checklist item may store its own calendar date (`YYYY-MM-DD`). While any open item has a date, the card due date is the earliest of those dates and `dueHasTime` is false. Checking, deleting, or clearing the last open dated item clears the card due date. A hand-set card date stays in place while no checklist item has a date.
 - **Stable Identity:** One permanent card ID and human URL (used in calendar events). Optional `trelloUrl` and `trelloShortLink` fields allow resolving legacy links during parallel run.
 - **Auto-Archive:** Non-recurring `done` cards auto-archive after `N` days (default: 30).
 
@@ -78,8 +78,8 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, email notific
 - Any card may carry a `recurrence` rule (cron/calendar schedule like *"Saturday 7:00 AM"* or interval-after-completion like *"30 days after done"*, evaluated in the card's or household's configured IANA timezone).
 - **On completion (`status -> done`):**
   1. Log a `card.completed` entry in `activity` (preserving the completion record).
-  2. Uncheck all checklist items on the card.
-  3. Compute and set the next `due` date.
+  2. Uncheck all checklist items. When any item has a calendar date, shift every dated item forward by the card's recurrence step first, then set the card due date to the earliest of those dates.
+  3. When no checklist item has a date, compute and set the next `due` date from the recurrence rule.
   4. Reset `status` to `todo` and clear `priorityScore` / `priorityReason` so the next agent pass rescores it.
   5. Keep all comments, attachments, and the permanent card URL intact.
 
@@ -150,7 +150,7 @@ agent-kanban/
 ### Firestore Data Model
 
 - `users/{userId}`: `workosUserId`, `email`, `displayName`, `handle` (for `@mentions`), `role` (`admin` | `member`), `createdAt`
-- `cards/{cardId}`: `title`, `description`, `status` (`todo`|`doing`|`blocked`|`done`), `tags[]`, `assignedUserIds[]`, `awareUserIds[]`, `visibleToUserIds[]`, `priorityScore` (0–100 | null), `priorityReason`, `due`, `dueFirm`, `dueHasTime`, `recurrence` (`cron` or `interval_after_completion`, optional `timezone`, `autoDefer`, `leadDays` | null), `pinned`, `deferUntil`, `lastCompletedAt`, `links[]`, `checklists[]`, `archived`, `enteredStatusAt`, `lastTouchedAt`, `createdBy`, `updatedAt`, `searchTokens[]`, `trelloUrl`, `trelloShortLink`, `dueSoonNotifiedAt`, `overdueNotifiedAt`
+- `cards/{cardId}`: `title`, `description`, `status` (`todo`|`doing`|`blocked`|`done`), `tags[]`, `assignedUserIds[]`, `awareUserIds[]`, `visibleToUserIds[]`, `priorityScore` (0–100 | null), `priorityReason`, `due`, `dueFirm`, `dueHasTime`, `recurrence` (`cron` or `interval_after_completion`, optional `timezone`, `autoDefer`, `leadDays` | null), `pinned`, `deferUntil`, `lastCompletedAt`, `links[]`, `checklists[]` (each item may include `due` as `YYYY-MM-DD` or null), `archived`, `enteredStatusAt`, `lastTouchedAt`, `createdBy`, `updatedAt`, `searchTokens[]`, `trelloUrl`, `trelloShortLink`, `dueSoonNotifiedAt`, `overdueNotifiedAt`
 - `cards/{cardId}/comments/{commentId}`: `actorType`, `actorId`, `agentName`, `platform`, `text`, `mentions[]`, `mentionedAgentConnectionIds[]`, `createdAt`
 - `cards/{cardId}/attachments/{attachmentId}`: `storagePath`, `fileName`, `contentType`, `size`, `uploadedBy`, `createdAt`
 - `activity/{activityId}`: `cardId`, `visibleToUserIds[]`, `actorType`, `actorId`, `agentName`, `platform`, `action`, `diff`, `note`, `createdAt`

@@ -164,6 +164,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     }
 
     expect(ChecklistItemSchema.parse({ id: 'i1', text: 'Milk' }).checked).toBe(false);
+    expect(ChecklistItemSchema.parse({ id: 'i1', text: 'Milk' }).due).toBeNull();
     expect(ChecklistSchema.parse({ id: 'c1', title: 'Groceries' }).items).toEqual([]);
     expect(LinkAttachmentSchema.parse({ id: 'l1', url: 'https://example.test' }).url).toBe(
       'https://example.test',

@@ -847,4 +847,76 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     expect(clearedPosition.status).toBe(200);
     expect(clearedPosition.data.cards[0]!.sortOrder).toBeNull();
   });
+
+  it('shifts checklist item dates on bulk complete and leaves undated recurring cards on the card schedule', async () => {
+    const snapshot = await apiRequest<{ timezone: string }>('/api/workspace/snapshot', {
+      token: alexToken,
+    });
+    expect(snapshot.status).toBe(200);
+    const timezone = snapshot.data.timezone;
+    const recurrence: Recurrence = {
+      type: 'interval_after_completion',
+      every: 1,
+      unit: 'weeks',
+      timezone: 'America/New_York',
+    };
+    const dated = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Weekly cabin bulk',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-05',
+        recurrence,
+        checklists: [
+          {
+            title: 'Close up',
+            items: [
+              { text: 'Shut the water', due: '2026-12-05' },
+              { text: 'Lock the shed', due: '2026-12-10' },
+            ],
+          },
+        ],
+      },
+    });
+    const plainDue = '2026-12-05T15:00:00.000Z';
+    const plain = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Weekly undated bulk',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: plainDue,
+        dueHasTime: true,
+        recurrence,
+        checklists: [{ title: 'Walk', items: [{ text: 'Check the gate', checked: true }] }],
+      },
+    });
+    expect(dated.status).toBe(201);
+    expect(plain.status).toBe(201);
+
+    const completed = await apiRequest<{ cards: Card[] }>('/api/cards/bulk/complete', {
+      method: 'POST',
+      token: alexToken,
+      body: { cardIds: [dated.data.card.id, plain.data.card.id] },
+    });
+    expect(completed.status).toBe(200);
+    const datedCard = completed.data.cards.find((card) => card.id === dated.data.card.id);
+    const plainCard = completed.data.cards.find((card) => card.id === plain.data.card.id);
+    expect(datedCard?.due).toBe('2026-12-12');
+    expect(datedCard?.dueHasTime).toBe(false);
+    expect(datedCard?.checklists[0]?.items.map((entry) => [entry.due, entry.checked])).toEqual([
+      ['2026-12-12', false],
+      ['2026-12-17', false],
+    ]);
+    const completedAt = plainCard?.lastCompletedAt;
+    expect(completedAt).toBeTruthy();
+    expect(plainCard?.due).toBe(
+      computeNextDueDate(recurrence, completedAt!, plainDue, timezone, { dueHasTime: true }),
+    );
+    expect(plainCard?.checklists[0]?.items[0]?.due).toBeNull();
+    expect(plainCard?.checklists[0]?.items[0]?.checked).toBe(false);
+  });
 });

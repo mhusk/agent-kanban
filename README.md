@@ -130,6 +130,7 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
   - `create_card` (`POST /api/cards`) returns `{ id, cardUrl, card }`, accepts `userId`, handle, or `@handle` in `assignedUserIds`/`awareUserIds` (see `list_users` / `GET /api/users`), accepts `waitingOn` as a string, `{ person, reason? }`, or `null`, recommends passing `priorityScore` and `priorityReason` when scoring matters immediately (agent creates do not trigger human auto-score webhooks), and rejects duplicate visible `trelloShortLink` values with `409 DUPLICATE_TRELLO_CARD` including `existingCardId` (recommended workflow: `search_cards` → `get_card_by_trello` → update/link).
   - `update_card` (`PATCH /api/cards/:id`) supports replacing `links`, setting `waitingOn` (string, `{ person, reason? }`, or `null`) / `checkBackAt`, and resolving handles/`@handle`s, and strictly rejects unknown input fields (`-32602` on MCP / HTTP `400 VALIDATION_ERROR` on REST).
   - `due` accepts plain `YYYY-MM-DD` dates (`dueHasTime: false`), which stay anchored to `HOUSEHOLD_TIMEZONE`; `search_cards` accepts `q` or `query`; `get_card_by_trello` accepts `url`, `trelloUrl`, `shortLink`, or `trelloShortLink`.
+  - `manage_checklist` and `toggle_checklist_item` accept an optional item `due` (`YYYY-MM-DD` or `null`). The card due date becomes the earliest open item date, and a repeating completion shifts every dated item forward by the card's step.
 
 v1.1 REST routes and the MCP tools that call the same handlers:
 

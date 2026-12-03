@@ -9,6 +9,7 @@ import {
   EntityIdSchema,
   UpdateChecklistInputSchema,
   UpdateChecklistItemInputSchema,
+  applyChecklistDueRollup,
   buildSearchTokens,
   type ActivityAction,
   type Card,
@@ -30,6 +31,40 @@ import {
   toPublicCard,
   type HandlerDeps,
 } from './cards.js';
+
+function nextCardFromChecklists(existing: Card, nextChecklists: Checklist[], nowIso: string): Card {
+  const rolled = applyChecklistDueRollup(
+    existing.checklists,
+    nextChecklists,
+    existing.due,
+    existing.dueHasTime,
+  );
+  const dueChanged = rolled.due !== existing.due || rolled.dueHasTime !== existing.dueHasTime;
+  return {
+    ...existing,
+    checklists: nextChecklists,
+    due: rolled.due,
+    dueHasTime: rolled.dueHasTime,
+    dueSoonNotifiedAt: dueChanged ? null : existing.dueSoonNotifiedAt,
+    overdueNotifiedAt: dueChanged ? null : existing.overdueNotifiedAt,
+    lastTouchedAt: nowIso,
+    updatedAt: nowIso,
+    searchTokens: buildSearchTokens({
+      title: existing.title,
+      description: existing.description,
+      checklists: nextChecklists,
+    }),
+  };
+}
+
+function checklistDueDiff(existing: Card, next: Card): Record<string, FieldDiff> {
+  if (next.due === existing.due && next.dueHasTime === existing.dueHasTime) {
+    return {};
+  }
+  return {
+    due: { from: existing.due, to: next.due },
+  };
+}
 
 interface CardMutationResult<TExtra> {
   card: PublicCard;
@@ -134,21 +169,12 @@ export async function createChecklistHandler(
           id: `chki-${crypto.randomUUID()}`,
           text: item.text,
           checked: item.checked ?? false,
+          due: item.due ?? null,
         })),
       };
 
       const nextChecklists = [...existing.checklists, newChecklist];
-      const nextCard: Card = {
-        ...existing,
-        checklists: nextChecklists,
-        lastTouchedAt: nowIso,
-        updatedAt: nowIso,
-        searchTokens: buildSearchTokens({
-          title: existing.title,
-          description: existing.description,
-          checklists: nextChecklists,
-        }),
-      };
+      const nextCard = nextCardFromChecklists(existing, nextChecklists, nowIso);
 
       return {
         nextCard,
@@ -158,6 +184,7 @@ export async function createChecklistHandler(
             from: null,
             to: newChecklist,
           },
+          ...checklistDueDiff(existing, nextCard),
         },
         extra: newChecklist,
       };
@@ -208,10 +235,12 @@ export async function updateChecklistHandler(
             throw new AppError(400, 'VALIDATION_ERROR', `Duplicate checklist item ID "${itemId}"`);
           }
           seenIds.add(itemId);
+          const previous = prevChecklist.items.find((entry) => entry.id === itemId);
           return {
             id: itemId,
             text: item.text,
             checked: item.checked ?? false,
+            due: item.due !== undefined ? item.due : (previous?.due ?? null),
           };
         });
       }
@@ -225,18 +254,7 @@ export async function updateChecklistHandler(
       const nextChecklists = existing.checklists.map((chk, i) =>
         i === index ? updatedChecklist : chk,
       );
-
-      const nextCard: Card = {
-        ...existing,
-        checklists: nextChecklists,
-        lastTouchedAt: nowIso,
-        updatedAt: nowIso,
-        searchTokens: buildSearchTokens({
-          title: existing.title,
-          description: existing.description,
-          checklists: nextChecklists,
-        }),
-      };
+      const nextCard = nextCardFromChecklists(existing, nextChecklists, nowIso);
 
       return {
         nextCard,
@@ -246,6 +264,7 @@ export async function updateChecklistHandler(
             from: prevChecklist,
             to: updatedChecklist,
           },
+          ...checklistDueDiff(existing, nextCard),
         },
         extra: updatedChecklist,
       };
@@ -286,17 +305,7 @@ export async function deleteChecklistHandler(
       }
 
       const nextChecklists = existing.checklists.filter((chk) => chk.id !== checklistId);
-      const nextCard: Card = {
-        ...existing,
-        checklists: nextChecklists,
-        lastTouchedAt: nowIso,
-        updatedAt: nowIso,
-        searchTokens: buildSearchTokens({
-          title: existing.title,
-          description: existing.description,
-          checklists: nextChecklists,
-        }),
-      };
+      const nextCard = nextCardFromChecklists(existing, nextChecklists, nowIso);
 
       return {
         nextCard,
@@ -306,6 +315,7 @@ export async function deleteChecklistHandler(
             from: prevChecklist,
             to: null,
           },
+          ...checklistDueDiff(existing, nextCard),
         },
         extra: null,
       };
@@ -350,6 +360,7 @@ export async function addChecklistItemHandler(
         id: `chki-${crypto.randomUUID()}`,
         text: input.text,
         checked: input.checked,
+        due: input.due,
       };
 
       const updatedChecklist: Checklist = {
@@ -360,18 +371,7 @@ export async function addChecklistItemHandler(
       const nextChecklists = existing.checklists.map((chk, i) =>
         i === index ? updatedChecklist : chk,
       );
-
-      const nextCard: Card = {
-        ...existing,
-        checklists: nextChecklists,
-        lastTouchedAt: nowIso,
-        updatedAt: nowIso,
-        searchTokens: buildSearchTokens({
-          title: existing.title,
-          description: existing.description,
-          checklists: nextChecklists,
-        }),
-      };
+      const nextCard = nextCardFromChecklists(existing, nextChecklists, nowIso);
 
       return {
         nextCard,
@@ -381,6 +381,7 @@ export async function addChecklistItemHandler(
             from: null,
             to: { checklistId, ...newItem },
           },
+          ...checklistDueDiff(existing, nextCard),
         },
         extra: newItem,
       };
@@ -433,6 +434,7 @@ export async function updateChecklistItemHandler(
         id: prevItem.id,
         text: input.text ?? prevItem.text,
         checked: input.checked ?? prevItem.checked,
+        due: input.due !== undefined ? input.due : prevItem.due,
       };
 
       const updatedChecklist: Checklist = {
@@ -443,18 +445,7 @@ export async function updateChecklistItemHandler(
       const nextChecklists = existing.checklists.map((chk, i) =>
         i === checklistIndex ? updatedChecklist : chk,
       );
-
-      const nextCard: Card = {
-        ...existing,
-        checklists: nextChecklists,
-        lastTouchedAt: nowIso,
-        updatedAt: nowIso,
-        searchTokens: buildSearchTokens({
-          title: existing.title,
-          description: existing.description,
-          checklists: nextChecklists,
-        }),
-      };
+      const nextCard = nextCardFromChecklists(existing, nextChecklists, nowIso);
 
       return {
         nextCard,
@@ -464,6 +455,7 @@ export async function updateChecklistItemHandler(
             from: { checklistId, ...prevItem },
             to: { checklistId, ...updatedItem },
           },
+          ...checklistDueDiff(existing, nextCard),
         },
         extra: updatedItem,
       };
@@ -519,18 +511,7 @@ export async function deleteChecklistItemHandler(
       const nextChecklists = existing.checklists.map((chk, i) =>
         i === checklistIndex ? updatedChecklist : chk,
       );
-
-      const nextCard: Card = {
-        ...existing,
-        checklists: nextChecklists,
-        lastTouchedAt: nowIso,
-        updatedAt: nowIso,
-        searchTokens: buildSearchTokens({
-          title: existing.title,
-          description: existing.description,
-          checklists: nextChecklists,
-        }),
-      };
+      const nextCard = nextCardFromChecklists(existing, nextChecklists, nowIso);
 
       return {
         nextCard,
@@ -540,6 +521,7 @@ export async function deleteChecklistItemHandler(
             from: { checklistId, ...prevItem },
             to: null,
           },
+          ...checklistDueDiff(existing, nextCard),
         },
         extra: null,
       };
