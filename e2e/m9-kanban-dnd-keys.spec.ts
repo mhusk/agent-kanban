@@ -214,9 +214,9 @@ test.describe('M9.2 kanban drag and keyboard', () => {
     await prepareDesktopBoard(page);
     await page.getByRole('heading', { level: 1, name: 'Board' }).click();
     await cardLink(page, 'Multi One').hover();
-    await page.keyboard.press('x');
+    await page.keyboard.press('Shift+X');
     await cardLink(page, 'Multi Two').hover();
-    await page.keyboard.press('x');
+    await page.keyboard.press('Shift+X');
 
     const source = cardLink(page, 'Multi One');
     const start = await source.boundingBox();

@@ -1,7 +1,7 @@
 import type { CSSProperties, HTMLAttributes, MouseEvent, ReactNode } from 'react';
 import type { Card, User } from '@agent-kanban/shared';
 import { Check, MessageSquare, Pin } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { ListSelection } from '../hooks/useCardSelection.js';
 import { useCardCursor } from '../hooks/useListKeyboardNav.js';
 import { formatDueMeta, getChecklistProgress, getUserInitials } from '../lib/format.js';
@@ -116,6 +116,7 @@ export function CardRow({
   element = 'li',
   sortable,
 }: CardRowProps) {
+  const location = useLocation();
   const dueMeta = formatDueMeta(card);
   const checklistProgress = getChecklistProgress(card);
   const cursor = useCardCursor(card.id);
@@ -146,7 +147,7 @@ export function CardRow({
           />
         ) : null}
         <Link
-          to={`/cards/${card.id}`}
+          to={{ pathname: `/cards/${card.id}`, search: location.search }}
           state={linkState}
           onMouseDown={(event) => {
             if (!selection) {

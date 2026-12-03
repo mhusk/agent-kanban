@@ -14,6 +14,7 @@ export interface QuickAddModalProps {
   initialTitle?: string;
   initialStatus?: CardStatus;
   initialTags?: readonly string[];
+  initialAssignedUserIds?: readonly string[];
 }
 
 function statusLabel(status: CardStatus): string {
@@ -56,6 +57,7 @@ export function QuickAddModal({
   initialTitle,
   initialStatus,
   initialTags,
+  initialAssignedUserIds,
 }: QuickAddModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -168,9 +170,16 @@ export function QuickAddModal({
       }
 
       const due = toUtcIsoFromDueInput(dueInput, dueHasTime);
-      const awareUserIds = shareWithHousehold
-        ? users.filter((u) => u.id !== currentUser.id).map((u) => u.id)
+      const assignedUserIds =
+        initialAssignedUserIds && initialAssignedUserIds.length > 0
+          ? [...initialAssignedUserIds]
+          : [currentUser.id];
+      const sharedAwareUserIds = shareWithHousehold
+        ? users.filter((member) => !assignedUserIds.includes(member.id)).map((member) => member.id)
         : [];
+      const awareUserIds = assignedUserIds.includes(currentUser.id)
+        ? sharedAwareUserIds
+        : [...new Set([...sharedAwareUserIds, currentUser.id])];
 
       const idempotencyKey =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -184,7 +193,7 @@ export function QuickAddModal({
           description: description.trim(),
           status,
           tags,
-          assignedUserIds: [currentUser.id],
+          assignedUserIds,
           awareUserIds,
           due,
           dueFirm: due ? dueFirm : false,

@@ -113,13 +113,13 @@ function AppShellLayout({ user }: AppShellProps) {
   const closeSchedule = () => {
     setScheduleOpen(false);
     if (location.pathname === '/schedule') {
-      navigate('/', { replace: true });
+      navigate({ pathname: '/', search: location.search }, { replace: true });
     }
   };
   const closeSettings = () => {
     setSettingsOpen(false);
     if (location.pathname === '/settings') {
-      navigate('/', { replace: true });
+      navigate({ pathname: '/', search: location.search }, { replace: true });
     }
   };
   const openAppPath = (path: string) => {
@@ -127,7 +127,7 @@ function AppShellLayout({ user }: AppShellProps) {
       setSettingsOpen(false);
       setScheduleOpen(true);
       if (location.pathname !== '/') {
-        navigate('/');
+        navigate({ pathname: '/', search: location.search });
       }
       return;
     }
@@ -135,7 +135,7 @@ function AppShellLayout({ user }: AppShellProps) {
       setScheduleOpen(false);
       setSettingsOpen(true);
       if (location.pathname !== '/') {
-        navigate('/');
+        navigate({ pathname: '/', search: location.search });
       }
       return;
     }
@@ -148,7 +148,7 @@ function AppShellLayout({ user }: AppShellProps) {
     setScheduleOpen(false);
     setSettingsOpen(false);
     if (location.pathname !== '/') {
-      navigate('/');
+      navigate({ pathname: '/', search: location.search });
     }
   };
   const openQuickEdit = (kind: QuickEditKind, cards: readonly Card[]) => {
@@ -186,7 +186,7 @@ function AppShellLayout({ user }: AppShellProps) {
         navigate(-1);
         return;
       }
-      navigate('/');
+      navigate({ pathname: '/', search: location.search });
     },
   });
   useGlobalShortcuts({
@@ -275,7 +275,7 @@ function AppShellLayout({ user }: AppShellProps) {
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <Link
-                to="/"
+                to={{ pathname: '/', search: location.search }}
                 onClick={() => {
                   setScheduleOpen(false);
                   setSettingsOpen(false);
@@ -460,6 +460,7 @@ function AppShellLayout({ user }: AppShellProps) {
               focusCard: cursor.focusCard,
               focusedCardId: cursor.focusedIdRef.current,
               kanban: cursor.kanbanRef.current?.current ?? null,
+              boardFilters: cursor.boardFilterRef.current?.current ?? null,
             });
           }}
         />
@@ -517,6 +518,7 @@ function runBoardPaletteAction(
     focusCard: (cardId: string) => void;
     focusedCardId: string | null;
     kanban: KanbanNavigation | null;
+    boardFilters: { toggle: () => void; clear: () => void } | null;
   },
 ): void {
   switch (action) {
@@ -543,6 +545,12 @@ function runBoardPaletteAction(
     case 'move-left':
     case 'move-right':
       input.kanban?.moveCards(action === 'move-left' ? 'left' : 'right');
+      return;
+    case 'toggle-filters':
+      input.boardFilters?.toggle();
+      return;
+    case 'clear-filters':
+      input.boardFilters?.clear();
       return;
     default: {
       const neverAction: never = action;
