@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { User } from '@agent-kanban/shared';
-import { formatActivitySummary, formatActorLabel } from '../lib/format.js';
+import { formatActivitySummary, formatActorLabel, formatChecklistItemDue } from '../lib/format.js';
 
 const USERS: User[] = [
   {
@@ -24,6 +24,15 @@ const USERS: User[] = [
 ];
 
 const USERS_BY_ID = new Map(USERS.map((u) => [u.id, u]));
+
+describe('formatChecklistItemDue', () => {
+  it('prints a short month and day with no year or relative wording', () => {
+    expect(formatChecklistItemDue('2026-12-06')).toBe('Dec 6');
+    expect(formatChecklistItemDue('2026-12-04')).toBe('Dec 4');
+    expect(formatChecklistItemDue('2026-01-09')).toBe('Jan 9');
+    expect(formatChecklistItemDue('not-a-date')).toBeNull();
+  });
+});
 
 describe('formatActivitySummary', () => {
   it('formats creation and status changes cleanly', () => {

@@ -84,6 +84,12 @@ describe('desktop panel card records', () => {
     expect(view.querySelector('#panel-checklists-heading')?.textContent).toBe('Checklists');
     expect(view.textContent).toContain('Steps');
     expect(view.textContent).toContain('Install new filter');
+    const setDue = view.querySelector('[data-due-affordance="icon"]');
+    const setDueInput = setDue?.querySelector<HTMLInputElement>('input');
+    expect(setDue?.className).toContain('group-hover/item:opacity-100');
+    expect(setDueInput?.getAttribute('aria-label')).toBe('Set due date for Install new filter');
+    expect(setDueInput?.value).toBe('');
+    expect(view.textContent).not.toMatch(/Dec\s+\d/);
     expect(view.querySelector('a')).toBeNull();
     expect(view.textContent).not.toContain('invoice.pdf');
   });
@@ -114,6 +120,7 @@ describe('desktop panel card records', () => {
       );
     });
     const input = container.querySelector<HTMLInputElement>('input[type="date"]');
+    expect(container.querySelector('[data-due-affordance="date"]')?.textContent).toBe('Dec 5');
     expect(input?.getAttribute('aria-label')).toBe('Due date for Install new filter');
     expect(input?.value).toBe('2026-12-05');
 
@@ -127,6 +134,23 @@ describe('desktop panel card records', () => {
       input?.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(updates).toEqual(['2026-12-10', null]);
+  });
+
+  it('shows Dec 6 for a December 6 due date and leaves an undated sibling blank', () => {
+    const mixed: Checklist = {
+      ...checklist,
+      items: [
+        { id: 'item_01', text: 'Install new filter', checked: false, due: '2026-12-06' },
+        { id: 'item_02', text: 'Rinse the housing', checked: false, due: null },
+      ],
+    };
+    const view = renderRecords({ checklists: [mixed] });
+    const dated = view.querySelector('[data-due-affordance="date"]');
+    const undated = view.querySelector('[data-due-affordance="icon"]');
+    expect(dated?.textContent).toBe('Dec 6');
+    expect(dated?.className).not.toContain('opacity-0');
+    expect(undated?.textContent).not.toMatch(/Dec\s+\d/);
+    expect(undated?.className).toContain('group-hover/item:opacity-100');
   });
 
   it('shows a link and a file without a checklist heading', () => {
