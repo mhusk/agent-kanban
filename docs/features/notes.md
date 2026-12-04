@@ -1,8 +1,8 @@
 # Implementation Plan: Household Notes
 
 - **Date:** 2026-12-04
-- **Status:** Draft
-- **Scope:** A `notes` collection plus shared Zod schemas and token search (`packages/shared`); shared REST (`/api/notes`) and MCP handlers (`apps/api`); bidirectional note/card links; tag counts that include notes; one Firestore composite index. No human note editor, no folders, no note webhook event types, and no new cloud secrets, triggers, or scheduled jobs. Building waits for explicit go-ahead.
+- **Status:** Complete
+- **Scope:** A `notes` collection plus shared Zod schemas and token search (`packages/shared`); shared REST (`/api/notes`) and MCP handlers (`apps/api`); bidirectional note/card links; tag counts that include notes; one Firestore composite index. No human note editor, no folders, no note webhook event types, and no new cloud secrets, triggers, or scheduled jobs.
 
 ## Goal
 
@@ -183,11 +183,11 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Update `docs/PRD.md` data model, indexes, and the API/MCP list. Record that production note list/search waits until the `notes` composite index is Enabled.
-- [ ] Update the MCP count and tool names in `README.md`.
-- [ ] Mark all phase checkboxes complete in `docs/features/notes.md` and set **Status** to `Complete`.
-- [ ] Move the `notes.md` row in `docs/IMPLEMENTATION_PLAN.md` from Upcoming to Completed.
-- [ ] Do not add a human editor, folders, or note event types unless the review defaults above were changed before this phase.
+- [x] Update `docs/PRD.md` data model, indexes, and the API/MCP list. Record that production note list/search waits until the `notes` composite index is Enabled.
+- [x] Update the MCP count and tool names in `README.md`.
+- [x] Mark all phase checkboxes complete in `docs/features/notes.md` and set **Status** to `Complete`.
+- [x] Move the `notes.md` row in `docs/IMPLEMENTATION_PLAN.md` from Upcoming to Completed.
+- [x] Do not add a human editor, folders, or note event types unless the review defaults above were changed before this phase.
 
 **Final Validation Gate:**
 
