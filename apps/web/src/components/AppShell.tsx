@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { APP_NAME, type Card, type User } from '@agent-kanban/shared';
 import {
+  BarChart3,
   CalendarDays,
   CheckCircle2,
   Flame,
@@ -20,6 +21,7 @@ import { ActivePage } from '../pages/ActivePage.js';
 import { CardDetailPage } from '../pages/CardDetailPage.js';
 import { DonePage } from '../pages/DonePage.js';
 import { KanbanBoardPage } from '../pages/KanbanBoardPage.js';
+import { AnalyticsPage } from '../pages/AnalyticsPage.js';
 import { SchedulePage } from '../pages/SchedulePage.js';
 import { SettingsPage } from '../pages/SettingsPage.js';
 import { TodoPage } from '../pages/TodoPage.js';
@@ -32,12 +34,14 @@ import {
 } from '../hooks/useGlobalShortcuts.js';
 import { usePushLifecycle } from '../hooks/usePushLifecycle.js';
 import { ListCursorProvider, useListKeyboardNav } from '../hooks/useListKeyboardNav.js';
+import { analyticsEntryMode } from '../lib/analyticsUi.js';
 import { resolveActionCards, type QuickEditKind } from '../lib/shortcuts.js';
 import { OfflineBanner } from './OfflineBanner.js';
 import { CommandPalette, type BoardPaletteAction } from './CommandPalette.js';
 import { QuickActionPopover } from './QuickActionPopover.js';
 import { QuickAddModal } from './QuickAddModal.js';
 import { ShortcutChromeProvider } from './ShortcutChrome.js';
+import { AnalyticsDialog } from './AnalyticsDialog.js';
 import { ScheduleDialog } from './ScheduleDialog.js';
 import { SettingsDialog } from './SettingsDialog.js';
 import { ShortcutsHelpModal } from './ShortcutsHelpModal.js';
@@ -84,6 +88,7 @@ function AppShellLayout({ user }: AppShellProps) {
   const boardViewActive =
     view === 'board' &&
     (routeLocation.pathname === '/' ||
+      routeLocation.pathname === '/analytics' ||
       routeLocation.pathname === '/schedule' ||
       routeLocation.pathname === '/settings');
   const drawerOpen = backgroundLocation !== null && location.pathname.startsWith('/cards/');
@@ -93,6 +98,7 @@ function AppShellLayout({ user }: AppShellProps) {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickEdit, setQuickEdit] = useState<QuickEditKind | null>(null);
@@ -104,6 +110,7 @@ function AppShellLayout({ user }: AppShellProps) {
     cheatsheetOpen ||
     paletteOpen ||
     scheduleOpen ||
+    analyticsOpen ||
     settingsOpen ||
     quickEdit !== null;
   const overlayWasOpen = useRef(false);
@@ -116,6 +123,12 @@ function AppShellLayout({ user }: AppShellProps) {
       navigate({ pathname: '/', search: location.search }, { replace: true });
     }
   };
+  const closeAnalytics = () => {
+    setAnalyticsOpen(false);
+    if (location.pathname === '/analytics') {
+      navigate({ pathname: '/', search: location.search }, { replace: true });
+    }
+  };
   const closeSettings = () => {
     setSettingsOpen(false);
     if (location.pathname === '/settings') {
@@ -125,14 +138,25 @@ function AppShellLayout({ user }: AppShellProps) {
   const openAppPath = (path: string) => {
     if (path === '/schedule' && isDesktop && view === 'board') {
       setSettingsOpen(false);
+      setAnalyticsOpen(false);
       setScheduleOpen(true);
       if (location.pathname !== '/') {
         navigate({ pathname: '/', search: location.search });
       }
       return;
     }
+    if (path === '/analytics' && analyticsEntryMode({ isDesktop, view }) === 'dialog') {
+      setSettingsOpen(false);
+      setScheduleOpen(false);
+      setAnalyticsOpen(true);
+      if (location.pathname !== '/' && location.pathname !== '/analytics') {
+        navigate({ pathname: '/', search: location.search });
+      }
+      return;
+    }
     if (path === '/settings' && isDesktop && view === 'board') {
       setScheduleOpen(false);
+      setAnalyticsOpen(false);
       setSettingsOpen(true);
       if (location.pathname !== '/') {
         navigate({ pathname: '/', search: location.search });
@@ -140,12 +164,14 @@ function AppShellLayout({ user }: AppShellProps) {
       return;
     }
     setScheduleOpen(false);
+    setAnalyticsOpen(false);
     setSettingsOpen(false);
     navigate(path);
   };
   const chooseDesktopView = (next: DesktopViewPreference) => {
     setView(next);
     setScheduleOpen(false);
+    setAnalyticsOpen(false);
     setSettingsOpen(false);
     if (location.pathname !== '/') {
       navigate({ pathname: '/', search: location.search });
@@ -156,6 +182,7 @@ function AppShellLayout({ user }: AppShellProps) {
     setQuickAddOpen(false);
     setCheatsheetOpen(false);
     setScheduleOpen(false);
+    setAnalyticsOpen(false);
     setSettingsOpen(false);
     setEditCards(cards);
     setQuickEdit(kind);
@@ -165,12 +192,14 @@ function AppShellLayout({ user }: AppShellProps) {
     quickAddOpen,
     cheatsheetOpen,
     scheduleOpen,
+    analyticsOpen,
     settingsOpen,
     paletteOpen,
     quickEditOpen: quickEdit !== null,
     closeQuickAdd: () => setQuickAddOpen(false),
     closeCheatsheet: () => setCheatsheetOpen(false),
     closeSchedule,
+    closeAnalytics,
     closeSettings: () => {
       if (settingsEscapeRef.current) {
         settingsEscapeRef.current();
@@ -202,6 +231,7 @@ function AppShellLayout({ user }: AppShellProps) {
         setQuickAddOpen(false);
         setCheatsheetOpen(false);
         setScheduleOpen(false);
+        setAnalyticsOpen(false);
         setSettingsOpen(false);
         return true;
       });
@@ -228,6 +258,11 @@ function AppShellLayout({ user }: AppShellProps) {
     if (view === 'board' && location.pathname === '/schedule') {
       setScheduleOpen(true);
     }
+    if (view === 'board' && location.pathname === '/analytics') {
+      setAnalyticsOpen(true);
+    } else if (view !== 'board') {
+      setAnalyticsOpen(false);
+    }
     if (view === 'board' && location.pathname === '/settings') {
       setSettingsOpen(true);
     } else if (view !== 'board') {
@@ -240,9 +275,13 @@ function AppShellLayout({ user }: AppShellProps) {
       document.title = `Card Detail | ${APP_NAME}`;
       return;
     }
+    if (location.pathname === '/analytics' || analyticsOpen) {
+      document.title = `Analytics | ${APP_NAME}`;
+      return;
+    }
     const activeTab = TABS.find((tab) => tab.to === location.pathname) ?? TABS[0];
     document.title = `${activeTab?.title ?? 'Home'} | ${APP_NAME}`;
-  }, [location.pathname]);
+  }, [analyticsOpen, location.pathname]);
 
   const showFab =
     location.pathname === '/' || location.pathname === '/active' || location.pathname === '/done';
@@ -278,6 +317,7 @@ function AppShellLayout({ user }: AppShellProps) {
                 to={{ pathname: '/', search: location.search }}
                 onClick={() => {
                   setScheduleOpen(false);
+                  setAnalyticsOpen(false);
                   setSettingsOpen(false);
                 }}
                 className="-my-1 flex min-h-11 min-w-0 items-center gap-2.5 rounded-xl py-1 pr-1 transition hover:opacity-80"
@@ -325,6 +365,7 @@ function AppShellLayout({ user }: AppShellProps) {
                     type="button"
                     onClick={() => {
                       setSettingsOpen(false);
+                      setAnalyticsOpen(false);
                       setScheduleOpen(true);
                     }}
                     className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
@@ -333,11 +374,21 @@ function AppShellLayout({ user }: AppShellProps) {
                   </button>
                   <button
                     type="button"
+                    aria-expanded={analyticsOpen}
+                    aria-haspopup="dialog"
+                    onClick={() => openAppPath('/analytics')}
+                    className="inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Analytics
+                  </button>
+                  <button
+                    type="button"
                     aria-label="Settings"
                     aria-expanded={settingsOpen}
                     aria-haspopup="dialog"
                     onClick={() => {
                       setScheduleOpen(false);
+                      setAnalyticsOpen(false);
                       setSettingsOpen(true);
                     }}
                     className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
@@ -355,7 +406,16 @@ function AppShellLayout({ user }: AppShellProps) {
                     ?
                   </button>
                 </nav>
-              ) : null}
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Analytics"
+                  onClick={() => openAppPath('/analytics')}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
+                >
+                  <BarChart3 className="h-5 w-5" aria-hidden="true" />
+                </button>
+              )}
               {mode === 'emulator' ? (
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
                   Emulator
@@ -385,6 +445,10 @@ function AppShellLayout({ user }: AppShellProps) {
             <Route
               path="/schedule"
               element={view === 'board' ? <KanbanBoardPage user={user} /> : <SchedulePage />}
+            />
+            <Route
+              path="/analytics"
+              element={view === 'board' ? <KanbanBoardPage user={user} /> : <AnalyticsPage />}
             />
             <Route path="/done" element={<DonePage user={user} />} />
             <Route
@@ -428,6 +492,7 @@ function AppShellLayout({ user }: AppShellProps) {
         />
         <ShortcutsHelpModal open={cheatsheetOpen} onClose={() => setCheatsheetOpen(false)} />
         <ScheduleDialog open={scheduleOpen} onClose={closeSchedule} />
+        <AnalyticsDialog open={analyticsOpen} onClose={closeAnalytics} />
         <SettingsDialog
           open={settingsOpen}
           onClose={closeSettings}

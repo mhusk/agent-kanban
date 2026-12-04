@@ -17,7 +17,6 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
-| [`weekly-analytics.md`](features/weekly-analytics.md) | Draft | Weekly factory-line analytics view (`Analytics` dialog/page + `GET /api/analytics/weekly` + MCP `get_weekly_analytics`): 8-week Monday–Sunday throughput (one-off vs. recurring), inflow vs. outflow, WIP column age, completed-week drill-down, and stale/stuck card queue with inline triage. |
 
 ---
 
@@ -25,6 +24,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
+- [`weekly-analytics.md`](features/weekly-analytics.md) — **Complete.** Monday–Sunday factory-line analytics for visible cards: 8-week throughput split into one-off and recurring work, inflow versus outflow, WIP age, a completed-week drill-down, and a stale-card queue with inline Snooze, Move, and Archive. Shared by `GET /api/analytics/weekly` and MCP `get_weekly_analytics`. Desktop board opens it in a dialog; Mobile opens `/analytics`.
 - [`checklist-item-due-dates.md`](features/completed/checklist-item-due-dates.md) — **Complete.** Optional calendar due date on each checklist item. The card due date becomes the earliest open item date, clears when none remain, and a repeating completion shifts every item date forward by the card's step.
 - [`desktop-url-filters.md`](features/completed/desktop-url-filters.md) — **Complete.** Desktop board filters are a compact `f` popover for one person and multiple tags, stored in `?person=` and `?tag=`. `x` clears them with Undo. Card selection is `Shift+X`.
 - [`desktop-card-panel.md`](features/completed/desktop-card-panel.md) — **Complete.** Desktop board slide-over is a Trello-style card with click-to-edit title, markdown description, meta chips, and compact add-ons. Phone, List, and direct card URLs stay on the current page.

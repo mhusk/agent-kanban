@@ -308,7 +308,12 @@ export async function bulkUpdateCardsHandler(
           followUpAt,
           priorityScore: rescoreRequested ? null : existing.priorityScore,
           priorityReason: rescoreRequested ? null : existing.priorityReason,
-          enteredStatusAt: status !== existing.status ? nowIso : existing.enteredStatusAt,
+          enteredStatusAt:
+            update.enteredStatusAt !== undefined
+              ? update.enteredStatusAt
+              : status !== existing.status
+                ? nowIso
+                : existing.enteredStatusAt,
           lastTouchedAt: nowIso,
           updatedAt: nowIso,
           dueSoonNotifiedAt: dueChanged ? null : existing.dueSoonNotifiedAt,
