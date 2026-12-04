@@ -17,6 +17,7 @@ import {
 } from './handlers/attachments.js';
 import { AppError, parseWithSchema, type ErrorResponseBody } from './lib/errors.js';
 import { createAgentConnectionsRouter } from './routes/agentConnections.js';
+import { createAnalyticsRouter } from './routes/analytics.js';
 import { createCardsRouter } from './routes/cards.js';
 import { createDevAuthRouter } from './routes/devAuth.js';
 import { createEventsRouter } from './routes/events.js';
@@ -212,6 +213,7 @@ export function createApp(configOverride?: AppConfig): Application {
   app.use('/api', createSubscriptionsRouter(configOverride));
   app.use('/api', createPushRouter(configOverride));
   app.use('/api', createTagsRouter(configOverride));
+  app.use('/api', createAnalyticsRouter(configOverride));
   app.use(createMcpRouter(configOverride));
 
   app.use((req: Request, _res: Response, next: NextFunction) => {

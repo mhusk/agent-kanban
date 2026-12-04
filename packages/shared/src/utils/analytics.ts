@@ -37,7 +37,7 @@ export interface AnalyticsActivityInput {
   cardId: string;
   actorId: string;
   action: ActivityAction;
-  diff: Readonly<Record<string, { from: unknown; to: unknown }>>;
+  diff: Readonly<Record<string, { from?: unknown; to?: unknown }>>;
   createdAt: string;
 }
 

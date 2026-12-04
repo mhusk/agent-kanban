@@ -750,6 +750,44 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     expect(cleared.data.cards[0]!.followUpAt).toBeNull();
   });
 
+  it('restores enteredStatusAt when a bulk status undo includes the previous timestamp', async () => {
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: { title: 'Restore column age', status: 'doing' },
+    });
+    expect(created.status).toBe(201);
+    const originalEntered = created.data.card.enteredStatusAt;
+
+    const moved = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: alexToken,
+      body: {
+        updates: [{ cardId: created.data.card.id, status: 'todo' }],
+      },
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.data.cards[0]!.status).toBe('todo');
+    expect(moved.data.cards[0]!.enteredStatusAt).not.toBe(originalEntered);
+
+    const restored = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: alexToken,
+      body: {
+        updates: [
+          {
+            cardId: created.data.card.id,
+            status: 'doing',
+            enteredStatusAt: originalEntered,
+          },
+        ],
+      },
+    });
+    expect(restored.status).toBe(200);
+    expect(restored.data.cards[0]!.status).toBe('doing');
+    expect(restored.data.cards[0]!.enteredStatusAt).toBe(originalEntered);
+  });
+
   it('clears sortOrder on complete, bulk complete, archive, and a status change without a new position', async () => {
     const positioned = await apiRequest<{ card: Card }>('/api/cards', {
       method: 'POST',

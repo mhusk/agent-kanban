@@ -61,6 +61,7 @@ import {
   listSubscriptionsHandler,
   updateSubscriptionHandler,
 } from '../handlers/subscriptions.js';
+import { weeklyAnalyticsHandler } from '../handlers/analytics.js';
 import { listTagsHandler } from '../handlers/tags.js';
 import { listUsersHandler } from '../handlers/users.js';
 import { AppError } from '../lib/errors.js';
@@ -331,6 +332,30 @@ export function createMcpServer(
       },
     },
     async (args) => invokeTool(() => listTagsHandler(agentAuth(), args)),
+  );
+
+  server.registerTool(
+    'get_weekly_analytics',
+    {
+      description:
+        'Weekly factory-line analytics for visible cards: Monday–Sunday throughput (one-off and recurring), inflow versus outflow, WIP age, completed cards for the selected week, and a stale-card queue. Optional weeks (1–26, default 8), weekStart (Monday YYYY-MM-DD), assignedTo (userId or "me"), tag, and stale-day thresholds.',
+      inputSchema: {
+        weeks: z.number().int().min(1).max(26).optional(),
+        weekStart: z.string().optional(),
+        assignedTo: z.string().optional(),
+        tag: z.string().optional(),
+        doingStaleDays: z.number().int().min(1).max(365).optional(),
+        blockedNoFollowUpStaleDays: z.number().int().min(1).max(365).optional(),
+        blockedStaleDays: z.number().int().min(1).max(365).optional(),
+        todoStaleDays: z.number().int().min(1).max(365).optional(),
+      },
+    },
+    async (args) =>
+      invokeTool(() =>
+        weeklyAnalyticsHandler(agentAuth(), args, {
+          householdTimezone: options.householdTimezone,
+        }),
+      ),
   );
 
   server.registerTool(

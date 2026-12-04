@@ -38,6 +38,7 @@
     "test:jobs": "vitest run tests/jobs.test.ts",
     "test:schedule": "vitest run tests/schedule-nudges.test.ts",
     "test:attachments": "vitest run tests/attachments.test.ts",
+    "test:analytics": "vitest run tests/analytics.test.ts",
     "test:integration": "vitest run tests/ --exclude tests/rules.test.ts --no-file-parallelism"
   },
   "devDependencies": {

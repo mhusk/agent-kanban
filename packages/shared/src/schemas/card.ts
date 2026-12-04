@@ -424,6 +424,7 @@ export const BulkCardUpdateItemSchema = z.object({
   pinned: z.boolean().optional(),
   sortOrder: z.number().finite().nullable().optional(),
   rescoreRequested: z.boolean().optional(),
+  enteredStatusAt: IsoDateTimeSchema.optional(),
 });
 export type BulkCardUpdateItem = z.infer<typeof BulkCardUpdateItemSchema>;
 
