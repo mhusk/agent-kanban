@@ -106,7 +106,7 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, email notific
 
 *(MCP server wraps the exact same handler functions as the Express REST API.)*
 
-- **Read:** List cards (filters: `status`, `tag`, `assignedTo`, `awareOf`, `dueBefore`, `dueAfter`, `updatedSince`, `archived`); get card by ID or legacy Trello URL; search (tokenized title/description/checklists); activity log (card or global); **smart queries** (`overdue_or_due_within_days`, `stale_in_todo_days`); **workspace snapshot** (all open cards with scores, dues, and last activity in one call).
+- **Read:** List cards (filters: `status`, `tag`, `assignedTo`, `awareOf`, `dueBefore`, `dueAfter`, `updatedSince`, `archived`); get card by ID or legacy Trello URL; search (tokenized title/description/checklists); activity log (card or global); **smart queries** (`overdue_or_due_within_days`, `stale_in_todo_days`); **workspace snapshot** (all open cards with scores, dues, and last activity in one call); **weekly analytics** (`GET /api/analytics/weekly`, MCP `get_weekly_analytics`) for Monday–Sunday throughput, inflow versus outflow, WIP age, the selected week's completed cards, and a stale-card queue. Weeks use `HOUSEHOLD_TIMEZONE`. Every card and activity read is limited to rows whose `visibleToUserIds` contains the caller.
 - **Write:** Create, update, change status, complete, archive; add comment; checklist CRUD + item toggle; attach link; request signed URL for file upload/download; **bulk priority update** (`PATCH /cards/priorities` taking `[{ cardId, priorityScore, priorityReason }]`) and bulk status/field updates.
 - **Reliability:** Idempotency keys on create and bulk endpoints; optional `ifUpdatedAt` precondition on updates; optional `note` ("why") on every write.
 

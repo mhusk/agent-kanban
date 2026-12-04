@@ -1,8 +1,8 @@
 # Implementation Plan: Weekly Factory-Line Analytics
 
 - **Date:** 2026-12-04
-- **Status:** Draft
-- **Scope:** Shared analytics schemas & pure calculation utilities (`packages/shared`), shared REST (`GET /api/analytics/weekly`) + MCP (`get_weekly_analytics`) handler (`apps/api`), and in-app Analytics dashboard (`AnalyticsPage` + desktop `AnalyticsDialog`, mobile header icon, `Cmd+K` / `g y` navigation) with inline stale-card triage (`apps/web`). No new Firestore composite indexes, no new cron jobs or webhooks, no inline board-card badges, and no new third-party charting libraries. Building waits for explicit go-ahead.
+- **Status:** Complete
+- **Scope:** Shared analytics schemas & pure calculation utilities (`packages/shared`), shared REST (`GET /api/analytics/weekly`) + MCP (`get_weekly_analytics`) handler (`apps/api`), and in-app Analytics dashboard (`AnalyticsPage` + desktop `AnalyticsDialog`, mobile header icon, `Cmd+K` / `g y` navigation) with inline stale-card triage (`apps/web`). No new Firestore composite indexes, no new cron jobs or webhooks, no inline board-card badges, and no new third-party charting libraries.
 
 ## Goal
 
@@ -67,19 +67,19 @@ Give household humans and AI agents (such as Chief of Staff) a factory-line view
 
 **Changes:**
 
-- [ ] Add `packages/shared/src/schemas/analytics.ts` with Zod schemas and exported types:
+- [x] Add `packages/shared/src/schemas/analytics.ts` with Zod schemas and exported types:
   - `WeeklyAnalyticsQuerySchema` (`weeks`, `weekStart`, `assignedTo`, `tag`, `doingStaleDays`, `blockedNoFollowUpStaleDays`, `blockedStaleDays`, `todoStaleDays`).
   - `StaleReasonSchema` (`'doing_aged' | 'blocked_no_follow_up' | 'blocked_aged' | 'todo_untouched'`).
   - `WeeklyTrendBucketSchema` (`weekStart`, `weekEnd`, `label`, `created`, `oneOffCompleted`, `recurringCompleted`, `totalCompleted`, `netDelta`).
   - `WipColumnSummarySchema` (`count`, `avgAgeDays`, `oldestAgeDays`), `WipSummarySchema` (`todo`, `doing`, `blocked`, `snoozed`, `overdue`, `dueSoon`).
   - `StaleCardSummarySchema` & `CompletedCardSummarySchema`, plus `WeeklyAnalyticsResponseSchema`.
-- [ ] Add `packages/shared/src/utils/analytics.ts` with pure calculation helpers:
+- [x] Add `packages/shared/src/utils/analytics.ts` with pure calculation helpers:
   - `buildMondayWeekBuckets(now, tz, weeks)`: builds ordered Monday–Sunday week ranges using Luxon `DateTime` in `HOUSEHOLD_TIMEZONE`.
   - `resolveAnalyticsWeekKey(isoTimestamp, tz)`: maps any ISO timestamp to its Monday `YYYY-MM-DD` key in `tz`.
   - `classifyStaleCard(card, now, thresholds)`: evaluates per-column stale rules and excludes snoozed and future-`followUpAt` cards.
   - `computeWeeklyAnalytics(...)`: aggregates weekly trend buckets (with `(cardId, weekStart)` deduplication for non-recurring completions), WIP column stats, selected-week completed cards, and sorted stale cards.
-- [ ] Export new schemas, types, and utilities from `packages/shared/src/index.ts`.
-- [ ] Add `packages/shared/src/__tests__/analytics.test.ts` covering Monday–Sunday boundaries across DST spring-forward/fall-back in `America/New_York`, one-off vs. recurring completion counting and deduplication, `blocked` with/without `followUpAt`, `todo` untouched vs. `lastTouchedAt`, snoozed exclusions, person/tag filtering, and stale sorting order.
+- [x] Export new schemas, types, and utilities from `packages/shared/src/index.ts`.
+- [x] Add `packages/shared/src/__tests__/analytics.test.ts` covering Monday–Sunday boundaries across DST spring-forward/fall-back in `America/New_York`, one-off vs. recurring completion counting and deduplication, `blocked` with/without `followUpAt`, `todo` untouched vs. `lastTouchedAt`, snoozed exclusions, person/tag filtering, and stale sorting order.
 
 **Validation Gate 1:**
 
@@ -91,13 +91,13 @@ Give household humans and AI agents (such as Chief of Staff) a factory-line view
 
 **Changes:**
 
-- [ ] Add `apps/api/src/handlers/analytics.ts` implementing `weeklyAnalyticsHandler(auth, rawInput, deps)`:
+- [x] Add `apps/api/src/handlers/analytics.ts` implementing `weeklyAnalyticsHandler(auth, rawInput, deps)`:
   - Queries visible non-archived cards (`visibleToUserIds` array-contains `auth.ownerUserId`, `archived == false`) and visible `activity` entries since `windowStartIso` (`visibleToUserIds` array-contains `auth.ownerUserId`, `createdAt >= windowStartIso`).
   - Resolves any referenced `cardId`s missing from active cards (e.g., archived cards completed during the window) via batched `db.getAll(...)`, verifying `visibleToUserIds.includes(auth.ownerUserId)`.
   - Resolves `'me'` in `assignedTo` to `auth.ownerUserId`, normalizes `tag`, and delegates aggregation to `computeWeeklyAnalytics`.
-- [ ] Add `apps/api/src/routes/analytics.ts` (`GET /api/analytics/weekly` calling `weeklyAnalyticsHandler`) and mount it at `/api/analytics` in `apps/api/src/app.ts`.
-- [ ] Register MCP tool `get_weekly_analytics` in `apps/api/src/mcp/server.ts` wrapping `weeklyAnalyticsHandler` with `WeeklyAnalyticsQuerySchema`.
-- [ ] Add `apps/api/tests/analytics.test.ts` and `"test:analytics": "vitest run tests/analytics.test.ts"` in `apps/api/package.json`; update the MCP tool inventory test in `apps/api/tests/mcp.test.ts` from `25` to `26` tools.
+- [x] Add `apps/api/src/routes/analytics.ts` (`GET /api/analytics/weekly` calling `weeklyAnalyticsHandler`) and mount it at `/api/analytics` in `apps/api/src/app.ts`.
+- [x] Register MCP tool `get_weekly_analytics` in `apps/api/src/mcp/server.ts` wrapping `weeklyAnalyticsHandler` with `WeeklyAnalyticsQuerySchema`.
+- [x] Add `apps/api/tests/analytics.test.ts` and `"test:analytics": "vitest run tests/analytics.test.ts"` in `apps/api/package.json`; update the MCP tool inventory test in `apps/api/tests/mcp.test.ts` from `25` to `26` tools.
   - Lock visibility isolation (hidden cards and hidden activity never leak into counts or drill-downs), archived completed cards included in week history, recurring multi-completions vs. one-off deduplication, person/tag filters, snoozed & future-`followUpAt` stale exclusions, and REST/MCP output parity.
 
 **Validation Gate 2:**
@@ -110,20 +110,20 @@ Give household humans and AI agents (such as Chief of Staff) a factory-line view
 
 **Changes:**
 
-- [ ] Add `fetchWeeklyAnalytics` to `apps/web/src/lib/api.ts` and invalidate `['analytics']` inside `invalidateCardsAndTags` in `apps/web/src/hooks/useFilteredCards.ts` so any card mutation refreshes Analytics automatically.
-- [ ] Add `apps/web/src/pages/AnalyticsPage.tsx` (supporting both full-page mobile view and `embedded` desktop dialog mode):
+- [x] Add `fetchWeeklyAnalytics` to `apps/web/src/lib/api.ts` and invalidate `['analytics']` inside `invalidateCardsAndTags` in `apps/web/src/hooks/useFilteredCards.ts` so any card mutation refreshes Analytics automatically.
+- [x] Add `apps/web/src/pages/AnalyticsPage.tsx` (supporting both full-page mobile view and `embedded` desktop dialog mode):
   - Header controls: Person selector (`Everyone`, `Me`, household members), Tag filter (`TagPicker` / tag dropdown), `Hide recurring` toggle, and clickable Week selector.
   - KPI summary cards: Selected Week Done (`N done · X one-off · Y recurring`), Net Backlog (`+ / -`), Active WIP (`To-Do` / `Doing` / `Blocked` + `Snoozed`), and Stale Card Count.
   - Lightweight accessible SVG/Tailwind 8-week chart showing stacked One-off + Recurring completions alongside Inflow (`created`), with clickable week bars to change `weekStart`.
   - WIP & Line Health strip (column counts, average age, oldest age, overdue & due-soon counts).
   - Stale / Stuck Cards Queue grouped/badged by reason (`Doing > 3d`, `Blocked (no follow-up)`, `Blocked > 5d`, `To-Do > 14d`) with click-to-open and inline **Snooze**, **Move**, and **Archive** (with Undo toast) buttons.
   - Selected-Week Completed Cards list with click-to-open and recurring occurrence badges.
-- [ ] Add `apps/web/src/components/AnalyticsDialog.tsx` (`max-w-4xl` modal matching `ScheduleDialog` / `SettingsDialog` Escape and board-scroll preservation).
-- [ ] Wire navigation into `apps/web/src/components/AppShell.tsx`, `apps/web/src/lib/shortcuts.ts` (`g y` -> `/analytics`), `apps/web/src/components/CommandPalette.tsx` (`"Go to Analytics"`), and `apps/web/src/components/ShortcutsHelpModal.tsx`:
+- [x] Add `apps/web/src/components/AnalyticsDialog.tsx` (`max-w-4xl` modal matching `ScheduleDialog` / `SettingsDialog` Escape and board-scroll preservation).
+- [x] Wire navigation into `apps/web/src/components/AppShell.tsx`, `apps/web/src/lib/shortcuts.ts` (`g y` -> `/analytics`), `apps/web/src/components/CommandPalette.tsx` (`"Go to Analytics"`), and `apps/web/src/components/ShortcutsHelpModal.tsx`:
   - Desktop Board header: `Analytics` button next to `Schedule`.
   - Mobile / List header: compact `BarChart3` icon button (`min-h-11 min-w-11`), leaving the 5 bottom tabs untouched.
   - Route `/analytics` opens `AnalyticsDialog` on desktop board and `AnalyticsPage` on mobile/list.
-- [ ] Add `apps/web/src/__tests__/analytics.test.tsx` testing chart/KPI rendering, `Hide recurring` toggle, week selection, person/tag filters, inline Snooze/Move/Archive triage + Undo toast, and desktop/mobile navigation.
+- [x] Add `apps/web/src/__tests__/analytics.test.tsx` testing chart/KPI rendering, `Hide recurring` toggle, week selection, person/tag filters, inline Snooze/Move/Archive triage + Undo toast, and desktop/mobile navigation.
 
 **Validation Gate 3:**
 
@@ -135,9 +135,9 @@ Give household humans and AI agents (such as Chief of Staff) a factory-line view
 
 **Changes:**
 
-- [ ] Update `docs/PRD.md` to document `GET /api/analytics/weekly`, MCP `get_weekly_analytics`, and the Analytics view.
-- [ ] Mark all phase checkboxes complete in `docs/features/weekly-analytics.md` and set **Status** to `Complete`.
-- [ ] Update the `weekly-analytics.md` entry in `docs/IMPLEMENTATION_PLAN.md` (and move it under `## Completed` -> `### Feature Plans` when finished).
+- [x] Update `docs/PRD.md` to document `GET /api/analytics/weekly`, MCP `get_weekly_analytics`, and the Analytics view.
+- [x] Mark all phase checkboxes complete in `docs/features/weekly-analytics.md` and set **Status** to `Complete`.
+- [x] Update the `weekly-analytics.md` entry in `docs/IMPLEMENTATION_PLAN.md` (and move it under `## Completed` -> `### Feature Plans` when finished).
 
 **Final Validation Gate:**
 
