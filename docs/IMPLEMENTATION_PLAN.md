@@ -17,6 +17,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
+| [`weekly-analytics.md`](features/weekly-analytics.md) | Draft | Weekly factory-line analytics view (`Analytics` dialog/page + `GET /api/analytics/weekly` + MCP `get_weekly_analytics`): 8-week Monday–Sunday throughput (one-off vs. recurring), inflow vs. outflow, WIP column age, completed-week drill-down, and stale/stuck card queue with inline triage. |
 
 ---
 
