@@ -70,9 +70,9 @@ describe('HouseholdNote schemas', () => {
   });
 
   it('rejects an empty visibility list and too many links', () => {
-    expect(
-      HouseholdNoteSchema.safeParse({ ...validNote, visibleToUserIds: [] }).success,
-    ).toBe(false);
+    expect(HouseholdNoteSchema.safeParse({ ...validNote, visibleToUserIds: [] }).success).toBe(
+      false,
+    );
     expect(
       HouseholdNoteSchema.safeParse({
         ...validNote,
