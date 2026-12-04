@@ -10,10 +10,11 @@ export interface TagVocabularyEntry {
   tag: string;
   openCount: number;
   totalCount: number;
+  noteCount?: number;
 }
 
 export type TagPickerOption =
-  | { kind: 'existing'; tag: string; openCount: number; totalCount: number }
+  | { kind: 'existing'; tag: string; openCount: number; totalCount: number; noteCount?: number }
   | { kind: 'create'; tag: string };
 
 export interface TagCommitResult {
@@ -188,6 +189,7 @@ export function buildTagPickerOptions(
     tag: normalizeTag(item.tag),
     openCount: item.openCount,
     totalCount: item.totalCount,
+    noteCount: item.noteCount,
   }));
   if (canCreateTag(vocabulary, selected, draft)) {
     const name = canonicalTagName(draft);
@@ -289,20 +291,48 @@ export function collectAvailableTags(cards: readonly { tags: readonly string[] }
   return Array.from(tags).sort((left, right) => left.localeCompare(right));
 }
 
+export function formatTagCountLabel(summary: {
+  openCount: number;
+  totalCount: number;
+  noteCount?: number;
+}): string {
+  const base = `${summary.openCount} open · ${summary.totalCount} total`;
+  return appendNoteCount(base, summary.noteCount);
+}
+
+export function formatTagOpenLabel(summary: { openCount: number; noteCount?: number }): string {
+  return appendNoteCount(`${summary.openCount} open`, summary.noteCount);
+}
+
+function appendNoteCount(base: string, noteCount: number | undefined): string {
+  if (noteCount === undefined || noteCount <= 0) {
+    return base;
+  }
+  const noun = noteCount === 1 ? 'note' : 'notes';
+  return `${base} · ${noteCount} ${noun}`;
+}
+
 export function describeTagRenameResult(
-  result: { fromTag: string; toTag: string | null; updatedCount: number },
+  result: { fromTag: string; toTag: string | null; updatedCount: number; notesUpdated?: number },
   destinationAlreadyExisted: boolean,
 ): string {
   const fromLabel = `#${result.fromTag}`;
-  if (result.updatedCount === 0) {
-    return `No visible cards used ${fromLabel}.`;
+  const notesUpdated = result.notesUpdated ?? 0;
+  if (result.updatedCount === 0 && notesUpdated === 0) {
+    return `No visible cards or notes used ${fromLabel}.`;
   }
-  const cardsLabel = result.updatedCount === 1 ? 'card' : 'cards';
+  const cardPart =
+    result.updatedCount === 0
+      ? null
+      : `${result.updatedCount} ${result.updatedCount === 1 ? 'card' : 'cards'}`;
+  const notePart =
+    notesUpdated === 0 ? null : `${notesUpdated} ${notesUpdated === 1 ? 'note' : 'notes'}`;
+  const target = [cardPart, notePart].filter((part) => part !== null).join(' and ');
   if (result.toTag === null) {
-    return `Removed ${fromLabel} from ${result.updatedCount} ${cardsLabel}.`;
+    return `Removed ${fromLabel} from ${target}.`;
   }
   if (destinationAlreadyExisted) {
-    return `Merged ${fromLabel} into #${result.toTag} on ${result.updatedCount} ${cardsLabel}.`;
+    return `Merged ${fromLabel} into #${result.toTag} on ${target}.`;
   }
-  return `Renamed ${fromLabel} to #${result.toTag} on ${result.updatedCount} ${cardsLabel}.`;
+  return `Renamed ${fromLabel} to #${result.toTag} on ${target}.`;
 }

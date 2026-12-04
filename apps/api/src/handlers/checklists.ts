@@ -28,7 +28,7 @@ import {
   assertCardVisible,
   nextMonotonicIso,
   parseStoredCard,
-  toPublicCard,
+  presentPublicCard,
   type HandlerDeps,
 } from './cards.js';
 
@@ -90,7 +90,7 @@ async function mutateCardInTransaction<TExtra>(
 ): Promise<CardMutationResult<TExtra>> {
   const cardRef = db.collection('cards').doc(cardId);
 
-  return db.runTransaction(async (tx: Transaction) => {
+  const raw = await db.runTransaction(async (tx: Transaction) => {
     const snap = await tx.get(cardRef);
     const existing = assertCardVisible(
       snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
@@ -133,10 +133,15 @@ async function mutateCardInTransaction<TExtra>(
     });
 
     return {
-      card: toPublicCard(validatedCard),
+      card: validatedCard,
       extra,
     };
   });
+
+  return {
+    card: await presentPublicCard(db, auth.ownerUserId, raw.card),
+    extra: raw.extra,
+  };
 }
 
 export async function createChecklistHandler(

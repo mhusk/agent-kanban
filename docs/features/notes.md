@@ -152,12 +152,12 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Add note handlers and `apps/api/src/routes/notes.ts`, mounted from `apps/api/src/app.ts`.
-- [ ] Enforce visibility 404s, archive default, idempotent create, `ifUpdatedAt` conflicts, search, export paging, and bidirectional link merge including hidden-id preservation.
-- [ ] Extend `listTagsHandler` and `renameTagHandler` for `noteCount` and note tag rewrites.
-- [ ] Add the `notes` composite index to `firebase/firestore.indexes.json`.
-- [ ] Add `apps/api/tests/notes.test.ts` and `"test:notes"` in `apps/api/package.json`. Cover a durable-fact round trip with fictional users (`Alex Rivera`, `Sam Rivera`): an agent creates an `index` note and a tagged note containing a public-place fact, links them to each other and to a visible card, a caller outside `visibleToUserIds` gets 404 and does not see the note id on the card, keyword search finds the fact, a later update corrects the body, and neither create nor update inserts an `events` document.
-- [ ] Settings and the tag picker show `noteCount` when it is greater than zero. `isTagSummary` in `apps/web/src/lib/api.ts` already allows extra JSON fields. Extend the displayed label and the empty-state sentence so tags can come from a card or a note. Card-only tags stay `open · total` with no note suffix.
+- [x] Add note handlers and `apps/api/src/routes/notes.ts`, mounted from `apps/api/src/app.ts`.
+- [x] Enforce visibility 404s, archive default, idempotent create, `ifUpdatedAt` conflicts, search, export paging, and bidirectional link merge including hidden-id preservation.
+- [x] Extend `listTagsHandler` and `renameTagHandler` for `noteCount` and note tag rewrites.
+- [x] Add the `notes` composite index to `firebase/firestore.indexes.json`.
+- [x] Add `apps/api/tests/notes.test.ts` and `"test:notes"` in `apps/api/package.json`. Cover a durable-fact round trip with fictional users (`Alex Rivera`, `Sam Rivera`): an agent creates an `index` note and a tagged note containing a public-place fact, links them to each other and to a visible card, a caller outside `visibleToUserIds` gets 404 and does not see the note id on the card, keyword search finds the fact, a later update corrects the body, and neither create nor update inserts an `events` document.
+- [x] Settings and the tag picker show `noteCount` when it is greater than zero. `isTagSummary` in `apps/web/src/lib/api.ts` already allows extra JSON fields. Extend the displayed label and the empty-state sentence so tags can come from a card or a note. Card-only tags stay `open · total` with no note suffix.
 
 **Validation Gate 2:**
 
