@@ -135,15 +135,15 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
 
 v1.1 REST routes and the MCP tools that call the same handlers:
 
-| REST                            | MCP                    | What it does                                                                                                                                    |
-| :------------------------------ | :--------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/tags`                 | `list_tags`            | Visibility-scoped tags, sorted by open-card count, then total count. Also returned on `GET /api/workspace/snapshot`.                            |
-| `GET /api/users`                | `list_users`           | Household members (`{ id, handle, displayName }`) for resolving `@handle` assignments and awareness.                                            |
-| `POST /api/tags/rename`         | —                      | Rename, merge, or delete a tag on visible cards. The Settings Tag Manager calls this route.                                                     |
-| `GET /api/cards/recurring`      | `list_recurring_cards` | Non-archived recurring cards, currently deferred non-recurring cards, and blocked cards with `followUpAt`. Optional `horizonDays` (default 60). |
+| REST                            | MCP                    | What it does                                                                                                                                                                                                                          |
+| :------------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/tags`                 | `list_tags`            | Visibility-scoped tags, sorted by open-card count, then total count. Also returned on `GET /api/workspace/snapshot`.                                                                                                                  |
+| `GET /api/users`                | `list_users`           | Household members (`{ id, handle, displayName }`) for resolving `@handle` assignments and awareness.                                                                                                                                  |
+| `POST /api/tags/rename`         | —                      | Rename, merge, or delete a tag on visible cards. The Settings Tag Manager calls this route.                                                                                                                                           |
+| `GET /api/cards/recurring`      | `list_recurring_cards` | Non-archived recurring cards, currently deferred non-recurring cards, and blocked cards with `followUpAt`. Optional `horizonDays` (default 60).                                                                                       |
 | `GET /api/analytics/weekly`     | `get_weekly_analytics` | Monday–Sunday throughput, inflow versus outflow, WIP age, completed cards for the selected week, and stale cards. Optional `weeks` (1–26, default 8), `weekStart`, `assignedTo` (`me` or a user id), `tag`, and stale-day thresholds. |
-| `POST /api/cards/:id/rescore`   | `request_card_rescore` | Clear score and reason. Human callers emit `card.rescore_requested`.                                                                            |
-| `POST /api/cards/bulk/complete` | `bulk_complete_cards`  | Complete many cards. Recurring cards reset in place and auto-defer.                                                                             |
+| `POST /api/cards/:id/rescore`   | `request_card_rescore` | Clear score and reason. Human callers emit `card.rescore_requested`.                                                                                                                                                                  |
+| `POST /api/cards/bulk/complete` | `bulk_complete_cards`  | Complete many cards. Recurring cards reset in place and auto-defer.                                                                                                                                                                   |
 
 ### 2. Custom Agents via REST API Key
 
@@ -191,35 +191,35 @@ Agent writes still do not emit these events. Event and webhook `card` payloads i
 
 Shortcuts are ignored while typing in a field, except `Cmd+K` / `Ctrl+K`. `b`, `←` / `→`, and `[` / `]` act on the desktop board (`>= 1024px`). On the board, `j` / `k` move inside the current column. `h` is still snooze and `l` is still tags.
 
-| Keys                                 | Action                                        |
-| :----------------------------------- | :-------------------------------------------- |
-| `j` or `↓`                           | Next card                                     |
-| `k` or `↑`                           | Previous card                                 |
-| `←` / `→`                            | Previous / next column                        |
-| `[` or `Shift+←`                     | Move card left                                |
-| `]` or `Shift+→`                     | Move card right                               |
-| `b`                                  | Board or Mobile                               |
-| `Enter` or `o`                       | Open card                                     |
+| Keys                                       | Action                                                   |
+| :----------------------------------------- | :------------------------------------------------------- |
+| `j` or `↓`                                 | Next card                                                |
+| `k` or `↑`                                 | Previous card                                            |
+| `←` / `→`                                  | Previous / next column                                   |
+| `[` or `Shift+←`                           | Move card left                                           |
+| `]` or `Shift+→`                           | Move card right                                          |
+| `b`                                        | Board or Mobile                                          |
+| `Enter` or `o`                             | Open card                                                |
 | `g` then `t` / `a` / `r` / `y` / `d` / `s` | Go to To-Do, Active, Schedule, Analytics, Done, Settings |
-| `/`                                  | Search cards                                  |
-| `n`                                  | New card                                      |
-| `Cmd/Ctrl+Enter`                     | Submit new card                               |
-| `Cmd/Ctrl+K`                         | Command palette                               |
-| `Esc`                                | Close, then clear selection, then clear focus |
-| `?`                                  | Shortcuts help                                |
-| `f`                                  | Filter the desktop board                      |
-| `x`                                  | Clear desktop board filters                   |
-| `Shift+X`                            | Toggle selection                              |
-| `c`                                  | Archive or unarchive                          |
-| `Space`                              | Assign to me                                  |
-| `p`                                  | Pin or unpin                                  |
-| `r`                                  | Request rescore                               |
-| `v` or `Shift+Enter`                 | Complete                                      |
-| `s`                                  | Status                                        |
-| `m`                                  | Members                                       |
-| `l`                                  | Tags                                          |
-| `d`                                  | Due date                                      |
-| `h`                                  | Snooze                                        |
+| `/`                                        | Search cards                                             |
+| `n`                                        | New card                                                 |
+| `Cmd/Ctrl+Enter`                           | Submit new card                                          |
+| `Cmd/Ctrl+K`                               | Command palette                                          |
+| `Esc`                                      | Close, then clear selection, then clear focus            |
+| `?`                                        | Shortcuts help                                           |
+| `f`                                        | Filter the desktop board                                 |
+| `x`                                        | Clear desktop board filters                              |
+| `Shift+X`                                  | Toggle selection                                         |
+| `c`                                        | Archive or unarchive                                     |
+| `Space`                                    | Assign to me                                             |
+| `p`                                        | Pin or unpin                                             |
+| `r`                                        | Request rescore                                          |
+| `v` or `Shift+Enter`                       | Complete                                                 |
+| `s`                                        | Status                                                   |
+| `m`                                        | Members                                                  |
+| `l`                                        | Tags                                                     |
+| `d`                                        | Due date                                                 |
+| `h`                                        | Snooze                                                   |
 
 ---
 
