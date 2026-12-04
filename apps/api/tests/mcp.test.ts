@@ -10,6 +10,7 @@ import {
   type Card,
 } from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
+import { DEFAULT_MCP_MAX_RESPONSE_BYTES } from '../src/mcp/server.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
 const REGION = 'us-central1';
@@ -132,7 +133,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(deleteRes.status).toBe(405);
   });
 
-  it('authenticates via JWT (OAuth path) and API key, lists 26 tools, enforces visibility, and stamps actorType: agent', async () => {
+  it('authenticates via JWT (OAuth path) and API key, lists 33 tools, enforces visibility, and stamps actorType: agent', async () => {
     // 1. JWT path (Alex)
     const alexClient = await connectMcpClient(alexToken);
     expect(alexClient.getServerVersion()?.version).toBe(SHARED_VERSION);
@@ -151,7 +152,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
     const toolsList = await alexClient.listTools();
     const toolNames = toolsList.tools.map((t) => t.name);
-    expect(toolNames).toHaveLength(26);
+    expect(toolNames).toHaveLength(33);
     for (const expected of [
       'list_cards',
       'list_recurring_cards',
@@ -179,6 +180,13 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       'list_events',
       'manage_subscriptions',
       'get_weekly_analytics',
+      'list_notes',
+      'get_note',
+      'search_notes',
+      'create_note',
+      'update_note',
+      'archive_note',
+      'export_notes',
     ]) {
       expect(toolNames).toContain(expected);
     }
@@ -960,5 +968,55 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     );
 
     await samClient.close();
+  });
+
+  it('writes notes through MCP without events and keeps search_notes inside the response budget', async () => {
+    const client = await connectMcpClient(alexToken, { 'X-Agent-Name': 'Household Notes Bot' });
+    const eventsBefore = (await db.collection('events').get()).size;
+
+    const created = await client.callTool({
+      name: 'create_note',
+      arguments: {
+        title: 'Northwind Zoo',
+        body: 'The butterfly house at Northwind Zoo opens at noon.',
+        tags: ['index'],
+        agentName: 'Household Notes Bot',
+      },
+    });
+    expect((created as { isError?: boolean }).isError).not.toBe(true);
+    const createdNote = parseToolText<{
+      id: string;
+      note: { createdBy: { actorType: string; agentName: string | null } };
+    }>(created);
+    expect(createdNote.note.createdBy.actorType).toBe('agent');
+    expect(createdNote.note.createdBy.agentName).toBe('Household Notes Bot');
+
+    const updated = await client.callTool({
+      name: 'update_note',
+      arguments: {
+        noteId: createdNote.id,
+        body: 'The butterfly house at Northwind Zoo opens at one.',
+      },
+    });
+    expect((updated as { isError?: boolean }).isError).not.toBe(true);
+    expect((await db.collection('events').get()).size).toBe(eventsBefore);
+
+    const searched = await client.callTool({
+      name: 'search_notes',
+      arguments: { q: 'northwind' },
+    });
+    const searchedRaw = searched as { content: Array<{ text?: string }>; isError?: boolean };
+    expect(searchedRaw.isError).not.toBe(true);
+    const searchedText = searchedRaw.content[0]?.text ?? '';
+    expect(Buffer.byteLength(searchedText, 'utf8')).toBeLessThanOrEqual(
+      DEFAULT_MCP_MAX_RESPONSE_BYTES,
+    );
+    const hits = JSON.parse(searchedText) as {
+      notes: Array<{ id: string; excerpt: string }>;
+    };
+    const hit = hits.notes.find((note) => note.id === createdNote.id);
+    expect(hit?.excerpt.toLowerCase()).toContain('northwind');
+
+    await client.close();
   });
 });

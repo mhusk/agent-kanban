@@ -170,8 +170,8 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Register the seven tools in `apps/api/src/mcp/server.ts` against the same handlers. Descriptions cover the index tag, `q` / `query`, compact paging, and `agentName`.
-- [ ] Update the tool-count assertion and the expected-name list in `apps/api/tests/mcp.test.ts`. Add an MCP case that a note write by an agent creates no event and that `search_notes` stays inside the response budget.
+- [x] Register the seven tools in `apps/api/src/mcp/server.ts` against the same handlers. Descriptions cover the index tag, `q` / `query`, compact paging, and `agentName`.
+- [x] Update the tool-count assertion and the expected-name list in `apps/api/tests/mcp.test.ts`. Add an MCP case that a note write by an agent creates no event and that `search_notes` stays inside the response budget.
 
 **Validation Gate 3:**
 
