@@ -46,12 +46,14 @@ export interface PopoverControls {
   quickAddOpen: boolean;
   cheatsheetOpen: boolean;
   scheduleOpen: boolean;
+  analyticsOpen: boolean;
   settingsOpen: boolean;
   paletteOpen: boolean;
   quickEditOpen: boolean;
   closeQuickAdd: () => void;
   closeCheatsheet: () => void;
   closeSchedule: () => void;
+  closeAnalytics: () => void;
   closeSettings: () => void;
   closePalette: () => void;
   closeQuickEdit: () => void;
@@ -100,12 +102,14 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
     quickAddOpen: false,
     cheatsheetOpen: false,
     scheduleOpen: false,
+    analyticsOpen: false,
     settingsOpen: false,
     paletteOpen: false,
     quickEditOpen: false,
     closeQuickAdd: () => undefined,
     closeCheatsheet: () => undefined,
     closeSchedule: () => undefined,
+    closeAnalytics: () => undefined,
     closeSettings: () => undefined,
     closePalette: () => undefined,
     closeQuickEdit: () => undefined,
@@ -237,6 +241,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
               controls.quickAddOpen ||
               controls.cheatsheetOpen ||
               controls.scheduleOpen ||
+              controls.analyticsOpen ||
               controls.settingsOpen ||
               controls.paletteOpen ||
               controls.quickEditOpen ||
@@ -253,6 +258,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
               if (controls.quickAddOpen) controls.closeQuickAdd();
               if (controls.cheatsheetOpen) controls.closeCheatsheet();
               if (controls.scheduleOpen) controls.closeSchedule();
+              if (controls.analyticsOpen) controls.closeAnalytics();
               if (controls.settingsOpen) controls.closeSettings();
               if (controls.paletteOpen) controls.closePalette();
               if (controls.quickEditOpen) controls.closeQuickEdit();

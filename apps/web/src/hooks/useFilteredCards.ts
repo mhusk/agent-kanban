@@ -9,6 +9,7 @@ export function invalidateCardsAndTags(queryClient: QueryClient): Promise<void> 
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: ['cards'] }),
     queryClient.invalidateQueries({ queryKey: ['schedule'] }),
+    queryClient.invalidateQueries({ queryKey: ['analytics'] }),
     queryClient.invalidateQueries({ queryKey: TAGS_QUERY_KEY }),
   ]).then(() => undefined);
 }

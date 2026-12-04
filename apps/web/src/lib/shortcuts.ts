@@ -11,6 +11,7 @@ export const NAV_CHORD_ROUTES = {
   t: '/',
   a: '/active',
   r: '/schedule',
+  y: '/analytics',
   d: '/done',
   s: '/settings',
 } as const;
@@ -93,6 +94,7 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'go-todo', keys: 'g then t', label: 'Go to To-Do', group: 'Navigation' },
   { id: 'go-active', keys: 'g then a', label: 'Go to Active', group: 'Navigation' },
   { id: 'go-schedule', keys: 'g then r', label: 'Go to Schedule', group: 'Navigation' },
+  { id: 'go-analytics', keys: 'g then y', label: 'Go to Analytics', group: 'Navigation' },
   { id: 'go-done', keys: 'g then d', label: 'Go to Done', group: 'Navigation' },
   { id: 'go-settings', keys: 'g then s', label: 'Go to Settings', group: 'Navigation' },
   { id: 'search', keys: '/', label: 'Search cards', group: 'Navigation' },

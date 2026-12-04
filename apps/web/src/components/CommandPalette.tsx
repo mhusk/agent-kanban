@@ -28,6 +28,7 @@ const NAV_COMMANDS: readonly { id: string; label: string; path: string }[] = [
   { id: 'goto-todo', label: 'Go to To-Do', path: '/' },
   { id: 'goto-active', label: 'Go to Active', path: '/active' },
   { id: 'goto-schedule', label: 'Go to Schedule', path: '/schedule' },
+  { id: 'goto-analytics', label: 'Go to Analytics', path: '/analytics' },
   { id: 'goto-done', label: 'Go to Done', path: '/done' },
   { id: 'goto-settings', label: 'Go to Settings', path: '/settings' },
 ];

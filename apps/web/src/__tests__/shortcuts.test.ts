@@ -209,6 +209,10 @@ describe('decideShortcut', () => {
     expect(started.decision).toEqual({ type: 'start-chord' });
     expect(started.chord?.startedAt).toBe(now);
 
+    expect(decideShortcut(key({ key: 'y' }), started.chord, now + 100).decision).toEqual({
+      type: 'navigate',
+      path: '/analytics',
+    });
     expect(decideShortcut(key({ key: 'r' }), started.chord, now + 100).decision).toEqual({
       type: 'navigate',
       path: '/schedule',
