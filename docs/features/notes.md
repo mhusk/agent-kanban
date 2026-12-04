@@ -137,10 +137,10 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Add `packages/shared/src/schemas/note.ts` (`HouseholdNote`, public and compact schemas, create/update/list/search/archive/export inputs) and export it from `packages/shared/src/index.ts`.
-- [ ] Add `linkedNoteIds` to `CardSchema` and to the card create/update inputs that must accept it.
-- [ ] Add `buildNoteSearchTokens` and a match excerpt helper next to the card tokenizer, with unit tests for accent folding, the 500-token cap, title-before-body priority, and excerpts.
-- [ ] Fix `Card` object literals that fail typecheck once `linkedNoteIds` is required on the output type. Parsed documents with the field missing still validate via `.default([])`.
+- [x] Add `packages/shared/src/schemas/note.ts` (`HouseholdNote`, public and compact schemas, create/update/list/search/archive/export inputs) and export it from `packages/shared/src/index.ts`.
+- [x] Add `linkedNoteIds` to `CardSchema` and to the card create/update inputs that must accept it.
+- [x] Add `buildNoteSearchTokens` and a match excerpt helper next to the card tokenizer, with unit tests for accent folding, the 500-token cap, title-before-body priority, and excerpts.
+- [x] Fix `Card` object literals that fail typecheck once `linkedNoteIds` is required on the output type. Parsed documents with the field missing still validate via `.default([])`.
 
 **Validation Gate 1:**
 
