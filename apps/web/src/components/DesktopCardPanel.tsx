@@ -683,9 +683,9 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
             <Chip
               tone={due.isOverdue ? 'danger' : 'neutral'}
               label={due.isFirm ? `${due.label} · Firm` : due.label}
-              pressed={addon === 'dates'}
+              pressed={addon === 'schedule'}
               editorLabel="Edit due date"
-              onClick={() => toggleAddon('dates')}
+              onClick={() => toggleAddon('schedule')}
             />
           ) : null}
           {assigned.map((name) => (
@@ -719,25 +719,25 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
           {card.waitingOn ? (
             <Chip
               label={`Waiting on ${card.waitingOn}`}
-              pressed={addon === 'dates'}
+              pressed={addon === 'schedule'}
               editorLabel="Edit waiting on"
-              onClick={() => toggleAddon('dates')}
+              onClick={() => toggleAddon('schedule')}
             />
           ) : null}
           {card.checkBackAt ? (
             <Chip
               label={`Check back ${formatScheduleInstant(card.checkBackAt, timeZone)}`}
-              pressed={addon === 'dates'}
+              pressed={addon === 'schedule'}
               editorLabel="Edit check back"
-              onClick={() => toggleAddon('dates')}
+              onClick={() => toggleAddon('schedule')}
             />
           ) : null}
           {cadence ? (
             <Chip
               label={cadence}
-              pressed={addon === 'repeat'}
+              pressed={addon === 'schedule'}
               editorLabel="Edit repeat"
-              onClick={() => toggleAddon('repeat')}
+              onClick={() => toggleAddon('schedule')}
             />
           ) : null}
           {card.followUpAt ? (
@@ -752,9 +752,9 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
           {snoozed ? (
             <Chip
               label={snoozed}
-              pressed={addon === 'snooze'}
+              pressed={addon === 'schedule'}
               editorLabel="Edit snooze"
-              onClick={() => toggleAddon('snooze')}
+              onClick={() => toggleAddon('schedule')}
             />
           ) : null}
           {card.links.length + attachments.length > 0 ? (

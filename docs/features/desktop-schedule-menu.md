@@ -1,7 +1,7 @@
 # Implementation Plan: Desktop Schedule menu
 
 - **Date:** 2026-12-05
-- **Status:** Draft
+- **Status:** Complete
 - **Scope:** The add-on column of the desktop board card panel (`PanelAddOns` and the meta chips in `DesktopCardPanel`). No API, schema, or phone-page change. Building waits until asked. This plan does not check off a milestone step.
 
 ## Goal
@@ -23,12 +23,12 @@ The desktop card side menu lists Dates, Repeat, and Snooze as three buttons. Tho
 
 **Changes:**
 
-- [ ] In `apps/web/src/components/PanelAddOns.tsx`, replace the `dates`, `repeat`, and `snooze` members of `CardAddon` with `schedule`.
-- [ ] Render one side button, Schedule, in the Dates position. Remove the Repeat and Snooze buttons. Follow-up, Members, Tags, Checklist, Attachment, and Actions stay.
-- [ ] The Schedule popover title is Schedule. Inside it, stack the existing `DatesPanel`, `RepeatForm`, and `SnoozeForm` under section headings Due, Repeat, and Snooze. Keep each form's field labels and save behavior. Drop the Repeat form's extra visible "Repeat" caption so it does not repeat the section heading; the select keeps `aria-label="Repeat"`.
-- [ ] Give the popover `max-h-[min(32rem,70vh)] overflow-y-auto` so Due, Repeat, and Snooze stay reachable on a short window. Width stays `w-72`.
-- [ ] In `apps/web/src/components/DesktopCardPanel.tsx`, the due, waiting-on, check-back, cadence, and snooze chips set the open add-on to `schedule` and show pressed while that popover is open. Chip names stay "Edit due date", "Edit waiting on", "Edit check back", "Edit repeat", and "Edit snooze".
-- [ ] Add `apps/web/src/__tests__/scheduleMenu.test.tsx` (`@vitest-environment happy-dom`). Render `PanelAddOns` for a To-Do card and a Blocked card.
+- [x] In `apps/web/src/components/PanelAddOns.tsx`, replace the `dates`, `repeat`, and `snooze` members of `CardAddon` with `schedule`.
+- [x] Render one side button, Schedule, in the Dates position. Remove the Repeat and Snooze buttons. Follow-up, Members, Tags, Checklist, Attachment, and Actions stay.
+- [x] The Schedule popover title is Schedule. Inside it, stack the existing `DatesPanel`, `RepeatForm`, and `SnoozeForm` under section headings Due, Repeat, and Snooze. Keep each form's field labels and save behavior. Drop the Repeat form's extra visible "Repeat" caption so it does not repeat the section heading; the select keeps `aria-label="Repeat"`.
+- [x] Give the popover `max-h-[min(32rem,70vh)] overflow-y-auto` so Due, Repeat, and Snooze stay reachable on a short window. Width stays `w-72`.
+- [x] In `apps/web/src/components/DesktopCardPanel.tsx`, the due, waiting-on, check-back, cadence, and snooze chips set the open add-on to `schedule` and show pressed while that popover is open. Chip names stay "Edit due date", "Edit waiting on", "Edit check back", "Edit repeat", and "Edit snooze".
+- [x] Add `apps/web/src/__tests__/scheduleMenu.test.tsx` (`@vitest-environment happy-dom`). Render `PanelAddOns` for a To-Do card and a Blocked card.
   - The Add to card nav has one button named Schedule.
   - It has no button named Dates, Repeat, or Snooze.
   - Opening Schedule shows the due-date field, the repeat select, and the snooze-until field in one region named Schedule.
@@ -46,10 +46,10 @@ The desktop card side menu lists Dates, Repeat, and Snooze as three buttons. Tho
 
 **Changes:**
 
-- [ ] In the desktop-board bullet of `docs/PRD.md`, name the panel's Schedule add-on: due date, waiting on, check back, repeat, and snooze live in that one control, and Follow-up stays separate on blocked cards.
-- [ ] Add the same sentence to the Desktop board bullet in `README.md`.
-- [ ] At the top of `docs/features/completed/desktop-card-panel.md`, add a one-line note that Dates, Repeat, and Snooze were later combined in [`desktop-schedule-menu.md`](../desktop-schedule-menu.md). Leave the rest of that completed plan as the record of how the panel was first built.
-- [ ] Mark the checkboxes in this file and set **Status** to `Complete`. Set this row in `docs/IMPLEMENTATION_PLAN.md` to Complete and move the summary into Completed feature plans.
+- [x] In the desktop-board bullet of `docs/PRD.md`, name the panel's Schedule add-on: due date, waiting on, check back, repeat, and snooze live in that one control, and Follow-up stays separate on blocked cards.
+- [x] Add the same sentence to the Desktop board bullet in `README.md`.
+- [x] At the top of `docs/features/completed/desktop-card-panel.md`, add a one-line note that Dates, Repeat, and Snooze were later combined in [`desktop-schedule-menu.md`](../desktop-schedule-menu.md). Leave the rest of that completed plan as the record of how the panel was first built.
+- [x] Mark the checkboxes in this file and set **Status** to `Complete`. Set this row in `docs/IMPLEMENTATION_PLAN.md` to Complete and move the summary into Completed feature plans.
 
 **Final Validation Gate:**
 

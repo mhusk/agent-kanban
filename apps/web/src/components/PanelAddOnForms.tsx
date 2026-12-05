@@ -360,9 +360,6 @@ export function RepeatForm({
   return (
     <div className="space-y-2">
       {cadence ? <p className="text-xs text-slate-600">{cadence}</p> : null}
-      <label htmlFor="panel-repeat" className="block text-xs font-semibold text-slate-700">
-        Repeat
-      </label>
       <select
         id="panel-repeat"
         aria-label="Repeat"
