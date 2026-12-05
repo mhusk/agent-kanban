@@ -1,0 +1,3 @@
+{
+  "install": "pnpm install --frozen-lockfile && (command -v firebase >/dev/null 2>&1 || npm install -g firebase-tools) && firebase setup:emulators:firestore && firebase setup:emulators:storage && pnpm exec playwright install chromium && pnpm build"
+}
