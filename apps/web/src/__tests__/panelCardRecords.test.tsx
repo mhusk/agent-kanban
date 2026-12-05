@@ -5,6 +5,11 @@ import type { Attachment, Checklist, LinkAttachment } from '@agent-kanban/shared
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.js';
+import {
+  type EditableLinkedNote,
+  type SaveLinkedNoteInput,
+} from '../components/LinkedNotesList.js';
 import { PanelCardRecords } from '../components/PanelCardRecords.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,10 +49,19 @@ afterEach(() => {
   container = null;
 });
 
+const parkNote: EditableLinkedNote = {
+  id: 'note-park',
+  title: 'Park hours',
+  body: 'The city park opens at 9.',
+  updatedAt: '2026-06-01T15:04:05.000Z',
+};
+
 function renderRecords(input: {
   links?: readonly LinkAttachment[];
   attachments?: readonly Attachment[];
   checklists?: readonly Checklist[];
+  notes?: readonly EditableLinkedNote[];
+  onSaveNote?: (input: SaveLinkedNoteInput) => Promise<void>;
 }) {
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -58,6 +72,8 @@ function renderRecords(input: {
         links={input.links ?? []}
         attachments={input.attachments ?? []}
         checklists={input.checklists ?? []}
+        notes={input.notes}
+        onSaveNote={input.onSaveNote}
         itemDrafts={{}}
         pendingItemChecks={{}}
         onToggleItem={() => undefined}
@@ -71,12 +87,30 @@ function renderRecords(input: {
   return container;
 }
 
+function notesList(view: ParentNode): HTMLElement | null {
+  const list = view.querySelector('[aria-label="Notes"]');
+  return list instanceof HTMLElement ? list : null;
+}
+
+function setControlValue(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype =
+    element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+  act(() => {
+    setter?.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 describe('desktop panel card records', () => {
   it('omits checklist, link, and attachment sections when the card has none', () => {
     const view = renderRecords({});
     expect(view.querySelector('#panel-checklists-heading')).toBeNull();
     expect(view.querySelector('a')).toBeNull();
     expect(view.textContent).toBe('');
+    expect(notesList(view)?.childElementCount).toBe(0);
   });
 
   it('shows a checklist and still omits empty link and attachment sections', () => {
@@ -92,6 +126,7 @@ describe('desktop panel card records', () => {
     expect(view.textContent).not.toMatch(/Dec\s+\d/);
     expect(view.querySelector('a')).toBeNull();
     expect(view.textContent).not.toContain('invoice.pdf');
+    expect(notesList(view)?.childElementCount).toBe(0);
   });
 
   it('shows an item due date and reports changes and clears', () => {
@@ -158,5 +193,118 @@ describe('desktop panel card records', () => {
     expect(view.querySelector('#panel-checklists-heading')).toBeNull();
     expect(view.querySelector('a')?.textContent).toContain('Filter specs');
     expect(view.textContent).toContain('invoice.pdf');
+    expect(notesList(view)?.childElementCount).toBe(0);
+  });
+
+  it('lists linked note titles and saves title and body through the note update callback', async () => {
+    const saves: SaveLinkedNoteInput[] = [];
+    const view = renderRecords({
+      links: [link],
+      attachments: [attachment],
+      notes: [parkNote],
+      onSaveNote: (input) => {
+        saves.push(input);
+        return Promise.resolve();
+      },
+    });
+
+    expect(view.querySelector('a')?.textContent).toContain('Filter specs');
+    expect(view.textContent).toContain('invoice.pdf');
+    const open = Array.from(view.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Park hours'),
+    );
+    expect(open?.textContent).toContain('Park hours');
+    act(() => {
+      open?.click();
+    });
+
+    const title = view.querySelector<HTMLInputElement>('input[aria-label="Note title"]');
+    const body = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note body"]');
+    expect(title?.value).toBe('Park hours');
+    expect(body?.value).toBe('The city park opens at 9.');
+    if (!title || !body) {
+      throw new Error('Note editor did not open');
+    }
+    setControlValue(title, '  Park hours revised  ');
+    setControlValue(body, 'Opens at 8 on weekends.');
+
+    const save = Array.from(view.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Save',
+    );
+    await act(async () => {
+      save?.click();
+    });
+
+    expect(saves).toEqual([
+      {
+        id: 'note-park',
+        title: 'Park hours revised',
+        body: 'Opens at 8 on weekends.',
+        ifUpdatedAt: '2026-06-01T15:04:05.000Z',
+      },
+    ]);
+    expect(view.querySelector('textarea')).toBeNull();
+    expect(view.textContent).toContain('Park hours');
+  });
+
+  it('cancels a note edit without saving', () => {
+    const saves: SaveLinkedNoteInput[] = [];
+    const view = renderRecords({
+      notes: [parkNote],
+      onSaveNote: (input) => {
+        saves.push(input);
+        return Promise.resolve();
+      },
+    });
+    const open = Array.from(view.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Park hours'),
+    );
+    act(() => {
+      open?.click();
+    });
+    const title = view.querySelector<HTMLInputElement>('input[aria-label="Note title"]');
+    if (!title) {
+      throw new Error('Note editor did not open');
+    }
+    setControlValue(title, 'Discarded title');
+    const cancel = Array.from(view.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Cancel',
+    );
+    act(() => {
+      cancel?.click();
+    });
+
+    expect(saves).toEqual([]);
+    expect(view.querySelector('textarea')).toBeNull();
+    expect(view.textContent).toContain('Park hours');
+    expect(view.textContent).not.toContain('Discarded title');
+  });
+
+  it('keeps the note editor open when the update fails', async () => {
+    const view = renderRecords({
+      notes: [parkNote],
+      onSaveNote: () =>
+        Promise.reject(new ApiError(409, 'CONFLICT', 'Note was modified concurrently')),
+    });
+    act(() => {
+      Array.from(view.querySelectorAll('button'))
+        .find((button) => button.textContent?.includes('Park hours'))
+        ?.click();
+    });
+    const body = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note body"]');
+    if (!body) {
+      throw new Error('Note editor did not open');
+    }
+    setControlValue(body, 'Corrected hours.');
+    await act(async () => {
+      Array.from(view.querySelectorAll('button'))
+        .find((button) => button.textContent === 'Save')
+        ?.click();
+    });
+
+    expect(view.querySelector('[role="alert"]')?.textContent).toBe(
+      'Note was modified concurrently',
+    );
+    expect(view.querySelector('textarea')).not.toBeNull();
   });
 });
