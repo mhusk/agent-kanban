@@ -3,6 +3,11 @@ import { FileText } from 'lucide-react';
 import { cardLinkKind } from '../lib/cardLink.js';
 import { CardLinkMark, cardLinkKindLabel } from './CardLinkMark.js';
 import { ChecklistItemDue } from './ChecklistItemDue.js';
+import {
+  LinkedNotesList,
+  type EditableLinkedNote,
+  type SaveLinkedNoteInput,
+} from './LinkedNotesList.js';
 
 export function PanelCardRecords({
   links,
@@ -15,6 +20,10 @@ export function PanelCardRecords({
   onDeleteItem,
   onDraftChange,
   onAddItem,
+  notes = [],
+  notesPending = false,
+  notesLoadError = false,
+  onSaveNote = async () => undefined,
 }: {
   links: readonly LinkAttachment[];
   attachments: readonly Attachment[];
@@ -26,6 +35,10 @@ export function PanelCardRecords({
   onDeleteItem: (input: { checklistId: string; itemId: string }) => void;
   onDraftChange: (checklistId: string, value: string) => void;
   onAddItem: (checklistId: string, text: string) => void;
+  notes?: readonly EditableLinkedNote[];
+  notesPending?: boolean;
+  notesLoadError?: boolean;
+  onSaveNote?: (input: SaveLinkedNoteInput) => Promise<void>;
 }) {
   return (
     <>
@@ -60,6 +73,12 @@ export function PanelCardRecords({
           ))}
         </ul>
       ) : null}
+      <LinkedNotesList
+        notes={notes}
+        pending={notesPending}
+        loadError={notesLoadError}
+        onSaveNote={onSaveNote}
+      />
       {checklists.length > 0 ? (
         <section aria-labelledby="panel-checklists-heading" className="mt-4 space-y-3">
           <h2 id="panel-checklists-heading" className="text-xs font-semibold text-slate-500">
