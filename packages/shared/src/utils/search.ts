@@ -1,6 +1,7 @@
 export const MIN_SEARCH_TOKEN_LENGTH = 2;
 export const MAX_SEARCH_PREFIX_LENGTH = 20;
 export const MAX_SEARCH_TOKENS = 500;
+export const NOTE_EXCERPT_MAX_LENGTH = 200;
 
 export interface SearchableChecklist {
   title: string;
@@ -101,8 +102,83 @@ export function buildSearchTokens(content: SearchableCardContent): string[] {
   return Array.from(tokens);
 }
 
+export interface SearchableNoteContent {
+  title: string;
+  body?: string | null;
+}
+
 /**
- * Returns true if every normalized query token exists in the card's searchTokens.
+ * Builds note search tokens with the card rules: title words first, then body,
+ * then prefixes, capped at MAX_SEARCH_TOKENS.
+ */
+export function buildNoteSearchTokens(content: SearchableNoteContent): string[] {
+  return buildSearchTokens({
+    title: content.title,
+    description: content.body ?? '',
+  });
+}
+
+function foldForSearch(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Returns a single-line excerpt of at most `maxLength` characters.
+ * An empty query uses the start of the body. Otherwise the excerpt is centered
+ * on the earliest query token. Accent-folded text is used when folding changes
+ * the string length, so the slice stays aligned with the match.
+ */
+export function buildNoteSearchExcerpt(
+  body: string,
+  query: string,
+  maxLength: number = NOTE_EXCERPT_MAX_LENGTH,
+): string {
+  if (maxLength <= 0) {
+    return '';
+  }
+
+  const collapsed = body.replace(/\s+/g, ' ').trim();
+  if (collapsed.length === 0) {
+    return '';
+  }
+
+  const folded = foldForSearch(collapsed);
+  const source = folded.length === collapsed.length ? collapsed : folded;
+  const tokens = tokenizeQuery(query);
+
+  let matchAt = -1;
+  let matchLength = 0;
+  for (const token of tokens) {
+    const index = folded.indexOf(token);
+    if (index !== -1 && (matchAt === -1 || index < matchAt)) {
+      matchAt = index;
+      matchLength = token.length;
+    }
+  }
+
+  if (matchAt === -1) {
+    return source.slice(0, maxLength);
+  }
+
+  const idealStart = Math.max(0, matchAt - Math.floor((maxLength - matchLength) / 2));
+  let start = idealStart;
+  if (start > 0) {
+    const space = source.lastIndexOf(' ', start);
+    if (space !== -1 && start - space < 24) {
+      start = space + 1;
+    }
+  }
+
+  const prefix = start > 0 ? '…' : '';
+  const budget = maxLength - prefix.length;
+  return `${prefix}${source.slice(start, start + budget).trim()}`.slice(0, maxLength);
+}
+
+/**
+ * Returns true if every normalized query token exists in the document's searchTokens.
  */
 export function matchesSearchQuery(searchTokens: readonly string[], query: string): boolean {
   const queryTokens = tokenizeQuery(query);

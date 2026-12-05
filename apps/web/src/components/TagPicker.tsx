@@ -9,6 +9,7 @@ import {
   commitTag,
   commitTagParts,
   exactTagOptionIndex,
+  formatTagOpenLabel,
   normalizeTagList,
   removeLastTag,
   removeTag,
@@ -248,7 +249,7 @@ export function TagPicker({
                   </span>
                   {option.kind === 'existing' ? (
                     <span className="shrink-0 text-xs text-slate-500 tabular-nums">
-                      {option.openCount} open
+                      {formatTagOpenLabel(option)}
                     </span>
                   ) : null}
                 </button>

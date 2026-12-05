@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import {
   CardSchema,
+  HouseholdNoteSchema,
   RenameTagInputSchema,
+  buildNoteSearchTokens,
   buildSearchTokens,
   normalizeTag,
   type Card,
+  type HouseholdNote,
 } from '@agent-kanban/shared';
 import { parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
@@ -14,6 +17,7 @@ import {
   writeActivityInTransaction,
 } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
+import { parseStoredHouseholdNote, toEventActor } from '../services/noteLinks.js';
 import { runIdempotentTransaction } from '../services/idempotency.js';
 import type { AuthContext } from '../types/express.js';
 import {
@@ -27,6 +31,7 @@ export interface TagSummary {
   tag: string;
   openCount: number;
   totalCount: number;
+  noteCount: number;
   lastUsedAt: string;
 }
 
@@ -34,6 +39,7 @@ export interface RenameTagResult {
   fromTag: string;
   toTag: string | null;
   updatedCount: number;
+  notesUpdated: number;
   cards: Card[];
 }
 
@@ -119,6 +125,7 @@ export function aggregateTagSummaries(cards: readonly Card[]): TagSummary[] {
           tag,
           openCount: openIncrement,
           totalCount: 1,
+          noteCount: 0,
           lastUsedAt: card.updatedAt,
         });
         continue;
@@ -132,15 +139,62 @@ export function aggregateTagSummaries(cards: readonly Card[]): TagSummary[] {
     }
   }
 
-  return [...buckets.values()].sort((a, b) => {
-    if (a.openCount !== b.openCount) {
-      return b.openCount - a.openCount;
+  return [...buckets.values()].sort(compareTagSummaries);
+}
+
+function compareTagSummaries(a: TagSummary, b: TagSummary): number {
+  if (a.openCount !== b.openCount) {
+    return b.openCount - a.openCount;
+  }
+  if (a.totalCount !== b.totalCount) {
+    return b.totalCount - a.totalCount;
+  }
+  if (a.noteCount !== b.noteCount) {
+    return b.noteCount - a.noteCount;
+  }
+  return a.tag.localeCompare(b.tag);
+}
+
+/**
+ * Adds non-archived note usage onto card tag summaries.
+ * A tag that exists only on notes is included with zero card counts.
+ */
+export function mergeNoteTagCounts(
+  summaries: readonly TagSummary[],
+  notes: readonly HouseholdNote[],
+): TagSummary[] {
+  const buckets = new Map(summaries.map((summary) => [summary.tag, { ...summary }]));
+
+  for (const note of notes) {
+    if (note.archived) {
+      continue;
     }
-    if (a.totalCount !== b.totalCount) {
-      return b.totalCount - a.totalCount;
+    const seenOnNote = new Set<string>();
+    for (const rawTag of note.tags) {
+      const tag = normalizeTag(rawTag);
+      if (tag.length === 0 || seenOnNote.has(tag)) {
+        continue;
+      }
+      seenOnNote.add(tag);
+      const existing = buckets.get(tag);
+      if (!existing) {
+        buckets.set(tag, {
+          tag,
+          openCount: 0,
+          totalCount: 0,
+          noteCount: 1,
+          lastUsedAt: note.updatedAt,
+        });
+        continue;
+      }
+      existing.noteCount += 1;
+      if (note.updatedAt > existing.lastUsedAt) {
+        existing.lastUsedAt = note.updatedAt;
+      }
     }
-    return a.tag.localeCompare(b.tag);
-  });
+  }
+
+  return [...buckets.values()].sort(compareTagSummaries);
 }
 
 export async function listTagsHandler(
@@ -161,7 +215,15 @@ export async function listTagsHandler(
 
   const snap = await firestoreQuery.get();
   const cards = snap.docs.map((doc) => parseStoredCard(doc.id, doc.data()));
-  return { tags: aggregateTagSummaries(cards) };
+  const noteSnap = await db
+    .collection('notes')
+    .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
+    .where('archived', '==', false)
+    .get();
+  const notes = noteSnap.docs
+    .map((doc) => parseStoredHouseholdNote(doc.id, doc.data()))
+    .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId));
+  return { tags: mergeNoteTagCounts(aggregateTagSummaries(cards), notes) };
 }
 
 export async function renameTagHandler(
@@ -182,6 +244,9 @@ export async function renameTagHandler(
       const snap = await tx.get(
         db.collection('cards').where('visibleToUserIds', 'array-contains', auth.ownerUserId),
       );
+      const noteSnap = await tx.get(
+        db.collection('notes').where('visibleToUserIds', 'array-contains', auth.ownerUserId),
+      );
 
       const pending: Array<{ existing: Card; nextTags: string[] }> = [];
       for (const doc of snap.docs) {
@@ -196,7 +261,21 @@ export async function renameTagHandler(
         pending.push({ existing, nextTags });
       }
 
+      const pendingNotes: Array<{ existing: HouseholdNote; nextTags: string[] }> = [];
+      for (const doc of noteSnap.docs) {
+        const existing = parseStoredHouseholdNote(doc.id, doc.data());
+        if (!existing.visibleToUserIds.includes(auth.ownerUserId)) {
+          continue;
+        }
+        const nextTags = rewriteTags(existing.tags, input.fromTag, input.toTag);
+        if (sameTags(existing.tags, nextTags)) {
+          continue;
+        }
+        pendingNotes.push({ existing, nextTags });
+      }
+
       pending.sort((a, b) => a.existing.id.localeCompare(b.existing.id));
+      pendingNotes.sort((a, b) => a.existing.id.localeCompare(b.existing.id));
 
       const updatedCards: Card[] = [];
       for (const { existing, nextTags } of pending) {
@@ -237,12 +316,25 @@ export async function renameTagHandler(
         updatedCards.push(nextCard);
       }
 
+      for (const { existing, nextTags } of pendingNotes) {
+        const nowIso = nextMonotonicIso(existing.updatedAt, now);
+        const nextNote = HouseholdNoteSchema.parse({
+          ...existing,
+          tags: nextTags,
+          updatedAt: nowIso,
+          updatedBy: toEventActor(auth),
+          searchTokens: buildNoteSearchTokens({ title: existing.title, body: existing.body }),
+        });
+        tx.set(db.collection('notes').doc(nextNote.id), nextNote);
+      }
+
       return {
         status: 200,
         body: {
           fromTag: input.fromTag,
           toTag: input.toTag,
           updatedCount: updatedCards.length,
+          notesUpdated: pendingNotes.length,
           cards: updatedCards,
         },
       };

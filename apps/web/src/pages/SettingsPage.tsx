@@ -33,7 +33,12 @@ import { useAppAuth } from '../lib/auth.js';
 import { formatActorLabel } from '../lib/format.js';
 import { nextSettingsEscapeAction } from '../lib/settingsEscape.js';
 import { isEditableTarget } from '../lib/shortcuts.js';
-import { TAGS_QUERY_KEY, canonicalTagName, describeTagRenameResult } from '../lib/tagPicker.js';
+import {
+  TAGS_QUERY_KEY,
+  canonicalTagName,
+  describeTagRenameResult,
+  formatTagCountLabel,
+} from '../lib/tagPicker.js';
 import {
   connectionOwnerLabel,
   ownerConnectionChoices,
@@ -873,7 +878,7 @@ export function SettingsPage({
             Tags
           </h2>
           <p className="mt-1 text-xs text-slate-600">
-            Rename, merge, or remove a tag on every card you can see.
+            Rename, merge, or remove a tag on every card or note you can see.
           </p>
         </div>
 
@@ -899,7 +904,7 @@ export function SettingsPage({
           </p>
         ) : householdTags.length === 0 ? (
           <p className="text-xs text-slate-500">
-            No tags yet. Tags show up here after they are added to a card.
+            No tags yet. Tags show up here after they are added to a card or a note.
           </p>
         ) : (
           <ul className="divide-y divide-slate-100">
@@ -912,7 +917,7 @@ export function SettingsPage({
                     <div className="min-w-0">
                       <p className="text-sm font-medium break-all text-slate-900">#{summary.tag}</p>
                       <p className="text-xs text-slate-500 tabular-nums">
-                        {summary.openCount} open · {summary.totalCount} total
+                        {formatTagCountLabel(summary)}
                       </p>
                     </div>
                     {!isRenaming && !isRemoving ? (

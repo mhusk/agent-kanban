@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_SEARCH_PREFIX_LENGTH,
   MAX_SEARCH_TOKENS,
+  NOTE_EXCERPT_MAX_LENGTH,
+  buildNoteSearchExcerpt,
+  buildNoteSearchTokens,
   buildSearchTokens,
   matchesSearchQuery,
   tokenizeQuery,
@@ -117,5 +120,57 @@ describe('search tokenizer & card token builder', () => {
     expect(tokens).toContain(longWord.slice(0, MAX_SEARCH_PREFIX_LENGTH));
     expect(matchesSearchQuery(tokens, longWord)).toBe(true);
     expect(matchesSearchQuery(tokens, 'supercalifragi')).toBe(true);
+  });
+});
+
+describe('note search tokens and excerpts', () => {
+  it('folds accents in note titles', () => {
+    const tokens = buildNoteSearchTokens({
+      title: 'Café guide',
+      body: '',
+    });
+    expect(tokens).toContain('cafe');
+    expect(tokens).toContain('guide');
+  });
+
+  it('indexes title words ahead of a long body', () => {
+    const titleWords = Array.from(
+      { length: 500 },
+      (_, index) => `tw${String(index).padStart(4, '0')}xxxx`,
+    );
+    const tokens = buildNoteSearchTokens({
+      title: titleWords.join(' '),
+      body: 'onlyinbodytoken',
+    });
+
+    expect(tokens.length).toBeLessThanOrEqual(MAX_SEARCH_TOKENS);
+    expect(tokens).toContain('tw0000xxxx');
+    expect(tokens).not.toContain('onlyinbodytoken');
+  });
+
+  it('indexes body words when the title does not fill the token cap', () => {
+    const tokens = buildNoteSearchTokens({
+      title: 'Household index',
+      body: 'The Detroit Zoo sells out time slots.',
+    });
+
+    expect(tokens).toContain('household');
+    expect(tokens).toContain('detroit');
+    expect(tokens).toContain('zoo');
+    expect(matchesSearchQuery(tokens, 'detroit zoo')).toBe(true);
+  });
+
+  it('centers a short excerpt on the earliest query token', () => {
+    const body = `${'alpha '.repeat(80)}Detroit Zoo sells out${' omega'.repeat(40)}`;
+    const excerpt = buildNoteSearchExcerpt(body, 'zoo');
+
+    expect(excerpt.length).toBeLessThanOrEqual(NOTE_EXCERPT_MAX_LENGTH);
+    expect(body.slice(0, 200).toLowerCase()).not.toContain('zoo');
+    expect(excerpt.toLowerCase()).toContain('detroit zoo');
+  });
+
+  it('uses the start of the body when the query is empty', () => {
+    const excerpt = buildNoteSearchExcerpt('  First line.\n\nSecond line.  ', '');
+    expect(excerpt).toBe('First line. Second line.');
   });
 });

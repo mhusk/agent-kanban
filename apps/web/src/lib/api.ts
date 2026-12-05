@@ -165,6 +165,7 @@ export interface TagSummary {
   tag: string;
   openCount: number;
   totalCount: number;
+  noteCount?: number;
   lastUsedAt: string;
 }
 
@@ -185,6 +186,8 @@ function isTagSummary(value: unknown): value is TagSummary {
     Number.isFinite(record.openCount) &&
     typeof record.totalCount === 'number' &&
     Number.isFinite(record.totalCount) &&
+    (record.noteCount === undefined ||
+      (typeof record.noteCount === 'number' && Number.isFinite(record.noteCount))) &&
     typeof record.lastUsedAt === 'string'
   );
 }
