@@ -1,5 +1,7 @@
 # Implementation Plan: Desktop card panel
 
+Dates, Repeat, and Snooze were later combined in [`desktop-schedule-menu.md`](../desktop-schedule-menu.md).
+
 - **Date:** 2026-12-01
 - **Status:** Complete
 - **Scope:** The desktop Board slide-over (`CardDetailDrawer`, opened from the board with a background route, viewport `>= 1024px`). Click-to-edit title and description, the comment post shortcut, and markdown descriptions from [`card-detail-inline-edit.md`](../card-detail-inline-edit.md) and [`markdown-description.md`](../markdown-description.md) are part of this panel. `CardDetailPage` stays as it is, which keeps the phone, desktop List, Schedule, the command palette, and a direct or reloaded `/cards/:id` on the current card. No API or schema change. Building waits until asked. This plan does not check off a milestone step.

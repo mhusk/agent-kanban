@@ -11,15 +11,7 @@ import {
 import { TagPicker } from './TagPicker.js';
 
 export type CardAddon =
-  | 'members'
-  | 'tags'
-  | 'dates'
-  | 'checklist'
-  | 'attachment'
-  | 'repeat'
-  | 'snooze'
-  | 'follow-up'
-  | 'actions';
+  'members' | 'tags' | 'schedule' | 'checklist' | 'attachment' | 'follow-up' | 'actions';
 type FieldPatch = Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>;
 
 function sameTags(left: readonly string[], right: readonly string[]): boolean {
@@ -188,10 +180,24 @@ export function PanelAddOns({
           ) : null}
         </li>
         <li className="relative">
-          <PanelButton label="Dates" pressed={open === 'dates'} onClick={() => toggle('dates')} />
-          {open === 'dates' ? (
-            <Popover label="Dates">
-              <DatesPanel card={card} pending={pending} onPatch={run} />
+          <PanelButton
+            label="Schedule"
+            pressed={open === 'schedule'}
+            onClick={() => toggle('schedule')}
+          />
+          {open === 'schedule' ? (
+            <Popover label="Schedule" scroll>
+              <div className="space-y-4">
+                <ScheduleSection title="Due">
+                  <DatesPanel card={card} pending={pending} onPatch={run} />
+                </ScheduleSection>
+                <ScheduleSection title="Repeat">
+                  <RepeatForm card={card} disabled={pending} onPatch={run} />
+                </ScheduleSection>
+                <ScheduleSection title="Snooze">
+                  <SnoozeForm card={card} disabled={pending} timeZone={timeZone} onPatch={run} />
+                </ScheduleSection>
+              </div>
             </Popover>
           ) : null}
         </li>
@@ -224,30 +230,6 @@ export function PanelAddOns({
                 onRenameLink={onRenameLink}
                 onUpload={onUploadAttachment}
               />
-            </Popover>
-          ) : null}
-        </li>
-        <li className="relative">
-          <PanelButton
-            label="Repeat"
-            pressed={open === 'repeat'}
-            onClick={() => toggle('repeat')}
-          />
-          {open === 'repeat' ? (
-            <Popover label="Repeat">
-              <RepeatForm card={card} disabled={pending} onPatch={run} />
-            </Popover>
-          ) : null}
-        </li>
-        <li className="relative">
-          <PanelButton
-            label="Snooze"
-            pressed={open === 'snooze'}
-            onClick={() => toggle('snooze')}
-          />
-          {open === 'snooze' ? (
-            <Popover label="Snooze">
-              <SnoozeForm card={card} disabled={pending} timeZone={timeZone} onPatch={run} />
             </Popover>
           ) : null}
         </li>
@@ -317,7 +299,15 @@ function PanelButton({
   );
 }
 
-function Popover({ label, children }: { label: string; children: ReactNode }) {
+function Popover({
+  label,
+  scroll = false,
+  children,
+}: {
+  label: string;
+  scroll?: boolean;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -331,11 +321,25 @@ function Popover({ label, children }: { label: string; children: ReactNode }) {
       role="region"
       aria-label={label}
       data-addon-popover="open"
-      className="absolute top-0 right-full z-20 mr-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg outline-none"
+      className={[
+        'absolute top-0 right-full z-20 mr-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg outline-none',
+        scroll ? 'max-h-[min(32rem,70vh)] overflow-y-auto' : null,
+      ]
+        .filter((value) => value !== null)
+        .join(' ')}
     >
       <p className="mb-2 text-xs font-semibold text-slate-800">{label}</p>
       {children}
     </div>
+  );
+}
+
+function ScheduleSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-xs font-semibold text-slate-800">{title}</h3>
+      {children}
+    </section>
   );
 }
 
