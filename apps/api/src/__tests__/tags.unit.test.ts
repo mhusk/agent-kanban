@@ -87,12 +87,14 @@ describe('Tag rewrite & vocabulary aggregation', () => {
       tag: 'zeta',
       openCount: 2,
       totalCount: 2,
+      noteCount: 0,
       lastUsedAt: '2026-06-02T12:00:00.000Z',
     });
     expect(summaries.find((summary) => summary.tag === 'groceries')).toEqual({
       tag: 'groceries',
       openCount: 1,
       totalCount: 3,
+      noteCount: 0,
       lastUsedAt: '2026-06-04T12:00:00.000Z',
     });
     expect(summaries.find((summary) => summary.tag === 'alpha')).toMatchObject({

@@ -41,6 +41,9 @@ export const CardDueSchema = z
 
 export const TagSchema = z.string().trim().min(1).max(50);
 
+/** Cap for note-to-note, note-to-card, and card-to-note id lists. */
+export const MAX_ENTITY_LINKS = 50;
+
 /**
  * Canonical tag form: trimmed and lowercased.
  * Matching and vocabulary aggregation use this so pre-v1.1 mixed-case tags still collide.

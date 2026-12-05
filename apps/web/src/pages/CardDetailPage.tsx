@@ -10,6 +10,7 @@ import {
 import { RefreshCw } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AttachmentSection } from '../components/AttachmentSection.js';
+import { ChecklistItemDue } from '../components/ChecklistItemDue.js';
 import { MentionTextarea } from '../components/MentionTextarea.js';
 import { Select } from '../components/Select.js';
 import { TagPicker } from '../components/TagPicker.js';
@@ -1524,7 +1525,10 @@ export function CardDetailPage({ user }: { user: User }) {
                 {checklist.items.map((item) => {
                   const isChecked = pendingItemChecks[item.id] ?? item.checked;
                   return (
-                    <li key={item.id} className="flex items-center justify-between gap-2">
+                    <li
+                      key={item.id}
+                      className="group/item flex items-center justify-between gap-2"
+                    >
                       <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-sm">
                         <input
                           type="checkbox"
@@ -1549,19 +1553,18 @@ export function CardDetailPage({ user }: { user: User }) {
                           {item.text}
                         </span>
                       </label>
-                      <input
-                        type="date"
-                        aria-label={`Due date for ${item.text}`}
-                        value={item.due ?? ''}
-                        onChange={(event) => {
-                          const value = event.target.value;
+                      <ChecklistItemDue
+                        itemText={item.text}
+                        due={item.due}
+                        checked={isChecked}
+                        size="comfortable"
+                        onChange={(due) => {
                           updateItemDueMutation.mutate({
                             checklistId: checklist.id,
                             itemId: item.id,
-                            due: value.length > 0 ? value : null,
+                            due,
                           });
                         }}
-                        className="min-h-11 shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-700"
                       />
                       <button
                         type="button"

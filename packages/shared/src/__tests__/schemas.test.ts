@@ -495,6 +495,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(legacy.pinned).toBe(false);
     expect(legacy.sortOrder).toBeNull();
     expect(legacy.deferUntil).toBeNull();
+    expect(legacy.linkedNoteIds).toEqual([]);
     expect(legacy.lastCompletedAt).toBeNull();
     expect('autoDefer' in (legacy.recurrence ?? {})).toBe(false);
     expect('leadDays' in (legacy.recurrence ?? {})).toBe(false);
@@ -528,6 +529,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     const createdDefaults = CreateCardInputSchema.parse({ title: 'Plain task' });
     expect(createdDefaults.pinned).toBe(false);
     expect(createdDefaults.deferUntil).toBeNull();
+    expect(createdDefaults.linkedNoteIds).toEqual([]);
 
     const updated = UpdateCardInputSchema.parse({
       pinned: false,
@@ -539,6 +541,15 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(UpdateCardInputSchema.parse({ title: 'Rename only' })).not.toHaveProperty('sortOrder');
     expect(UpdateCardInputSchema.parse({ sortOrder: 1500 }).sortOrder).toBe(1500);
     expect(UpdateCardInputSchema.parse({ sortOrder: null }).sortOrder).toBeNull();
+    expect(UpdateCardInputSchema.parse({ linkedNoteIds: ['note-1'] }).linkedNoteIds).toEqual([
+      'note-1',
+    ]);
+    expect(
+      CardSchema.safeParse({
+        ...validCard,
+        linkedNoteIds: Array.from({ length: 51 }, (_, index) => `note-${index}`),
+      }).success,
+    ).toBe(false);
     expect(UpdateCardInputSchema.safeParse({ sortOrder: Number.POSITIVE_INFINITY }).success).toBe(
       false,
     );

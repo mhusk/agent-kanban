@@ -96,6 +96,29 @@ export function formatDueMeta(
   };
 }
 
+/** Checklist item dates always read as a short calendar day, such as "Dec 6". */
+export function formatChecklistItemDue(due: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(due.trim());
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isFinite(year) || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  const displayDate = new Date(year, month - 1, day);
+  if (
+    displayDate.getFullYear() !== year ||
+    displayDate.getMonth() !== month - 1 ||
+    displayDate.getDate() !== day
+  ) {
+    return null;
+  }
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(displayDate);
+}
+
 export function getUserInitials(displayName: string): string {
   const parts = displayName.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) {

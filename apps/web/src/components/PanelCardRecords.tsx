@@ -2,6 +2,12 @@ import type { Attachment, Checklist, LinkAttachment } from '@agent-kanban/shared
 import { FileText } from 'lucide-react';
 import { cardLinkKind } from '../lib/cardLink.js';
 import { CardLinkMark, cardLinkKindLabel } from './CardLinkMark.js';
+import { ChecklistItemDue } from './ChecklistItemDue.js';
+import {
+  LinkedNotesList,
+  type EditableLinkedNote,
+  type SaveLinkedNoteInput,
+} from './LinkedNotesList.js';
 
 export function PanelCardRecords({
   links,
@@ -14,6 +20,10 @@ export function PanelCardRecords({
   onDeleteItem,
   onDraftChange,
   onAddItem,
+  notes = [],
+  notesPending = false,
+  notesLoadError = false,
+  onSaveNote = async () => undefined,
 }: {
   links: readonly LinkAttachment[];
   attachments: readonly Attachment[];
@@ -25,6 +35,10 @@ export function PanelCardRecords({
   onDeleteItem: (input: { checklistId: string; itemId: string }) => void;
   onDraftChange: (checklistId: string, value: string) => void;
   onAddItem: (checklistId: string, text: string) => void;
+  notes?: readonly EditableLinkedNote[];
+  notesPending?: boolean;
+  notesLoadError?: boolean;
+  onSaveNote?: (input: SaveLinkedNoteInput) => Promise<void>;
 }) {
   return (
     <>
@@ -59,6 +73,12 @@ export function PanelCardRecords({
           ))}
         </ul>
       ) : null}
+      <LinkedNotesList
+        notes={notes}
+        pending={notesPending}
+        loadError={notesLoadError}
+        onSaveNote={onSaveNote}
+      />
       {checklists.length > 0 ? (
         <section aria-labelledby="panel-checklists-heading" className="mt-4 space-y-3">
           <h2 id="panel-checklists-heading" className="text-xs font-semibold text-slate-500">
@@ -73,7 +93,7 @@ export function PanelCardRecords({
                   {checklist.items.map((item) => {
                     const checked = pendingItemChecks[item.id] ?? item.checked;
                     return (
-                      <li key={item.id} className="flex items-center gap-2">
+                      <li key={item.id} className="group/item flex items-center gap-2">
                         <label className="flex min-w-0 flex-1 items-center gap-2 py-1 text-sm">
                           <input
                             type="checkbox"
@@ -93,19 +113,18 @@ export function PanelCardRecords({
                             {item.text}
                           </span>
                         </label>
-                        <input
-                          type="date"
-                          aria-label={`Due date for ${item.text}`}
-                          value={item.due ?? ''}
-                          onChange={(event) => {
-                            const value = event.target.value;
+                        <ChecklistItemDue
+                          itemText={item.text}
+                          due={item.due}
+                          checked={checked}
+                          size="compact"
+                          onChange={(due) => {
                             onItemDueChange({
                               checklistId: checklist.id,
                               itemId: item.id,
-                              due: value.length > 0 ? value : null,
+                              due,
                             });
                           }}
-                          className="h-7 shrink-0 rounded-md border border-slate-300 px-1 text-xs text-slate-700"
                         />
                         <button
                           type="button"

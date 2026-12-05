@@ -7,6 +7,7 @@ import {
   ChecklistSchema,
   CommentSchema,
   LinkAttachmentSchema,
+  PublicHouseholdNoteSchema,
   PushConfigResponseSchema,
   SubscriptionEmulatorSchema,
   SubscriptionSchema,
@@ -28,9 +29,11 @@ import {
   type CreateLinkAttachmentInput,
   type CreatePushSubscriptionInput,
   type LinkAttachment,
+  type PublicHouseholdNote,
   type PushConfigResponse,
   type Subscription,
   type UpdateCardInput,
+  type UpdateHouseholdNoteInput,
   type UpdateChecklistInput,
   type User,
   type WeeklyAnalyticsResponse,
@@ -165,6 +168,7 @@ export interface TagSummary {
   tag: string;
   openCount: number;
   totalCount: number;
+  noteCount?: number;
   lastUsedAt: string;
 }
 
@@ -185,6 +189,8 @@ function isTagSummary(value: unknown): value is TagSummary {
     Number.isFinite(record.openCount) &&
     typeof record.totalCount === 'number' &&
     Number.isFinite(record.totalCount) &&
+    (record.noteCount === undefined ||
+      (typeof record.noteCount === 'number' && Number.isFinite(record.noteCount))) &&
     typeof record.lastUsedAt === 'string'
   );
 }
@@ -362,6 +368,31 @@ export async function updateCard(
     getAccessToken,
   });
   return CardSchema.parse(data.card);
+}
+
+export async function fetchNote(
+  getAccessToken: AccessTokenProvider,
+  noteId: string,
+  signal?: AbortSignal,
+): Promise<PublicHouseholdNote> {
+  const data = await apiRequest<{ note: unknown }>(`/api/notes/${encodeURIComponent(noteId)}`, {
+    getAccessToken,
+    signal,
+  });
+  return PublicHouseholdNoteSchema.parse(data.note);
+}
+
+export async function updateNote(
+  getAccessToken: AccessTokenProvider,
+  noteId: string,
+  payload: UpdateHouseholdNoteInput,
+): Promise<PublicHouseholdNote> {
+  const data = await apiRequest<{ note: unknown }>(`/api/notes/${encodeURIComponent(noteId)}`, {
+    method: 'PATCH',
+    body: payload,
+    getAccessToken,
+  });
+  return PublicHouseholdNoteSchema.parse(data.note);
 }
 
 export async function changeCardStatus(

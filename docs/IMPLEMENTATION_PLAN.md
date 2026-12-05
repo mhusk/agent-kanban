@@ -17,15 +17,16 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
-| [`notes.md`](features/notes.md) | Draft | Household notes for agents (`notes` collection, REST `/api/notes`, seven MCP tools): markdown body, shared tags, bidirectional note/card links, token search, index tag, archive, and current-state export. No human editor and no note webhooks in v1. |
+| [`todo-column-priority-sort.md`](features/todo-column-priority-sort.md) | Draft | To-Do always ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep manual order. |
+| [`desktop-schedule-menu.md`](features/desktop-schedule-menu.md) | Draft | Desktop card panel replaces the Dates, Repeat, and Snooze side buttons with one Schedule popover. Follow-up stays its own button. |
 | [`recurring-card-end.md`](features/recurring-card-end.md) | Draft | Optional `endDate` and `maxOccurrences` on recurrence. The completion that would pass either limit marks the card done, keeps the rule for analytics, and stops schedule projection. |
-
 ---
 
 ## Completed
 
 ### Feature Plans
 
+- [`notes.md`](features/notes.md) — **Complete.** Household notes for agents: a `notes` collection, REST `/api/notes`, and seven MCP tools. Markdown body, shared tags, bidirectional note and card links, token search, an ordinary `index` tag, archive, and current-state export. No note webhooks. The desktop card detail lists linked notes the viewer can read and edits that note's title and body. Production list and search wait until the `notes` composite index is Enabled.
 - [`weekly-analytics.md`](features/weekly-analytics.md) — **Complete.** Monday–Sunday factory-line analytics for visible cards: 8-week throughput split into one-off and recurring work, inflow versus outflow, WIP age, a completed-week drill-down, and a stale-card queue with inline Snooze, Move, and Archive. Shared by `GET /api/analytics/weekly` and MCP `get_weekly_analytics`. Desktop board opens it in a dialog; Mobile opens `/analytics`.
 - [`checklist-item-due-dates.md`](features/completed/checklist-item-due-dates.md) — **Complete.** Optional calendar due date on each checklist item. The card due date becomes the earliest open item date, clears when none remain, and a repeating completion shifts every item date forward by the card's step.
 - [`desktop-url-filters.md`](features/completed/desktop-url-filters.md) — **Complete.** Desktop board filters are a compact `f` popover for one person and multiple tags, stored in `?person=` and `?tag=`. `x` clears them with Undo. Card selection is `Shift+X`.

@@ -8,6 +8,8 @@ import {
   commitTag,
   commitTagParts,
   describeTagRenameResult,
+  formatTagCountLabel,
+  formatTagOpenLabel,
   exactTagOptionIndex,
   removeLastTag,
   resolveTagKeyAction,
@@ -174,6 +176,21 @@ describe('case-insensitive tag filters and rename copy', () => {
     ).toBe('Removed #errands from 1 card.');
     expect(
       describeTagRenameResult({ fromTag: 'missing', toTag: null, updatedCount: 0 }, false),
-    ).toBe('No visible cards used #missing.');
+    ).toBe('No visible cards or notes used #missing.');
+    expect(
+      describeTagRenameResult(
+        { fromTag: 'events', toTag: 'outings', updatedCount: 1, notesUpdated: 2 },
+        false,
+      ),
+    ).toBe('Renamed #events to #outings on 1 card and 2 notes.');
+  });
+
+  it('appends a note count only when notes use the tag', () => {
+    expect(formatTagCountLabel({ openCount: 3, totalCount: 4 })).toBe('3 open · 4 total');
+    expect(formatTagCountLabel({ openCount: 0, totalCount: 0, noteCount: 2 })).toBe(
+      '0 open · 0 total · 2 notes',
+    );
+    expect(formatTagOpenLabel({ openCount: 1, noteCount: 1 })).toBe('1 open · 1 note');
+    expect(formatTagOpenLabel({ openCount: 4 })).toBe('4 open');
   });
 });
