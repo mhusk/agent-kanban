@@ -1,7 +1,7 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Activity, Card } from '@agent-kanban/shared';
+import { CardSchema, type Activity, type Card } from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -494,6 +494,100 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
       },
     });
     expect(samPrivateSameLink.status).toBe(201);
+  });
+
+  it('resolves and dedupes legacy cards that stored the short link only in trelloUrl', async () => {
+    const now = '2026-04-01T12:00:00.000Z';
+    const legacy = CardSchema.parse({
+      id: 'card-legacy-url-only',
+      title: 'Older Trello import',
+      description: '',
+      status: 'todo',
+      assignedUserIds: ['user-alex'],
+      awareUserIds: ['user-sam'],
+      visibleToUserIds: ['user-alex', 'user-sam'],
+      priorityScore: null,
+      priorityReason: null,
+      due: null,
+      recurrence: null,
+      enteredStatusAt: now,
+      lastTouchedAt: now,
+      createdBy: 'user-alex',
+      createdAt: now,
+      updatedAt: now,
+      trelloUrl: 'https://www.trello.com/c/OldLink1/imported-card',
+      trelloShortLink: null,
+      searchTokens: ['older'],
+    });
+    const longerPrefix = CardSchema.parse({
+      ...legacy,
+      id: 'card-legacy-longer-prefix',
+      title: 'Longer short link',
+      trelloUrl: 'https://trello.com/c/OldLink1EXTRA/other-card',
+      visibleToUserIds: ['user-alex', 'user-sam'],
+      assignedUserIds: ['user-alex'],
+      awareUserIds: ['user-sam'],
+    });
+    const privateLegacy = CardSchema.parse({
+      ...legacy,
+      id: 'card-legacy-private-url',
+      title: 'Alex private legacy link',
+      trelloUrl: 'https://trello.com/c/PrivOld1/hidden',
+      assignedUserIds: ['user-alex'],
+      awareUserIds: [],
+      visibleToUserIds: ['user-alex'],
+    });
+    await db.collection('cards').doc(legacy.id).set(legacy);
+    await db.collection('cards').doc(longerPrefix.id).set(longerPrefix);
+    await db.collection('cards').doc(privateLegacy.id).set(privateLegacy);
+
+    const byShortLink = await apiRequest<{ card: Card }>(
+      '/api/cards/by-trello?shortLink=OldLink1',
+      {
+        token: samToken,
+      },
+    );
+    expect(byShortLink.status).toBe(200);
+    expect(byShortLink.data.card.id).toBe(legacy.id);
+
+    const byUrl = await apiRequest<{ card: Card }>(
+      `/api/cards/by-trello?url=${encodeURIComponent('http://trello.com/c/OldLink1/other-slug')}`,
+      { token: alexToken },
+    );
+    expect(byUrl.status).toBe(200);
+    expect(byUrl.data.card.id).toBe(legacy.id);
+
+    const duplicate = await apiRequest<{
+      error: { code: string; details?: { existingCardId?: string } };
+    }>('/api/cards', {
+      method: 'POST',
+      token: samToken,
+      body: {
+        title: 'Should collide with the legacy URL',
+        trelloShortLink: 'OldLink1',
+      },
+    });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.data.error.code).toBe('DUPLICATE_TRELLO_CARD');
+    expect(duplicate.data.error.details?.existingCardId).toBe(legacy.id);
+
+    const hiddenLookup = await apiRequest<ApiErrorBody>('/api/cards/by-trello?shortLink=PrivOld1', {
+      token: samToken,
+    });
+    expect(hiddenLookup.status).toBe(404);
+    expect(hiddenLookup.data.error.code).toBe('CARD_NOT_FOUND');
+    expect(JSON.stringify(hiddenLookup.data)).not.toContain(privateLegacy.id);
+
+    const samSamePrivateLink = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: samToken,
+      body: {
+        title: 'Sam card with a private legacy short link',
+        trelloShortLink: 'PrivOld1',
+      },
+    });
+    expect(samSamePrivateLink.status).toBe(201);
+    expect(samSamePrivateLink.data.card.id).not.toBe(privateLegacy.id);
   });
 
   it('logs accurate activity diffs/notes across status, archive/unarchive, and paginates card & global activity', async () => {

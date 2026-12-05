@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, Query, QuerySnapshot } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import {
   ActivitySchema,
@@ -61,6 +61,13 @@ export interface HandlerDeps {
 }
 
 const TRELLO_SHORT_LINK_REGEX = /^https?:\/\/(?:www\.)?trello\.com\/c\/([A-Za-z0-9]+)(?:\/|$)/i;
+const TRELLO_CARD_URL_PREFIXES = [
+  'https://trello.com/c/',
+  'https://www.trello.com/c/',
+  'http://trello.com/c/',
+  'http://www.trello.com/c/',
+] as const;
+const FIRESTORE_PREFIX_END = '\uf8ff';
 const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 const TRACKED_CARD_DIFF_FIELDS = [
@@ -189,6 +196,68 @@ export function resolveNormalizedTrelloShortLink(
   return extractTrelloShortLink(trelloUrl);
 }
 
+export function trelloCardUrlPrefixes(shortLink: string): string[] {
+  return TRELLO_CARD_URL_PREFIXES.map((prefix) => `${prefix}${shortLink}`);
+}
+
+export function cardMatchesTrelloLookup(
+  card: Card,
+  query: { shortLink?: string; url?: string },
+): boolean {
+  const normalizedQueryUrl = query.url ? normalizeUrlForComparison(query.url) : null;
+  const queryUrlShortLink = query.url ? extractTrelloShortLink(query.url) : null;
+  const cardShortLink = card.trelloShortLink ?? extractTrelloShortLink(card.trelloUrl);
+  const shortLinkMatches = query.shortLink !== undefined && cardShortLink === query.shortLink;
+
+  let urlMatches = false;
+  if (normalizedQueryUrl !== null && card.trelloUrl !== null) {
+    const normalizedCardUrl = normalizeUrlForComparison(card.trelloUrl);
+    urlMatches =
+      normalizedCardUrl === normalizedQueryUrl ||
+      (queryUrlShortLink !== null && cardShortLink === queryUrlShortLink);
+  } else if (queryUrlShortLink !== null && cardShortLink === queryUrlShortLink) {
+    urlMatches = true;
+  }
+
+  if (query.shortLink !== undefined && query.url !== undefined) {
+    return shortLinkMatches && urlMatches;
+  }
+  return shortLinkMatches || urlMatches;
+}
+
+type CardQueryReader = (query: Query) => Promise<QuerySnapshot>;
+
+/**
+ * Finds cards for one Trello short link without reading every card.
+ * Uses the stored `trelloShortLink` field and the usual trello.com URL
+ * prefixes so older rows that only stored `trelloUrl` still match.
+ */
+async function loadTrelloShortLinkCandidates(
+  db: Firestore,
+  shortLink: string,
+  read: CardQueryReader,
+): Promise<Card[]> {
+  const queries = [
+    db.collection('cards').where('trelloShortLink', '==', shortLink),
+    ...trelloCardUrlPrefixes(shortLink).map((prefix) =>
+      db
+        .collection('cards')
+        .where('trelloUrl', '>=', prefix)
+        .where('trelloUrl', '<=', `${prefix}${FIRESTORE_PREFIX_END}`),
+    ),
+  ];
+  const byId = new Map<string, Card>();
+  for (const query of queries) {
+    const snap = await read(query);
+    for (const doc of snap.docs) {
+      if (!byId.has(doc.id)) {
+        byId.set(doc.id, parseStoredCard(doc.id, doc.data()));
+      }
+    }
+  }
+  return [...byId.values()];
+}
+
 function normalizeUrlForComparison(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
@@ -257,6 +326,13 @@ export function compareUpdatedDesc(a: Card, b: Card): number {
     return createdDiff;
   }
   return a.id.localeCompare(b.id);
+}
+
+function compareTrelloMatchPreference(a: Card, b: Card): number {
+  if (a.archived !== b.archived) {
+    return a.archived ? 1 : -1;
+  }
+  return compareUpdatedDesc(a, b);
 }
 
 export function parseStoredCard(id: string, rawData: Record<string, unknown>): Card {
@@ -622,23 +698,19 @@ export async function createCardHandler(
       const trelloShortLink = resolveNormalizedTrelloShortLink(trelloUrl, input.trelloShortLink);
 
       if (trelloShortLink !== null) {
-        const visibleSnap = await tx.get(
-          db.collection('cards').where('visibleToUserIds', 'array-contains', auth.ownerUserId),
+        const candidates = await loadTrelloShortLinkCandidates(db, trelloShortLink, (query) =>
+          tx.get(query),
         );
-        const duplicateMatches = visibleSnap.docs
-          .map((doc) => parseStoredCard(doc.id, doc.data()))
-          .filter((candidate) => {
-            const candidateShortLink =
-              candidate.trelloShortLink ?? extractTrelloShortLink(candidate.trelloUrl);
-            return candidateShortLink === trelloShortLink;
-          });
+        const duplicateMatches = candidates.filter((candidate) => {
+          if (!candidate.visibleToUserIds.includes(auth.ownerUserId)) {
+            return false;
+          }
+          const candidateShortLink =
+            candidate.trelloShortLink ?? extractTrelloShortLink(candidate.trelloUrl);
+          return candidateShortLink === trelloShortLink;
+        });
         if (duplicateMatches.length > 0) {
-          duplicateMatches.sort((a, b) => {
-            if (a.archived !== b.archived) {
-              return a.archived ? 1 : -1;
-            }
-            return compareUpdatedDesc(a, b);
-          });
+          duplicateMatches.sort(compareTrelloMatchPreference);
           const existing = duplicateMatches[0]!;
           throw new AppError(
             409,
@@ -976,46 +1048,42 @@ export async function getCardByTrelloHandler(
   }
 
   const db = deps.db ?? getDb();
-  const snap = await db
-    .collection('cards')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-    .get();
+  const lookupShortLinks = dedupeStrings(
+    [query.shortLink, query.url ? extractTrelloShortLink(query.url) : null].filter(
+      (link): link is string => typeof link === 'string' && link.length > 0,
+    ),
+  );
 
-  const normalizedQueryUrl = query.url ? normalizeUrlForComparison(query.url) : null;
-  const queryUrlShortLink = query.url ? extractTrelloShortLink(query.url) : null;
-
-  const matches = snap.docs
-    .map((doc) => parseStoredCard(doc.id, doc.data()))
-    .filter((card) => {
-      const cardShortLink = card.trelloShortLink ?? extractTrelloShortLink(card.trelloUrl);
-      const shortLinkMatches = query.shortLink !== undefined && cardShortLink === query.shortLink;
-
-      let urlMatches = false;
-      if (normalizedQueryUrl !== null && card.trelloUrl !== null) {
-        const normalizedCardUrl = normalizeUrlForComparison(card.trelloUrl);
-        urlMatches =
-          normalizedCardUrl === normalizedQueryUrl ||
-          (queryUrlShortLink !== null && cardShortLink === queryUrlShortLink);
-      } else if (queryUrlShortLink !== null && cardShortLink === queryUrlShortLink) {
-        urlMatches = true;
+  let candidates: Card[];
+  if (lookupShortLinks.length > 0) {
+    const byId = new Map<string, Card>();
+    for (const shortLink of lookupShortLinks) {
+      const loaded = await loadTrelloShortLinkCandidates(db, shortLink, (cardQuery) =>
+        cardQuery.get(),
+      );
+      for (const card of loaded) {
+        byId.set(card.id, card);
       }
+    }
+    candidates = [...byId.values()];
+  } else {
+    const snap = await db
+      .collection('cards')
+      .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
+      .get();
+    candidates = snap.docs.map((doc) => parseStoredCard(doc.id, doc.data()));
+  }
 
-      if (query.shortLink !== undefined && query.url !== undefined) {
-        return shortLinkMatches && urlMatches;
-      }
-      return shortLinkMatches || urlMatches;
-    });
+  const matches = candidates.filter(
+    (card) =>
+      card.visibleToUserIds.includes(auth.ownerUserId) && cardMatchesTrelloLookup(card, query),
+  );
 
   if (matches.length === 0) {
     throw new AppError(404, 'CARD_NOT_FOUND', 'Card not found');
   }
 
-  matches.sort((a, b) => {
-    if (a.archived !== b.archived) {
-      return a.archived ? 1 : -1;
-    }
-    return compareUpdatedDesc(a, b);
-  });
+  matches.sort(compareTrelloMatchPreference);
 
   const matched = matches[0];
   if (!matched) {
