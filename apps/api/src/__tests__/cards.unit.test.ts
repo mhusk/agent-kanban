@@ -287,7 +287,14 @@ describe('Card handler & service unit tests', () => {
 
   it('strips searchTokens in toPublicCard and builds card URLs', () => {
     const card = makeCard({ id: 'card-abc', searchTokens: ['sample', 'task'] });
-    const pub = toPublicCard(card);
+    const pub = toPublicCard(card, new Set(card.linkedNoteIds));
+    expect('searchTokens' in pub).toBe(false);
+    expect(pub.linkedNoteIds).toEqual([]);
+    const hidden = makeCard({
+      id: 'card-hidden-link',
+      linkedNoteIds: ['note-secret', 'note-visible'],
+    });
+    expect(toPublicCard(hidden, new Set(['note-visible'])).linkedNoteIds).toEqual(['note-visible']);
     expect('searchTokens' in pub).toBe(false);
     expect(pub.id).toBe('card-abc');
     expect(buildCardUrl('card-abc')).toBe('/cards/card-abc');

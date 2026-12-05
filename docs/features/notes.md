@@ -1,12 +1,12 @@
 # Implementation Plan: Household Notes
 
 - **Date:** 2026-12-04
-- **Status:** Draft
-- **Scope:** A `notes` collection plus shared Zod schemas and token search (`packages/shared`); shared REST (`/api/notes`) and MCP handlers (`apps/api`); bidirectional note/card links; tag counts that include notes; one Firestore composite index. No human note editor, no folders, no note webhook event types, and no new cloud secrets, triggers, or scheduled jobs. Building waits for explicit go-ahead.
+- **Status:** Complete
+- **Scope:** A `notes` collection plus shared Zod schemas and token search (`packages/shared`); shared REST (`/api/notes`) and MCP handlers (`apps/api`); bidirectional note/card links; tag counts that include notes; one Firestore composite index. No folders, no note webhook event types, and no new cloud secrets, triggers, or scheduled jobs. v1 has no general human note editor. A desktop follow-up lists notes already linked to the open card and edits that note's title and body through `PATCH /api/notes/:id`.
 
 ## Goal
 
-Agents hooked up to the existing MCP server can store and retrieve durable markdown notes next to cards. Cards stay the aim; notes are the memory. A later agent can find a fact through the index tag, other tags, links, or keyword search. A human corrects a note by telling the bot in chat. There is no human note editor in v1.
+Agents hooked up to the existing MCP server can store and retrieve durable markdown notes next to cards. Cards stay the aim; notes are the memory. A later agent can find a fact through the index tag, other tags, links, or keyword search. A human corrects a note by telling the bot in chat, or by editing a note already linked to the open card in the desktop card panel. There is no editor for notes that are not linked to that card.
 
 ## Locked Design Decisions
 
@@ -129,7 +129,11 @@ Register static paths before `/:id`, the same way `apps/api/src/routes/cards.ts`
 
 ## Out of scope
 
-Human note editor, folders, graph or mindmap, version history or rollback, semantic search, import, meeting or video ingestion, a scheduled summarizer, LLM calls inside the app, and multi-tenant SaaS.
+A general human note editor, folders, graph or mindmap, version history or rollback, semantic search, import, meeting or video ingestion, a scheduled summarizer, LLM calls inside the app, and multi-tenant SaaS. The desktop card detail is the exception: it lists `linkedNoteIds` the viewer can read and edits that note's title and body. It does not create notes, edit unlinked notes, or add a collection or webhook.
+
+## Desktop linked-note editor
+
+The desktop card panel keeps links and files as they are. Under that attachments list it renders the notes whose ids are on the card and whose `GET /api/notes/:id` succeeds for the signed-in viewer. A hidden or missing id is left off the list. The title is the control that opens an editor for that note's title and body. Save sends `title`, `body`, and `ifUpdatedAt` to `PATCH /api/notes/:id`. Cancel discards the draft. An empty `linkedNoteIds` leaves the attachments list unchanged and shows an empty notes list. Mobile card detail and board card faces do not use this list.
 
 ## Phases & Validation Gates
 
@@ -137,10 +141,10 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Add `packages/shared/src/schemas/note.ts` (`HouseholdNote`, public and compact schemas, create/update/list/search/archive/export inputs) and export it from `packages/shared/src/index.ts`.
-- [ ] Add `linkedNoteIds` to `CardSchema` and to the card create/update inputs that must accept it.
-- [ ] Add `buildNoteSearchTokens` and a match excerpt helper next to the card tokenizer, with unit tests for accent folding, the 500-token cap, title-before-body priority, and excerpts.
-- [ ] Fix `Card` object literals that fail typecheck once `linkedNoteIds` is required on the output type. Parsed documents with the field missing still validate via `.default([])`.
+- [x] Add `packages/shared/src/schemas/note.ts` (`HouseholdNote`, public and compact schemas, create/update/list/search/archive/export inputs) and export it from `packages/shared/src/index.ts`.
+- [x] Add `linkedNoteIds` to `CardSchema` and to the card create/update inputs that must accept it.
+- [x] Add `buildNoteSearchTokens` and a match excerpt helper next to the card tokenizer, with unit tests for accent folding, the 500-token cap, title-before-body priority, and excerpts.
+- [x] Fix `Card` object literals that fail typecheck once `linkedNoteIds` is required on the output type. Parsed documents with the field missing still validate via `.default([])`.
 
 **Validation Gate 1:**
 
@@ -152,12 +156,12 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Add note handlers and `apps/api/src/routes/notes.ts`, mounted from `apps/api/src/app.ts`.
-- [ ] Enforce visibility 404s, archive default, idempotent create, `ifUpdatedAt` conflicts, search, export paging, and bidirectional link merge including hidden-id preservation.
-- [ ] Extend `listTagsHandler` and `renameTagHandler` for `noteCount` and note tag rewrites.
-- [ ] Add the `notes` composite index to `firebase/firestore.indexes.json`.
-- [ ] Add `apps/api/tests/notes.test.ts` and `"test:notes"` in `apps/api/package.json`. Cover a durable-fact round trip with fictional users (`Alex Rivera`, `Sam Rivera`): an agent creates an `index` note and a tagged note containing a public-place fact, links them to each other and to a visible card, a caller outside `visibleToUserIds` gets 404 and does not see the note id on the card, keyword search finds the fact, a later update corrects the body, and neither create nor update inserts an `events` document.
-- [ ] Settings and the tag picker show `noteCount` when it is greater than zero. `isTagSummary` in `apps/web/src/lib/api.ts` already allows extra JSON fields. Extend the displayed label and the empty-state sentence so tags can come from a card or a note. Card-only tags stay `open · total` with no note suffix.
+- [x] Add note handlers and `apps/api/src/routes/notes.ts`, mounted from `apps/api/src/app.ts`.
+- [x] Enforce visibility 404s, archive default, idempotent create, `ifUpdatedAt` conflicts, search, export paging, and bidirectional link merge including hidden-id preservation.
+- [x] Extend `listTagsHandler` and `renameTagHandler` for `noteCount` and note tag rewrites.
+- [x] Add the `notes` composite index to `firebase/firestore.indexes.json`.
+- [x] Add `apps/api/tests/notes.test.ts` and `"test:notes"` in `apps/api/package.json`. Cover a durable-fact round trip with fictional users (`Alex Rivera`, `Sam Rivera`): an agent creates an `index` note and a tagged note containing a public-place fact, links them to each other and to a visible card, a caller outside `visibleToUserIds` gets 404 and does not see the note id on the card, keyword search finds the fact, a later update corrects the body, and neither create nor update inserts an `events` document.
+- [x] Settings and the tag picker show `noteCount` when it is greater than zero. `isTagSummary` in `apps/web/src/lib/api.ts` already allows extra JSON fields. Extend the displayed label and the empty-state sentence so tags can come from a card or a note. Card-only tags stay `open · total` with no note suffix.
 
 **Validation Gate 2:**
 
@@ -170,8 +174,8 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Register the seven tools in `apps/api/src/mcp/server.ts` against the same handlers. Descriptions cover the index tag, `q` / `query`, compact paging, and `agentName`.
-- [ ] Update the tool-count assertion and the expected-name list in `apps/api/tests/mcp.test.ts`. Add an MCP case that a note write by an agent creates no event and that `search_notes` stays inside the response budget.
+- [x] Register the seven tools in `apps/api/src/mcp/server.ts` against the same handlers. Descriptions cover the index tag, `q` / `query`, compact paging, and `agentName`.
+- [x] Update the tool-count assertion and the expected-name list in `apps/api/tests/mcp.test.ts`. Add an MCP case that a note write by an agent creates no event and that `search_notes` stays inside the response budget.
 
 **Validation Gate 3:**
 
@@ -183,11 +187,11 @@ Human note editor, folders, graph or mindmap, version history or rollback, seman
 
 **Changes:**
 
-- [ ] Update `docs/PRD.md` data model, indexes, and the API/MCP list. Record that production note list/search waits until the `notes` composite index is Enabled.
-- [ ] Update the MCP count and tool names in `README.md`.
-- [ ] Mark all phase checkboxes complete in `docs/features/notes.md` and set **Status** to `Complete`.
-- [ ] Move the `notes.md` row in `docs/IMPLEMENTATION_PLAN.md` from Upcoming to Completed.
-- [ ] Do not add a human editor, folders, or note event types unless the review defaults above were changed before this phase.
+- [x] Update `docs/PRD.md` data model, indexes, and the API/MCP list. Record that production note list/search waits until the `notes` composite index is Enabled.
+- [x] Update the MCP count and tool names in `README.md`.
+- [x] Mark all phase checkboxes complete in `docs/features/notes.md` and set **Status** to `Complete`.
+- [x] Move the `notes.md` row in `docs/IMPLEMENTATION_PLAN.md` from Upcoming to Completed.
+- [x] Do not add a human editor, folders, or note event types unless the review defaults above were changed before this phase.
 
 **Final Validation Gate:**
 

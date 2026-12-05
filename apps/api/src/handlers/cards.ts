@@ -50,6 +50,7 @@ import {
 } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
 import { runIdempotentTransaction } from '../services/idempotency.js';
+import { prepareCardNoteLinkWrites, visibleEntityIds } from '../services/noteLinks.js';
 import type { AuthContext } from '../types/express.js';
 import { resolveUserIdentifiers } from './users.js';
 
@@ -84,9 +85,25 @@ const TRACKED_CARD_DIFF_FIELDS = [
   'checkBackAt',
   'archived',
   'links',
+  'linkedNoteIds',
   'trelloUrl',
   'trelloShortLink',
 ] as const;
+
+function isLinkOnlyCardUpdate(input: {
+  linkedNoteIds?: readonly string[];
+  [key: string]: unknown;
+}): boolean {
+  if (input.linkedNoteIds === undefined) {
+    return false;
+  }
+  return Object.entries(input).every(([key, value]) => {
+    if (value === undefined) {
+      return true;
+    }
+    return key === 'linkedNoteIds' || key === 'ifUpdatedAt' || key === 'note';
+  });
+}
 
 export function dedupeStrings(values: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -268,9 +285,38 @@ function parseStoredActivity(id: string, rawData: Record<string, unknown>): Acti
   return parsed.data;
 }
 
-export function toPublicCard(card: Card): PublicCard {
+export function toPublicCard(card: Card, visibleNoteIds: ReadonlySet<string>): PublicCard {
   const { searchTokens: _searchTokens, ...publicCard } = card;
-  return publicCard;
+  return {
+    ...publicCard,
+    linkedNoteIds: card.linkedNoteIds.filter((id) => visibleNoteIds.has(id)),
+  };
+}
+
+export async function presentPublicCards(
+  db: Firestore,
+  ownerUserId: string,
+  cards: readonly Card[],
+): Promise<PublicCard[]> {
+  const visible = await visibleEntityIds(
+    db,
+    ownerUserId,
+    'notes',
+    cards.flatMap((card) => card.linkedNoteIds),
+  );
+  return cards.map((card) => toPublicCard(card, visible));
+}
+
+export async function presentPublicCard(
+  db: Firestore,
+  ownerUserId: string,
+  card: Card,
+): Promise<PublicCard> {
+  const [presented] = await presentPublicCards(db, ownerUserId, [card]);
+  if (!presented) {
+    throw new AppError(500, 'INVALID_CARD_RECORD', 'Card presentation failed');
+  }
+  return presented;
 }
 
 export function toCompactCard(card: Card | PublicCard): CompactCard {
@@ -414,7 +460,7 @@ export function assertCardVisible(card: Card | null, ownerUserId: string): Card 
   return card;
 }
 
-function parseDateFilterMs(raw: string, boundary: 'start' | 'end'): number {
+export function parseDateFilterMs(raw: string, boundary: 'start' | 'end'): number {
   const trimmed = raw.trim();
   if (DATE_ONLY_REGEX.test(trimmed)) {
     const suffix = boundary === 'end' ? 'T23:59:59.999Z' : 'T00:00:00.000Z';
@@ -628,6 +674,16 @@ export async function createCardHandler(
         existingFollowUpAt: null,
       });
 
+      const linkPlan = await prepareCardNoteLinkWrites({
+        tx,
+        db,
+        auth,
+        cardId,
+        existingNoteIds: [],
+        requestedNoteIds: input.linkedNoteIds,
+        now,
+      });
+
       const card = CardSchema.parse({
         id: cardId,
         title: input.title,
@@ -652,6 +708,7 @@ export async function createCardHandler(
         checkBackNotifiedAt: null,
         lastCompletedAt: null,
         links,
+        linkedNoteIds: linkPlan.nextNoteIds,
         checklists,
         commentCount: 0,
         archived: false,
@@ -678,6 +735,7 @@ export async function createCardHandler(
       });
 
       tx.set(db.collection('cards').doc(card.id), card);
+      linkPlan.write(tx);
       writeActivityInTransaction(tx, db, activity);
       writeEventInTransaction(tx, db, {
         type: 'card.created',
@@ -693,7 +751,7 @@ export async function createCardHandler(
         body: {
           id: card.id,
           cardUrl: buildCardUrl(card.id, options.publicOrigin),
-          card: toPublicCard(card),
+          card: toPublicCard(card, new Set(linkPlan.nextNoteIds)),
         },
       };
     },
@@ -815,7 +873,9 @@ export async function listCardsHandler(
 
   const view = query.view ?? deps.defaultView ?? 'full';
   const compact = view === 'compact';
-  const projected = compact ? cards.map(toCompactCard) : cards.map(toPublicCard);
+  const projected = compact
+    ? cards.map(toCompactCard)
+    : await presentPublicCards(db, auth.ownerUserId, cards);
   const effectiveLimit = query.limit ?? deps.defaultLimit;
   const shouldPaginate =
     effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
@@ -877,7 +937,7 @@ export async function searchCardsHandler(
 
   cards.sort(compareUpdatedDesc);
 
-  return { cards: cards.map(toPublicCard) };
+  return { cards: await presentPublicCards(db, auth.ownerUserId, cards) };
 }
 
 export async function getCardByIdHandler(
@@ -891,8 +951,9 @@ export async function getCardByIdHandler(
   const snap = await db.collection('cards').doc(cardId).get();
   const card = snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null;
 
+  const visibleCard = assertCardVisible(card, auth.ownerUserId);
   return {
-    card: toPublicCard(assertCardVisible(card, auth.ownerUserId)),
+    card: await presentPublicCard(db, auth.ownerUserId, visibleCard),
   };
 }
 
@@ -961,7 +1022,7 @@ export async function getCardByTrelloHandler(
     throw new AppError(404, 'CARD_NOT_FOUND', 'Card not found');
   }
 
-  return { card: toPublicCard(matched) };
+  return { card: await presentPublicCard(db, auth.ownerUserId, matched) };
 }
 
 export async function updateCardHandler(
@@ -1070,6 +1131,24 @@ export async function updateCardHandler(
         ? resolveCheckBackAtIso(input.checkBackAt, tz)
         : existing.checkBackAt;
     const checkBackChanged = checkBackAt !== existing.checkBackAt;
+    const linkOnly = isLinkOnlyCardUpdate(input);
+    let linkedNoteIds = existing.linkedNoteIds;
+    let writeNoteLinks: (() => void) | null = null;
+    if (input.linkedNoteIds !== undefined) {
+      const prepared = await prepareCardNoteLinkWrites({
+        tx,
+        db,
+        auth,
+        cardId,
+        existingNoteIds: existing.linkedNoteIds,
+        requestedNoteIds: input.linkedNoteIds,
+        now: getNow(),
+      });
+      linkedNoteIds = prepared.nextNoteIds;
+      writeNoteLinks = () => {
+        prepared.write(tx);
+      };
+    }
 
     const nextCard = CardSchema.parse({
       ...existing,
@@ -1102,10 +1181,11 @@ export async function updateCardHandler(
       checkBackNotifiedAt: checkBackChanged ? null : existing.checkBackNotifiedAt,
       archived,
       links,
+      linkedNoteIds,
       trelloUrl,
       trelloShortLink,
       enteredStatusAt: status !== existing.status ? nowIso : existing.enteredStatusAt,
-      lastTouchedAt: nowIso,
+      lastTouchedAt: linkOnly ? existing.lastTouchedAt : nowIso,
       updatedAt: nowIso,
       searchTokens: buildSearchTokens({
         title,
@@ -1128,6 +1208,7 @@ export async function updateCardHandler(
     });
 
     tx.set(cardRef, nextCard);
+    writeNoteLinks?.();
     writeActivityInTransaction(tx, db, activity);
     writeEventInTransaction(tx, db, {
       type: 'card.updated',
@@ -1142,7 +1223,7 @@ export async function updateCardHandler(
     return nextCard;
   });
 
-  return { card: toPublicCard(updated) };
+  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
 }
 
 export async function changeCardStatusHandler(
@@ -1228,7 +1309,7 @@ export async function changeCardStatusHandler(
     return nextCard;
   });
 
-  return { card: toPublicCard(updated) };
+  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
 }
 
 export async function archiveCardHandler(
@@ -1314,7 +1395,7 @@ export async function archiveCardHandler(
     return nextCard;
   });
 
-  return { card: toPublicCard(updated) };
+  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
 }
 
 export interface CompleteCardHandlerDeps extends HandlerDeps {
@@ -1338,7 +1419,7 @@ export async function completeCardHandler(
 
   const cardRef = db.collection('cards').doc(cardId);
 
-  return db.runTransaction(async (tx) => {
+  const completed = await db.runTransaction(async (tx) => {
     const snap = await tx.get(cardRef);
     const existing = assertCardVisible(
       snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
@@ -1408,7 +1489,7 @@ export async function completeCardHandler(
       });
 
       return {
-        card: toPublicCard(nextCard),
+        card: nextCard,
         recurringReset: false,
       };
     }
@@ -1520,10 +1601,15 @@ export async function completeCardHandler(
     });
 
     return {
-      card: toPublicCard(nextCard),
+      card: nextCard,
       recurringReset: true,
     };
   });
+
+  return {
+    card: await presentPublicCard(db, auth.ownerUserId, completed.card),
+    recurringReset: completed.recurringReset,
+  };
 }
 
 export async function listCardActivityHandler(
@@ -1792,14 +1878,14 @@ export async function listRecurringCardsHandler(
     .where('archived', '==', false)
     .get();
 
-  const recurring: RecurringScheduleEntry[] = [];
-  const deferredCards: PublicCard[] = [];
-  const followUpCards: PublicCard[] = [];
+  const recurringRaw: Array<Omit<RecurringScheduleEntry, 'card'> & { card: Card }> = [];
+  const deferredRaw: Card[] = [];
+  const followUpRaw: Card[] = [];
 
   for (const doc of snap.docs) {
     const card = parseStoredCard(doc.id, doc.data());
     if (card.status === 'blocked' && card.followUpAt !== null) {
-      followUpCards.push(toPublicCard(card));
+      followUpRaw.push(card);
     }
     if (card.recurrence !== null) {
       const nextOccurrences = projectOccurrencesWithinHorizon(
@@ -1810,8 +1896,8 @@ export async function listRecurringCardsHandler(
         tz,
         card.dueHasTime,
       );
-      recurring.push({
-        card: toPublicCard(card),
+      recurringRaw.push({
+        card,
         nextOccurrences,
         cadence: describeRecurrenceCadence(card.recurrence),
         effectiveLeadDays: effectiveLeadDaysForRecurrence(
@@ -1827,9 +1913,24 @@ export async function listRecurringCardsHandler(
     }
 
     if (isCardDeferred(card, now)) {
-      deferredCards.push(toPublicCard(card));
+      deferredRaw.push(card);
     }
   }
+
+  const visibleNoteIds = await visibleEntityIds(
+    db,
+    auth.ownerUserId,
+    'notes',
+    [...deferredRaw, ...followUpRaw, ...recurringRaw.map((entry) => entry.card)].flatMap(
+      (card) => card.linkedNoteIds,
+    ),
+  );
+  const recurring: RecurringScheduleEntry[] = recurringRaw.map((entry) => ({
+    ...entry,
+    card: toPublicCard(entry.card, visibleNoteIds),
+  }));
+  const deferredCards = deferredRaw.map((card) => toPublicCard(card, visibleNoteIds));
+  const followUpCards = followUpRaw.map((card) => toPublicCard(card, visibleNoteIds));
 
   recurring.sort((a, b) => {
     const diff = earliestScheduleInstantMs(a) - earliestScheduleInstantMs(b);
@@ -1920,5 +2021,5 @@ export async function rescoreCardHandler(
     return nextCard;
   });
 
-  return { card: toPublicCard(updated) };
+  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
 }

@@ -32,6 +32,7 @@
     "test:bulk": "vitest run tests/bulk-safety.test.ts",
     "test:mcp": "vitest run tests/mcp.test.ts",
     "test:tags": "vitest run tests/tags.test.ts",
+    "test:notes": "vitest run tests/notes.test.ts",
     "test:events": "vitest run tests/events.test.ts",
     "test:webhooks": "vitest run tests/webhooks.test.ts",
     "test:push": "vitest run tests/push.test.ts",

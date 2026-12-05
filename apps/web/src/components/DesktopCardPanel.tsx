@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   isCardDeferred,
   type Card,
@@ -28,13 +28,16 @@ import {
   fetchCardAttachments,
   fetchCardComments,
   fetchHouseholdUsers,
+  fetchNote,
   isApiError,
   requestAttachmentUploadUrl,
   rescoreCard,
   updateCard,
   updateChecklistItem,
+  updateNote,
   uploadFileToSignedUrl,
 } from '../lib/api.js';
+import { notesVisibleToViewer } from '../lib/linkedNotes.js';
 import { useAppAuth } from '../lib/auth.js';
 import { patchChecklistItem } from '../lib/checklistItemPatch.js';
 import { fieldSavePlatform, formatFieldSaveHint } from '../lib/fieldSaveShortcut.js';
@@ -47,6 +50,7 @@ import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
+import { type SaveLinkedNoteInput } from './LinkedNotesList.js';
 import { PanelAddOns, type CardAddon } from './PanelAddOns.js';
 import { PanelCardRecords } from './PanelCardRecords.js';
 
@@ -183,6 +187,17 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
     queryKey: ['card-attachments', cardId],
     queryFn: ({ signal }) => fetchCardAttachments(getAccessToken, cardId, signal),
     enabled: cardId.length > 0 && cardQuery.isSuccess,
+  });
+
+  const linkedNoteIds = cardQuery.data?.linkedNoteIds ?? [];
+  const noteQueries = useQueries({
+    queries: linkedNoteIds.map((noteId) => ({
+      queryKey: ['note', noteId],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchNote(getAccessToken, noteId, signal),
+      enabled: cardQuery.isSuccess,
+      retry: (failureCount: number, error: unknown) =>
+        !(isApiError(error) && error.status === 404) && failureCount < 2,
+    })),
   });
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
@@ -570,6 +585,29 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       : null;
   const comments = commentsQuery.data ?? [];
   const attachments = attachmentsQuery.data ?? [];
+  const linkedNotes = notesVisibleToViewer(
+    card.linkedNoteIds,
+    noteQueries.map((query, index) => ({
+      id: card.linkedNoteIds[index] ?? '',
+      note: query.data ?? null,
+    })),
+  );
+  const notesPending =
+    card.linkedNoteIds.length > 0 &&
+    linkedNotes.length === 0 &&
+    noteQueries.some((query) => query.isPending);
+  const notesLoadError = noteQueries.some(
+    (query) => query.isError && !(isApiError(query.error) && query.error.status === 404),
+  );
+  const saveLinkedNote = (input: SaveLinkedNoteInput) =>
+    updateNote(getAccessToken, input.id, {
+      title: input.title,
+      body: input.body,
+      ifUpdatedAt: input.ifUpdatedAt,
+    }).then((updated) => {
+      queryClient.setQueryData(['note', input.id], updated);
+      setActionError(null);
+    });
   const completeLabel =
     card.recurrence === null && card.status === 'done'
       ? 'Reopen to To-Do'
@@ -753,6 +791,10 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
         <PanelCardRecords
           links={card.links}
           attachments={attachments}
+          notes={linkedNotes}
+          notesPending={notesPending}
+          notesLoadError={notesLoadError}
+          onSaveNote={saveLinkedNote}
           checklists={card.checklists}
           itemDrafts={itemDrafts}
           pendingItemChecks={pendingItemChecks}

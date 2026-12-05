@@ -34,6 +34,7 @@ import {
 } from '../services/activity.js';
 import { writeBulkEventsInTransaction, writeEventInTransaction } from '../services/events.js';
 import { runIdempotentTransaction } from '../services/idempotency.js';
+import { visibleEntityIds } from '../services/noteLinks.js';
 import type { AuthContext } from '../types/express.js';
 import {
   assertCardVisible,
@@ -48,6 +49,7 @@ import {
   resolveSortOrder,
   toCompactCard,
   toPublicCard,
+  presentPublicCards,
   type CompleteCardHandlerDeps,
   type CreateCardHandlerOptions,
 } from './cards.js';
@@ -142,6 +144,13 @@ export async function bulkUpdatePrioritiesHandler(
         ),
       );
 
+      const visibleNoteIds = await visibleEntityIds(
+        db,
+        auth.ownerUserId,
+        'notes',
+        existingCards.flatMap((card) => card.linkedNoteIds),
+      );
+
       const updatedCards: Card[] = [];
 
       for (let i = 0; i < input.updates.length; i += 1) {
@@ -184,7 +193,7 @@ export async function bulkUpdatePrioritiesHandler(
 
       return {
         status: 200,
-        body: { cards: updatedCards.map(toPublicCard) },
+        body: { cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds)) },
       };
     },
   });
@@ -215,6 +224,13 @@ export async function bulkUpdateCardsHandler(
           snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
           auth.ownerUserId,
         ),
+      );
+
+      const visibleNoteIds = await visibleEntityIds(
+        db,
+        auth.ownerUserId,
+        'notes',
+        existingCards.flatMap((card) => card.linkedNoteIds),
       );
 
       const plans: Array<{
@@ -357,7 +373,7 @@ export async function bulkUpdateCardsHandler(
 
       return {
         status: 200,
-        body: { cards: updatedCards.map(toPublicCard) },
+        body: { cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds)) },
       };
     },
   });
@@ -499,6 +515,13 @@ export async function bulkCompleteCardsHandler(
         ),
       );
 
+      const visibleNoteIds = await visibleEntityIds(
+        db,
+        auth.ownerUserId,
+        'notes',
+        existingCards.flatMap((card) => card.linkedNoteIds),
+      );
+
       const plans = existingCards.map((existing) =>
         planBulkCompletion(existing, now, householdTimezone),
       );
@@ -570,7 +593,7 @@ export async function bulkCompleteCardsHandler(
       return {
         status: 200,
         body: {
-          cards: updatedCards.map(toPublicCard),
+          cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds)),
           completedCardIds,
           recurringResetCardIds,
         },
@@ -620,7 +643,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: matched.map(toPublicCard),
+        cards: await presentPublicCards(db, auth.ownerUserId, matched),
       };
     }
     case 'stale_in_todo_days': {
@@ -641,7 +664,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: stale.map(toPublicCard),
+        cards: await presentPublicCards(db, auth.ownerUserId, stale),
       };
     }
     case 'upcoming_recurring': {
@@ -679,7 +702,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: matched.map(toPublicCard),
+        cards: await presentPublicCards(db, auth.ownerUserId, matched),
       };
     }
     default: {
@@ -792,6 +815,12 @@ export async function workspaceSnapshotHandler(
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
   const allCards = cardsSnap.docs.map((doc) => parseStoredCard(doc.id, doc.data()));
+  const visibleNoteIds = await visibleEntityIds(
+    db,
+    auth.ownerUserId,
+    'notes',
+    allCards.flatMap((card) => card.linkedNoteIds),
+  );
   const deferredSource = allCards
     .filter((card) => isCardDeferred(card, now))
     .sort((a, b) => {
@@ -864,7 +893,7 @@ export async function workspaceSnapshotHandler(
       }
 
       return {
-        ...toPublicCard(card),
+        ...toPublicCard(card, visibleNoteIds),
         isOverdue: isOverdue(card, now, tz),
         isDueSoon: isDueSoon(card, now, tz, 2),
         checklistCounts: summarizeChecklistCounts(card),
