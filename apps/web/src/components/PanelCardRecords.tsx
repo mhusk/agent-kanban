@@ -2,6 +2,7 @@ import type { Attachment, Checklist, LinkAttachment } from '@agent-kanban/shared
 import { FileText } from 'lucide-react';
 import { cardLinkKind } from '../lib/cardLink.js';
 import { CardLinkMark, cardLinkKindLabel } from './CardLinkMark.js';
+import { ChecklistItemDue } from './ChecklistItemDue.js';
 
 export function PanelCardRecords({
   links,
@@ -73,7 +74,7 @@ export function PanelCardRecords({
                   {checklist.items.map((item) => {
                     const checked = pendingItemChecks[item.id] ?? item.checked;
                     return (
-                      <li key={item.id} className="flex items-center gap-2">
+                      <li key={item.id} className="group/item flex items-center gap-2">
                         <label className="flex min-w-0 flex-1 items-center gap-2 py-1 text-sm">
                           <input
                             type="checkbox"
@@ -93,19 +94,18 @@ export function PanelCardRecords({
                             {item.text}
                           </span>
                         </label>
-                        <input
-                          type="date"
-                          aria-label={`Due date for ${item.text}`}
-                          value={item.due ?? ''}
-                          onChange={(event) => {
-                            const value = event.target.value;
+                        <ChecklistItemDue
+                          itemText={item.text}
+                          due={item.due}
+                          checked={checked}
+                          size="compact"
+                          onChange={(due) => {
                             onItemDueChange({
                               checklistId: checklist.id,
                               itemId: item.id,
-                              due: value.length > 0 ? value : null,
+                              due,
                             });
                           }}
-                          className="h-7 shrink-0 rounded-md border border-slate-300 px-1 text-xs text-slate-700"
                         />
                         <button
                           type="button"
