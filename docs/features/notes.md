@@ -2,11 +2,11 @@
 
 - **Date:** 2026-12-04
 - **Status:** Complete
-- **Scope:** A `notes` collection plus shared Zod schemas and token search (`packages/shared`); shared REST (`/api/notes`) and MCP handlers (`apps/api`); bidirectional note/card links; tag counts that include notes; one Firestore composite index. No human note editor, no folders, no note webhook event types, and no new cloud secrets, triggers, or scheduled jobs.
+- **Scope:** A `notes` collection plus shared Zod schemas and token search (`packages/shared`); shared REST (`/api/notes`) and MCP handlers (`apps/api`); bidirectional note/card links; tag counts that include notes; one Firestore composite index. No folders, no note webhook event types, and no new cloud secrets, triggers, or scheduled jobs. v1 has no general human note editor. A desktop follow-up lists notes already linked to the open card and edits that note's title and body through `PATCH /api/notes/:id`.
 
 ## Goal
 
-Agents hooked up to the existing MCP server can store and retrieve durable markdown notes next to cards. Cards stay the aim; notes are the memory. A later agent can find a fact through the index tag, other tags, links, or keyword search. A human corrects a note by telling the bot in chat. There is no human note editor in v1.
+Agents hooked up to the existing MCP server can store and retrieve durable markdown notes next to cards. Cards stay the aim; notes are the memory. A later agent can find a fact through the index tag, other tags, links, or keyword search. A human corrects a note by telling the bot in chat, or by editing a note already linked to the open card in the desktop card panel. There is no editor for notes that are not linked to that card.
 
 ## Locked Design Decisions
 
@@ -129,7 +129,11 @@ Register static paths before `/:id`, the same way `apps/api/src/routes/cards.ts`
 
 ## Out of scope
 
-Human note editor, folders, graph or mindmap, version history or rollback, semantic search, import, meeting or video ingestion, a scheduled summarizer, LLM calls inside the app, and multi-tenant SaaS.
+A general human note editor, folders, graph or mindmap, version history or rollback, semantic search, import, meeting or video ingestion, a scheduled summarizer, LLM calls inside the app, and multi-tenant SaaS. The desktop card detail is the exception: it lists `linkedNoteIds` the viewer can read and edits that note's title and body. It does not create notes, edit unlinked notes, or add a collection or webhook.
+
+## Desktop linked-note editor
+
+The desktop card panel keeps links and files as they are. Under that attachments list it renders the notes whose ids are on the card and whose `GET /api/notes/:id` succeeds for the signed-in viewer. A hidden or missing id is left off the list. The title is the control that opens an editor for that note's title and body. Save sends `title`, `body`, and `ifUpdatedAt` to `PATCH /api/notes/:id`. Cancel discards the draft. An empty `linkedNoteIds` leaves the attachments list unchanged and shows an empty notes list. Mobile card detail and board card faces do not use this list.
 
 ## Phases & Validation Gates
 
