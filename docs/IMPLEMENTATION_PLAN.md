@@ -19,6 +19,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
 | [`todo-column-priority-sort.md`](features/todo-column-priority-sort.md) | Draft | To-Do always ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep manual order. |
 | [`desktop-schedule-menu.md`](features/desktop-schedule-menu.md) | Draft | Desktop card panel replaces the Dates, Repeat, and Snooze side buttons with one Schedule popover. Follow-up stays its own button. |
+| [`recurring-card-end.md`](features/recurring-card-end.md) | Draft | Optional `endDate` and `maxOccurrences` on recurrence. The completion that would pass either limit marks the card done, keeps the rule for analytics, and stops schedule projection. |
 ---
 
 ## Completed
