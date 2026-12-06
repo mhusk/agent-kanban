@@ -238,6 +238,13 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 | `subscriptions` | `ownerUserId` ASC, `active` ASC |
 | `webhookDeliveries` | `status` ASC, `nextAttemptAt` ASC |
 
+`retryWebhooks` runs every 5 minutes. It queries `webhookDeliveries` where `status == pending` and
+`nextAttemptAt <= now`, which is the composite above. The slower sweep does not add a Firestore index, a
+secret, or an IAM role. Backoff stays 1, 5, 15, and 60 minutes (max 5 attempts). A due delivery waits for
+the next sweep, at most 5 minutes after `nextAttemptAt`, so the first retry can run up to about 6 minutes
+after the failed attempt. Cloud Scheduler picks up the new cadence on the next Functions deploy
+(`cloudscheduler.jobs.update`; the Scheduler Admin role is already listed above).
+
 v1.1 uses the `deferUntil` index. `scanDueCards` queries non-archived cards whose `deferUntil` has elapsed, clears it, and emits `card.unsnoozed`. Until that index shows **Enabled** in Firebase Console → Firestore → Indexes, the query fails with `FAILED_PRECONDITION`.
 
 `scanDueCards` also queries non-archived blocked cards on `archived` ASC, `status` ASC, `followUpAt` ASC. That composite is in `firebase/firestore.indexes.json`. Production follow-up release is live: the index is **Enabled** and `scanDueCards` runs without `FAILED_PRECONDITION`. A separate index build duration was not recorded.
