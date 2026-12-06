@@ -1,11 +1,17 @@
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { Event, Subscription } from '@agent-kanban/shared';
 import {
   computeHmacSignature,
+  computeNextRetryIso,
   isOwnedConnectionMentionWake,
   matchesSubscription,
+  RETRY_BACKOFF_MINUTES,
   subscriptionReceivesEvent,
+  WEBHOOK_RETRY_SCHEDULE,
+  WEBHOOK_RETRY_SWEEP_MINUTES,
 } from '../services/webhookDispatcher.js';
 
 const BASE_EVENT: Event = {
@@ -248,5 +254,21 @@ describe('Webhook filter matcher & HMAC signing', () => {
     const sig = computeHmacSignature(secret, ts, body);
     const expected = crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex');
     expect(sig).toBe(`t=${ts},v1=${expected}`);
+  });
+});
+
+describe('webhook retry sweep', () => {
+  it('runs every 5 minutes and leaves the 1-minute first backoff in place', () => {
+    expect(RETRY_BACKOFF_MINUTES).toEqual([1, 5, 15, 60]);
+    expect(WEBHOOK_RETRY_SWEEP_MINUTES).toBe(5);
+    expect(WEBHOOK_RETRY_SCHEDULE).toBe('every 5 minutes');
+
+    const failedAt = new Date('2026-06-01T12:00:00.000Z');
+    expect(computeNextRetryIso(1, failedAt)).toBe('2026-06-01T12:01:00.000Z');
+
+    const indexPath = fileURLToPath(new URL('../index.ts', import.meta.url));
+    const indexSource = readFileSync(indexPath, 'utf8');
+    expect(indexSource).toContain('schedule: WEBHOOK_RETRY_SCHEDULE');
+    expect(indexSource).not.toContain('every 1 minutes');
   });
 });

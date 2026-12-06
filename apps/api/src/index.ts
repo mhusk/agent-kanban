@@ -7,7 +7,11 @@ import { createApp } from './app.js';
 import { getConfig } from './config.js';
 import { runDailyMaintenance } from './jobs/dailyMaintenance.js';
 import { runDueScanner } from './jobs/dueScanner.js';
-import { dispatchEventWebhooks, processDueWebhookRetries } from './services/webhookDispatcher.js';
+import {
+  dispatchEventWebhooks,
+  processDueWebhookRetries,
+  WEBHOOK_RETRY_SCHEDULE,
+} from './services/webhookDispatcher.js';
 import { dispatchEventPush } from './services/webPush.js';
 
 const webhookEncryptionKey = defineSecret('WEBHOOK_ENCRYPTION_KEY');
@@ -70,7 +74,7 @@ export const onEventCreated = onDocumentCreated(
 
 export const retryWebhooks = onSchedule(
   {
-    schedule: 'every 1 minutes',
+    schedule: WEBHOOK_RETRY_SCHEDULE,
     region: 'us-central1',
     memory: '256MiB',
     secrets: [webhookEncryptionKey],
