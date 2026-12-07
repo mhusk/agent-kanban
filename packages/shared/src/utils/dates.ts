@@ -156,10 +156,15 @@ export function extractDueCalendarDate(due: string, dueHasTime: boolean, tz: str
 }
 
 /**
- * Resolves a check-back input into a UTC ISO timestamp. Date-only `YYYY-MM-DD`
- * values resolve to 09:00:00 local time in `tz`.
+ * Resolves a date-only or datetime input into the stored instant.
+ * `YYYY-MM-DD` becomes 09:00:00 in `tz`, then a UTC ISO timestamp.
+ * A datetime is stored as given.
  */
-export function resolveCheckBackAtIso(raw: string | null, tz: string): string | null {
+function resolveHouseholdMorningIso(
+  raw: string | null,
+  tz: string,
+  fieldName: string,
+): string | null {
   assertValidTimezone(tz);
   if (raw === null) {
     return null;
@@ -180,11 +185,27 @@ export function resolveCheckBackAtIso(raw: string | null, tz: string): string | 
       { zone: tz },
     );
     if (!localMorning.isValid) {
-      throw new Error(`Unable to resolve checkBackAt date in timezone ${tz}: ${raw}`);
+      throw new Error(`Unable to resolve ${fieldName} date in timezone ${tz}: ${raw}`);
     }
     return localMorning.toUTC().toISO();
   }
   return trimmed;
+}
+
+/**
+ * Resolves a check-back input into a UTC ISO timestamp. Date-only `YYYY-MM-DD`
+ * values resolve to 09:00:00 local time in `tz`.
+ */
+export function resolveCheckBackAtIso(raw: string | null, tz: string): string | null {
+  return resolveHouseholdMorningIso(raw, tz, 'checkBackAt');
+}
+
+/**
+ * Resolves `actionableFrom` the same way as `checkBackAt`. Null means the card
+ * is actionable now. A future instant tells focus picks to wait.
+ */
+export function resolveActionableFromIso(raw: string | null, tz: string): string | null {
+  return resolveHouseholdMorningIso(raw, tz, 'actionableFrom');
 }
 
 /**

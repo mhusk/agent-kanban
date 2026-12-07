@@ -4,8 +4,27 @@ import {
   isCardDeferred,
   isDueSoon,
   isOverdue,
+  resolveActionableFromIso,
+  resolveCheckBackAtIso,
   resolveEffectiveDueInstant,
 } from '../index.js';
+
+describe('household morning instants', () => {
+  const NY = 'America/New_York';
+
+  it('resolves a date-only actionableFrom to 09:00 in the household timezone', () => {
+    expect(resolveActionableFromIso('2026-12-15', NY)).toBe('2026-12-15T14:00:00.000Z');
+    expect(resolveCheckBackAtIso('2026-12-15', NY)).toBe('2026-12-15T14:00:00.000Z');
+    expect(resolveActionableFromIso('2026-06-15', NY)).toBe('2026-06-15T13:00:00.000Z');
+  });
+
+  it('keeps a datetime and clears with null', () => {
+    expect(resolveActionableFromIso('2026-12-15T16:45:00-05:00', NY)).toBe(
+      '2026-12-15T16:45:00-05:00',
+    );
+    expect(resolveActionableFromIso(null, NY)).toBeNull();
+  });
+});
 
 describe('DST-aware due date helpers', () => {
   const NY = 'America/New_York';

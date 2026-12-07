@@ -12,6 +12,7 @@ import {
   trelloCardUrlPrefixes,
   nextMonotonicIso,
   paginateItemsByCursorAndBytes,
+  parseStoredCard,
   resolveSortOrder,
   toCompactCard,
   toPublicCard,
@@ -381,6 +382,7 @@ describe('Card handler & service unit tests', () => {
       status: 'todo',
       priorityScore: null,
       due: null,
+      actionableFrom: null,
       trelloShortLink: null,
     });
 
@@ -398,5 +400,19 @@ describe('Card handler & service unit tests', () => {
     } while (cursor !== undefined);
 
     expect(seen).toEqual(cards.map((c) => c.id));
+  });
+
+  it('reads a stored card that omits actionableFrom as null and keeps a set value on compact rows', () => {
+    const stored = makeCard({ id: 'card-legacy' });
+    const raw = { ...stored } as Record<string, unknown>;
+    delete raw.actionableFrom;
+    expect(parseStoredCard('card-legacy', raw).actionableFrom).toBeNull();
+
+    const waiting = makeCard({
+      id: 'card-waiting',
+      actionableFrom: '2026-12-15T14:00:00.000Z',
+    });
+    expect(toCompactCard(waiting).actionableFrom).toBe('2026-12-15T14:00:00.000Z');
+    expect(toPublicCard(waiting, new Set()).actionableFrom).toBe('2026-12-15T14:00:00.000Z');
   });
 });

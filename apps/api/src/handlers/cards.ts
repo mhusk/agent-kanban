@@ -28,6 +28,7 @@ import {
   normalizeTag,
   normalizeTags,
   projectNextOccurrences,
+  resolveActionableFromIso,
   resolveCheckBackAtIso,
   resolveDefaultLeadDays,
   tokenizeQuery,
@@ -83,6 +84,7 @@ const TRACKED_CARD_DIFF_FIELDS = [
   'due',
   'dueFirm',
   'dueHasTime',
+  'actionableFrom',
   'recurrence',
   'pinned',
   'sortOrder',
@@ -407,6 +409,7 @@ export function toCompactCard(card: Card | PublicCard): CompactCard {
         : card.due,
     dueHasTime: card.dueHasTime,
     dueFirm: card.dueFirm,
+    actionableFrom: card.actionableFrom,
     pinned: card.pinned,
     waitingOn: card.waitingOn,
     checkBackAt: card.checkBackAt,
@@ -738,6 +741,7 @@ export async function createCardHandler(
         writtenDue.dueHasTime,
       );
       const tz = options.householdTimezone ?? getConfig().householdTimezone;
+      const actionableFrom = resolveActionableFromIso(input.actionableFrom, tz);
       const checkBackAt = resolveCheckBackAtIso(input.checkBackAt, tz);
       const followUpAt = resolveFollowUpAt({
         status: input.status,
@@ -770,6 +774,7 @@ export async function createCardHandler(
         due: normalizedDue.due,
         dueFirm: input.dueFirm,
         dueHasTime: normalizedDue.dueHasTime,
+        actionableFrom,
         recurrence: input.recurrence,
         pinned: input.pinned,
         sortOrder: input.sortOrder ?? null,
@@ -1186,6 +1191,10 @@ export async function updateCardHandler(
         : existing.links;
 
     const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+    const actionableFrom =
+      input.actionableFrom !== undefined
+        ? resolveActionableFromIso(input.actionableFrom, tz)
+        : existing.actionableFrom;
     const archived = input.archived !== undefined ? input.archived : existing.archived;
     const followUpAt = resolveFollowUpAt({
       status,
@@ -1234,6 +1243,7 @@ export async function updateCardHandler(
       due,
       dueFirm: input.dueFirm !== undefined ? input.dueFirm : existing.dueFirm,
       dueHasTime: normalizedDue.dueHasTime,
+      actionableFrom,
       recurrence: input.recurrence !== undefined ? input.recurrence : existing.recurrence,
       pinned: input.pinned !== undefined ? input.pinned : existing.pinned,
       sortOrder: resolveSortOrder({

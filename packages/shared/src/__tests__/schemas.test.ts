@@ -598,6 +598,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
   it('lets a blocked card carry followUpAt and defaults an omitted value to null', () => {
     const omitted = CardSchema.parse(validCard);
     expect(omitted.followUpAt).toBeNull();
+    expect(omitted.actionableFrom).toBeNull();
 
     const blocked = CardSchema.parse({
       ...validCard,
