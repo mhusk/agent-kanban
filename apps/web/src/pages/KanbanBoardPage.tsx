@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { SortableContext, type SortingStrategy } from '@dnd-kit/sortable';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -655,7 +655,12 @@ export function KanbanBoardPage({ user }: { user: User }) {
           ? 'todo-pinned'
           : 'todo-unpinned'
         : card.status;
-    if (group === 'done' || group === 'snoozed') {
+    if (
+      group === 'done' ||
+      group === 'snoozed' ||
+      group === 'todo-pinned' ||
+      group === 'todo-unpinned'
+    ) {
       return;
     }
     const orderedIds = boardGroups[group];
@@ -943,6 +948,9 @@ function useDesktopSearchSlot(): HTMLElement | null {
   return slot;
 }
 
+/** To-Do order is priority, so a drag inside the column does not shift siblings. */
+const todoListStrategy: SortingStrategy = () => null;
+
 function TodoColumnBody({
   above,
   remaining,
@@ -1011,7 +1019,7 @@ function TodoColumnBody({
 
   if (pinned.length === 0 && visibleUnpinned.length === 0) {
     return (
-      <SortableContext items={[]} strategy={verticalListSortingStrategy}>
+      <SortableContext items={[]} strategy={todoListStrategy}>
         <KanbanGroupFrame groupId="todo-unpinned">
           <p className="px-1 py-4 text-center text-xs text-slate-500">No cards</p>
         </KanbanGroupFrame>
@@ -1024,7 +1032,7 @@ function TodoColumnBody({
       {pinned.length > 0 ? (
         <SortableContext
           items={pinned.filter(sortableId).map((card) => card.id)}
-          strategy={verticalListSortingStrategy}
+          strategy={todoListStrategy}
         >
           <KanbanGroupFrame groupId="todo-pinned">
             <ul className="space-y-2">{pinned.map(row)}</ul>
@@ -1033,7 +1041,7 @@ function TodoColumnBody({
       ) : null}
       <SortableContext
         items={visibleUnpinned.filter(sortableId).map((card) => card.id)}
-        strategy={verticalListSortingStrategy}
+        strategy={todoListStrategy}
       >
         <KanbanGroupFrame groupId="todo-unpinned" className="space-y-2">
           {topUnpinned.length > 0 ? <ul className="space-y-2">{topUnpinned.map(row)}</ul> : null}

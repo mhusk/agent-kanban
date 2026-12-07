@@ -17,7 +17,6 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
-| [`todo-column-priority-sort.md`](features/todo-column-priority-sort.md) | Draft | To-Do always ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep manual order. |
 | [`recurring-card-end.md`](features/recurring-card-end.md) | Draft | Optional `endDate` and `maxOccurrences` on recurrence. The completion that would pass either limit marks the card done, keeps the rule for analytics, and stops schedule projection. |
 | [`priority-escalation.md`](features/priority-escalation.md) | Draft | Stored priority floor plus a computed score that rises as the due date nears. Firm dues climb faster than soft ones. One opt-in webhook fires when the climb crosses 60. |
 ---
@@ -26,6 +25,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
+- [`todo-column-priority-sort.md`](features/completed/todo-column-priority-sort.md) — **Complete.** To-Do ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep a dragged position, including `Shift+↑` / `Shift+↓`.
 - [`actionable-from.md`](features/completed/actionable-from.md) — **Complete.** Nullable card datetime `actionableFrom`. Null means actionable now. A future value stays on the board and in `snapshot.cards` so focus picks can skip it until that time. Date-only values resolve to 09:00 in `HOUSEHOLD_TIMEZONE`. No backfill, scanner, webhook, or new index.
 - [`REQUEST_LOGS.md`](REQUEST_LOGS.md) — **Complete.** One structured Cloud Logging line per HTTP request (`surface`, credential `actorType`, route, status, latency). MCP `tools/call` adds tool name, outcome, and duration. No new Firestore writes.
 - [`notes.md`](features/notes.md) — **Complete.** Household notes for agents: a `notes` collection, REST `/api/notes`, and seven MCP tools. Markdown body, shared tags, bidirectional note and card links, token search, an ordinary `index` tag, archive, and current-state export. No note webhooks. The desktop card detail lists linked notes the viewer can read and edits that note's title and body. Production list and search wait until the `notes` composite index is Enabled.

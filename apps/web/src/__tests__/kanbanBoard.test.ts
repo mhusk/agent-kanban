@@ -122,25 +122,37 @@ describe('kanban drag projection', () => {
       overId: 'doing-b',
       overPlacement: 'after',
       activeGroup: 'doing',
-      activePinned: false,
     });
     expect(projected.groups.doing).toEqual(['doing-b', 'doing-a', 'doing-c']);
     expect(projected.targetGroup).toBe('doing');
     expect(projected.targetIndex).toBe(1);
   });
 
-  it('keeps a To-Do drag inside its pinned group', () => {
+  it('keeps pin-a before pin-b when a drag stays inside To-Do', () => {
     const projected = projectKanbanDrag({
       groups,
       movingIds: ['pin-a'],
-      overId: 'free-a',
-      overPlacement: 'before',
+      overId: 'pin-b',
+      overPlacement: 'after',
       activeGroup: 'todo-pinned',
-      activePinned: true,
     });
-    expect(projected.groups['todo-pinned']).toEqual(['pin-b', 'pin-a']);
+    expect(projected.groups['todo-pinned']).toEqual(['pin-a', 'pin-b']);
     expect(projected.groups['todo-unpinned']).toEqual(['free-a', 'free-b', 'free-c']);
     expect(projected.targetGroup).toBe('todo-pinned');
+  });
+
+  it('removes a Doing card from Doing when it hovers To-Do and does not insert it there', () => {
+    const projected = projectKanbanDrag({
+      groups,
+      movingIds: ['doing-a'],
+      overId: 'free-b',
+      overPlacement: 'before',
+      activeGroup: 'doing',
+    });
+    expect(projected.groups.doing).toEqual(['doing-b', 'doing-c']);
+    expect(projected.groups['todo-pinned']).toEqual(['pin-a', 'pin-b']);
+    expect(projected.groups['todo-unpinned']).toEqual(['free-a', 'free-b', 'free-c']);
+    expect(projected.targetGroup).toBe('todo-unpinned');
   });
 
   it('moves a multi-select block in visual order and leaves the other To-Do group behind', () => {
@@ -157,7 +169,6 @@ describe('kanban drag projection', () => {
       overId: 'doing-b',
       overPlacement: 'before',
       activeGroup: 'todo-unpinned',
-      activePinned: false,
     });
     expect(projected.groups.doing).toEqual(['doing-a', 'free-a', 'free-c', 'doing-b', 'doing-c']);
     expect(projected.groups['todo-unpinned']).toEqual(['free-b']);
@@ -199,7 +210,29 @@ describe('positional drop updates', () => {
         target: 'todo',
         now,
       }),
-    ).toEqual([{ cardId: 'snoozed', sortOrder: 500, deferUntil: null }]);
+    ).toEqual([{ cardId: 'snoozed', status: 'todo', sortOrder: null, deferUntil: null }]);
+  });
+
+  it('clears sortOrder when a Doing card enters To-Do and writes nothing for a card already there', () => {
+    expect(
+      buildPositionalDropUpdates({
+        destination: [placed('free-a', null, { status: 'todo' })],
+        moving: [placed('doing-a', 1500, { status: 'doing' })],
+        targetIndex: 0,
+        target: 'todo',
+        now,
+      }),
+    ).toEqual([{ cardId: 'doing-a', status: 'todo', sortOrder: null }]);
+
+    expect(
+      buildPositionalDropUpdates({
+        destination: [placed('free-a', 1000, { status: 'todo' })],
+        moving: [placed('free-a', 1000, { status: 'todo' })],
+        targetIndex: 1,
+        target: 'todo',
+        now,
+      }),
+    ).toEqual([]);
   });
 
   it('patches the board cache and steps keyboard order until the group edge', () => {

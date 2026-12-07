@@ -140,12 +140,12 @@ describe('Card handler & service unit tests', () => {
     ]);
   });
 
-  it('puts manual sortOrder ahead of priority in To-Do and null sortOrder ahead of positions in Doing', () => {
+  it('ranks a higher To-Do score ahead of sortOrder and keeps null sortOrder ahead of positions in Doing', () => {
     const manual = makeCard({ id: 'manual', sortOrder: 1000, priorityScore: 1 });
     const scored = makeCard({ id: 'scored', sortOrder: null, priorityScore: 99 });
     expect([scored, manual].sort(compareTodoCards).map((card) => card.id)).toEqual([
-      'manual',
       'scored',
+      'manual',
     ]);
 
     const fresh = makeCard({

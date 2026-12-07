@@ -72,35 +72,17 @@ function compareNullableNumberDesc(left: number | null, right: number | null): n
   return right - left;
 }
 
-/** Non-null sort orders come first, then ascending. Nulls tie. */
-function compareSortOrderNonNullFirst(left: number | null, right: number | null): number {
-  if (left === null && right === null) {
-    return 0;
-  }
-  if (left === null) {
-    return 1;
-  }
-  if (right === null) {
-    return -1;
-  }
-  return left - right;
-}
-
 function compareId(left: string, right: string): number {
   return left.localeCompare(right);
 }
 
 /**
- * To-Do order: pinned DESC, sortOrder ASC (non-null first), priorityScore DESC
- * (nulls last), due ASC (nulls last), createdAt ASC, id ASC.
+ * To-Do order: pinned first, then priorityScore DESC (nulls last), due ASC
+ * (nulls last), createdAt ASC, id ASC. A stored sortOrder is ignored.
  */
 export function compareTodoCards(left: SortableCard, right: SortableCard): number {
   if (left.pinned !== right.pinned) {
     return left.pinned ? -1 : 1;
-  }
-  const sortDiff = compareSortOrderNonNullFirst(left.sortOrder, right.sortOrder);
-  if (sortDiff !== 0) {
-    return sortDiff;
   }
   const scoreDiff = compareNullableNumberDesc(left.priorityScore, right.priorityScore);
   if (scoreDiff !== 0) {

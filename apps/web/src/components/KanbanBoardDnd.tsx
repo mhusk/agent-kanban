@@ -128,7 +128,6 @@ interface DragSession {
   cardIds: string[];
   activeGroup: KanbanGroupId;
   origin: KanbanColumnId;
-  pinned: boolean;
   width: number;
   title: string;
 }
@@ -319,7 +318,6 @@ export function KanbanBoardDnd({
       overId,
       overPlacement: placement,
       activeGroup: session.activeGroup,
-      activePinned: session.pinned,
     });
   };
 
@@ -342,7 +340,6 @@ export function KanbanBoardDnd({
       cardIds: movingIds,
       activeGroup: located.group,
       origin: columnForGroup(located.group),
-      pinned: card.pinned,
       width,
       title: card.title,
     };
@@ -364,7 +361,6 @@ export function KanbanBoardDnd({
         overId: cardId,
         overPlacement: 'before',
         activeGroup: located.group,
-        activePinned: card.pinned,
       }),
     );
   };

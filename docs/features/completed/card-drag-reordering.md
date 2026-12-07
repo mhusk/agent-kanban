@@ -1,5 +1,7 @@
 # Implementation Plan: Animated Board Drag-and-Drop & Persisted Card Reordering
 
+Current To-Do order is pinned, then priority score, and a saved drag position is ignored in that column. See [todo-column-priority-sort.md](todo-column-priority-sort.md).
+
 - **Date:** 2026-11-29
 - **Status:** Complete
 - **Scope:** Shared card schema & ordering helpers (`packages/shared`), Card API & MCP persistence (`apps/api`), and Desktop Kanban Board drag-and-drop & keyboard reordering (`apps/web`). Mobile/List drag-and-drop is deferred to a follow-up (though mobile lists automatically reflect the persisted order from the API). No new Firestore composite indexes or cloud primitives required. Building waits until asked.
