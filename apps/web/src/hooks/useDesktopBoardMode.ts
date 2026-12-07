@@ -1,24 +1,20 @@
 import { useEffect, useState } from 'react';
+import {
+  DESKTOP_BOARD_MEDIA_QUERY,
+  DESKTOP_VIEW_STORAGE_KEY,
+  parseDesktopViewPreference,
+  resolveDesktopView,
+  type DesktopViewPreference,
+} from '../lib/clientSurface.js';
 import { isActivationTarget, isEditableTarget, isInsideOpenDialog } from '../lib/shortcuts.js';
 
-export const DESKTOP_BOARD_MEDIA_QUERY = '(min-width: 1024px)';
-export const DESKTOP_VIEW_STORAGE_KEY = 'agent-kanban:desktop-view';
-
-export type DesktopViewPreference = 'board' | 'list';
-
-export function parseDesktopViewPreference(value: string | null): DesktopViewPreference {
-  return value === 'list' ? 'list' : 'board';
-}
-
-export function resolveDesktopView(
-  isDesktop: boolean,
-  preference: DesktopViewPreference,
-): DesktopViewPreference {
-  if (!isDesktop) {
-    return 'list';
-  }
-  return preference;
-}
+export {
+  DESKTOP_BOARD_MEDIA_QUERY,
+  DESKTOP_VIEW_STORAGE_KEY,
+  parseDesktopViewPreference,
+  resolveDesktopView,
+};
+export type { DesktopViewPreference };
 
 function readPreference(): DesktopViewPreference {
   if (typeof window === 'undefined') {

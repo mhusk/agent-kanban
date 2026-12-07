@@ -14,11 +14,18 @@ export interface AuthContext {
   connectionId?: string;
 }
 
+/** Set by the MCP route so the request log can time tool calls and read the outcome. */
+export interface McpObservation {
+  startedNs: bigint;
+  readResponseText: () => string | null;
+}
+
 declare global {
   namespace Express {
     interface Request {
       requestId: string;
       auth?: AuthContext;
+      mcpObservation?: McpObservation;
     }
   }
 }

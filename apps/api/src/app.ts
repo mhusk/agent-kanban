@@ -16,6 +16,7 @@ import {
   isStorageEmulatorTransferEnabled,
 } from './handlers/attachments.js';
 import { AppError, parseWithSchema, type ErrorResponseBody } from './lib/errors.js';
+import { createRequestLogMiddleware } from './lib/requestLog.js';
 import { createAgentConnectionsRouter } from './routes/agentConnections.js';
 import { createAnalyticsRouter } from './routes/analytics.js';
 import { createCardsRouter } from './routes/cards.js';
@@ -178,6 +179,7 @@ export function createApp(configOverride?: AppConfig): Application {
 
   app.disable('x-powered-by');
   app.use(requestIdMiddleware);
+  app.use(createRequestLogMiddleware());
 
   if (isStorageEmulatorTransferEnabled(config)) {
     app.put(
