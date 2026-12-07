@@ -3,13 +3,14 @@ import {
   APP_NAME,
   BulkCardUpdateItemSchema,
   BulkPriorityUpdateItemSchema,
-  CardDueSchema,
   CardStatusSchema,
   CreateChecklistInputSchema,
   EntityIdSchema,
   EventTypeSchema,
   IsoDateOnlySchema,
   IsoDateTimeSchema,
+  cardDueSchema,
+  isoDateTimeSchema,
   NormalizedTagsSchema,
   NoteSchema,
   RecurrenceSchema,
@@ -440,15 +441,20 @@ export function createMcpServer(
         awareUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
         priorityScore: z.number().min(0).max(100).nullable().optional(),
         priorityReason: z.string().trim().min(1).max(500).nullable().optional(),
-        due: CardDueSchema.nullable().optional(),
+        due: cardDueSchema().nullable().optional(),
         dueFirm: z.boolean().optional(),
         dueHasTime: z.boolean().optional(),
         recurrence: RecurrenceSchema.nullable().optional(),
         pinned: z.boolean().optional(),
-        deferUntil: IsoDateTimeSchema.nullable().optional(),
-        followUpAt: IsoDateTimeSchema.nullable().optional(),
+        deferUntil: isoDateTimeSchema().nullable().optional(),
+        followUpAt: isoDateTimeSchema().nullable().optional(),
         waitingOn: WaitingOnInputSchema.optional(),
-        checkBackAt: CardDueSchema.nullable().optional(),
+        checkBackAt: cardDueSchema()
+          .describe(
+            'YYYY-MM-DD (09:00 in the household timezone) or an ISO-8601 datetime with offset',
+          )
+          .nullable()
+          .optional(),
         links: z
           .array(z.object({ url: z.string().url(), label: z.string().optional() }))
           .optional(),
@@ -488,21 +494,26 @@ export function createMcpServer(
           awareUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
           priorityScore: z.number().min(0).max(100).nullable().optional(),
           priorityReason: z.string().trim().min(1).max(500).nullable().optional(),
-          due: CardDueSchema.nullable().optional(),
+          due: cardDueSchema().nullable().optional(),
           dueFirm: z.boolean().optional(),
           dueHasTime: z.boolean().optional(),
           recurrence: RecurrenceSchema.nullable().optional(),
           pinned: z.boolean().optional(),
           sortOrder: z.number().finite().nullable().optional(),
-          deferUntil: IsoDateTimeSchema.nullable().optional(),
-          followUpAt: IsoDateTimeSchema.nullable().optional(),
+          deferUntil: isoDateTimeSchema().nullable().optional(),
+          followUpAt: isoDateTimeSchema().nullable().optional(),
           waitingOn: WaitingOnInputSchema.optional(),
-          checkBackAt: CardDueSchema.nullable().optional(),
+          checkBackAt: cardDueSchema()
+            .describe(
+              'YYYY-MM-DD (09:00 in the household timezone) or an ISO-8601 datetime with offset',
+            )
+            .nullable()
+            .optional(),
           archived: z.boolean().optional(),
           links: z.array(UpdateLinkAttachmentInputSchema).optional(),
           trelloUrl: z.string().url().nullable().optional(),
           trelloShortLink: z.string().nullable().optional(),
-          ifUpdatedAt: IsoDateTimeSchema.optional(),
+          ifUpdatedAt: isoDateTimeSchema().optional(),
           note: NoteSchema.optional(),
           agentName: z.string().trim().min(1).max(120).optional(),
         })
