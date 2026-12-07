@@ -2,8 +2,6 @@ import { z } from 'zod';
 
 export const EntityIdSchema = z.string().trim().min(1).max(128);
 
-export const IsoDateTimeSchema = z.string().datetime({ offset: true });
-
 const ISO_DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const LEGACY_MIDNIGHT_UTC_REGEX = /^\d{4}-\d{2}-\d{2}T00:00(?::00(?:\.000)?)?Z$/;
 
@@ -27,17 +25,36 @@ export function isLegacyMidnightUtcDateOnly(value: string): boolean {
   return LEGACY_MIDNIGHT_UTC_REGEX.test(value.trim());
 }
 
-export const IsoDateOnlySchema = z
-  .string()
-  .trim()
-  .refine(isValidIsoDateOnly, { message: 'Invalid calendar date (expected YYYY-MM-DD)' })
-  .describe('Calendar date YYYY-MM-DD');
+/**
+ * Each call returns a new Zod instance.
+ * MCP JSON Schema emits `$ref` when two fields share one instance, which made
+ * `checkBackAt` point at `#/properties/due`.
+ */
+export function calendarDateSchema() {
+  return z
+    .string()
+    .trim()
+    .refine(isValidIsoDateOnly, { message: 'Invalid calendar date (expected YYYY-MM-DD)' })
+    .describe('Calendar date YYYY-MM-DD');
+}
 
-export const CardDueSchema = z
-  .union([IsoDateOnlySchema, IsoDateTimeSchema])
-  .describe(
-    'Calendar date YYYY-MM-DD (preferred for date-only dues) or ISO-8601 datetime with offset',
-  );
+export function isoDateTimeSchema() {
+  return z.string().datetime({ offset: true });
+}
+
+export function cardDueSchema() {
+  return z
+    .union([calendarDateSchema(), isoDateTimeSchema()])
+    .describe(
+      'Calendar date YYYY-MM-DD (preferred for date-only dues) or ISO-8601 datetime with offset',
+    );
+}
+
+export const IsoDateOnlySchema = calendarDateSchema();
+
+export const IsoDateTimeSchema = isoDateTimeSchema();
+
+export const CardDueSchema = cardDueSchema();
 
 export const TagSchema = z.string().trim().min(1).max(50);
 
