@@ -26,6 +26,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
+- [`REQUEST_LOGS.md`](REQUEST_LOGS.md) — **Complete.** One structured Cloud Logging line per HTTP request (`surface`, credential `actorType`, route, status, latency). MCP `tools/call` adds tool name, outcome, and duration. No new Firestore writes.
 - [`notes.md`](features/notes.md) — **Complete.** Household notes for agents: a `notes` collection, REST `/api/notes`, and seven MCP tools. Markdown body, shared tags, bidirectional note and card links, token search, an ordinary `index` tag, archive, and current-state export. No note webhooks. The desktop card detail lists linked notes the viewer can read and edits that note's title and body. Production list and search wait until the `notes` composite index is Enabled.
 - [`weekly-analytics.md`](features/weekly-analytics.md) — **Complete.** Monday–Sunday factory-line analytics for visible cards: 8-week throughput split into one-off and recurring work, inflow versus outflow, WIP age, a completed-week drill-down, and a stale-card queue with inline Snooze, Move, and Archive. Shared by `GET /api/analytics/weekly` and MCP `get_weekly_analytics`. Desktop board opens it in a dialog; Mobile opens `/analytics`.
 - [`checklist-item-due-dates.md`](features/completed/checklist-item-due-dates.md) — **Complete.** Optional calendar due date on each checklist item. The card due date becomes the earliest open item date, clears when none remain, and a repeating completion shifts every item date forward by the card's step.

@@ -5,6 +5,7 @@ import { getConfig, type AppConfig } from '../config.js';
 import { EMULATOR_JWT_ISSUER } from '../lib/emulatorAuth.js';
 import { AppError } from '../lib/errors.js';
 import { resolvePublicOrigin } from '../lib/origin.js';
+import { captureResponseText, readMcpRequest } from '../lib/requestLog.js';
 import { createMcpServer } from '../mcp/server.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
 
@@ -51,6 +52,14 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
   };
 
   router.post('/mcp', requireMcpAuth, (req: Request, res: Response, next: NextFunction) => {
+    // Credential actor stays on req.auth (JWT human vs API key agent). Tool handlers
+    // still stamp actorType agent via toMcpAgentAuth. Capture only tools/call bodies.
+    const mcpRequest = readMcpRequest(req.body);
+    if (mcpRequest.method === 'tools/call') {
+      const readResponseText = captureResponseText(res);
+      req.mcpObservation = { startedNs: process.hrtime.bigint(), readResponseText };
+    }
+
     void (async () => {
       const auth = req.auth;
       if (!auth) {

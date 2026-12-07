@@ -42,6 +42,7 @@ flowchart LR
 - **Agent Loop Suppression:** Writes with `actorType === 'agent'` (API keys and `/mcp` calls) are attributed in `activity` (`"<agentName> via <platform> (agent)"`, or `"<platform> (agent)"` when both match) and **never** emit events to `events/{eventId}` or trigger webhooks.
 - **No Plaintext Secrets:** Agent API keys are stored only as SHA-256 hashes; webhook secrets are envelope-encrypted with AES-256-GCM using `WEBHOOK_ENCRYPTION_KEY`.
 - **Fail-Closed Emulator Guard:** `AUTH_MODE=emulator` is strictly refused at boot outside `FUNCTIONS_EMULATOR=true` or `NODE_ENV=test`.
+- **Request logs:** Every API request writes one structured Cloud Logging line (`message=request`) with surface (`web_ui`, `mobile_ui`, `mcp`, `api`, `system`), credential actor, route, status, and latency. MCP `tools/call` also records the tool name, outcome, and duration. Field list: [`docs/REQUEST_LOGS.md`](docs/REQUEST_LOGS.md).
 
 ---
 

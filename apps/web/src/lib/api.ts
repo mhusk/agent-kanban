@@ -39,6 +39,7 @@ import {
   type WeeklyAnalyticsResponse,
   type WebhookAuthType,
 } from '@agent-kanban/shared';
+import { CLIENT_SURFACE_HEADER, readClientSurface } from './clientSurface.js';
 
 export interface StructuredErrorPayload {
   error?: {
@@ -112,6 +113,12 @@ function toApiError(status: number, payload: unknown, statusText: string): ApiEr
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
+  if (!headers.has(CLIENT_SURFACE_HEADER)) {
+    const surface = readClientSurface();
+    if (surface) {
+      headers.set(CLIENT_SURFACE_HEADER, surface);
+    }
+  }
 
   if (options.getAccessToken) {
     const token = await options.getAccessToken();
