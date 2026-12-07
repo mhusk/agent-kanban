@@ -126,6 +126,15 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
 - **Discovery Metadata:** `https://<your-domain>/.well-known/oauth-protected-resource` (RFC 9728)
 - **Authentication:** WorkOS OAuth 2.1 Bearer JWT or personal API key (`Authorization: Bearer <token>`), plus optional `X-Agent-Name` header for activity attribution.
   - **Static API key setup (e.g., Grok `Connect Apps → Add MCP Server`):** Point to `https://<your-domain>/mcp` and set custom HTTP headers `Authorization: Bearer <API_KEY>` (and optional `X-Agent-Name: Chief of Staff`) so clients don't attempt OAuth Dynamic Client Registration against WorkOS.
+
+#### After changing MCP tools
+
+Grok Bot custom connectors cache `tools/list` and do not re-list after a deploy. `serverInfo.version` is `SHARED_VERSION`.
+
+1. Bump `SHARED_VERSION` in `packages/shared/src/index.ts` and update the tools fixture: `pnpm mcp:tools-fixture`.
+2. After deploy, refresh the Grok Bot connector by adding or changing a dummy header such as `X-Mcp-Rev: <n>`, or by removing the connector and adding it again.
+3. Start a new chat and verify the new fields appear.
+
 - Includes 33 shared-handler tools: `list_cards`, `list_recurring_cards`, `list_tags`, `list_users`, `get_card`, `get_card_by_trello`, `search_cards`, `smart_query_cards`, `get_workspace_snapshot`, `get_weekly_analytics`, `create_card`, `update_card`, `bulk_update_cards`, `bulk_update_priorities`, `bulk_complete_cards`, `change_card_status`, `complete_card`, `request_card_rescore`, `archive_card`, `get_activity`, `add_comment`, `manage_checklist`, `toggle_checklist_item`, `manage_link`, `list_events`, `manage_subscriptions`, `list_notes`, `get_note`, `search_notes`, `create_note`, `update_note`, `archive_note`, and `export_notes`.
 - **MCP & Card API highlights:**
   - `list_cards` and `get_workspace_snapshot` default to `compact` rows on `/mcp` with `compact`, `returned`, `limit`, `hasMore`, `nextCursor`, and `totalCount`/`totalOpenCount` metadata plus cursor (`cursor`) and byte-budget pagination (`maxPageBytes: 15000`); use `get_card` (`cardId` or `id`) for full card detail. Legacy stored `dueHasTime: false` timestamps are normalized to `YYYY-MM-DD` in compact responses (use `pnpm exec tsx scripts/backfill-date-only-dues.ts [--apply]` to backfill Firestore documents). Internal `searchTokens` is stripped from all REST and MCP card responses, and oversized MCP responses return a structured `RESPONSE_TOO_LARGE` error instead of silent truncation.
