@@ -9,6 +9,7 @@ import {
   EventTypeSchema,
   IsoDateOnlySchema,
   IsoDateTimeSchema,
+  actionableFromInputSchema,
   cardDueSchema,
   isoDateTimeSchema,
   NormalizedTagsSchema,
@@ -204,7 +205,7 @@ export function createMcpServer(
     'list_cards',
     {
       description:
-        'List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows (`compact: true`) and paged responses (`returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`); pass `cursor` for next page or call `get_card` for full card detail.',
+        'List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows (`compact: true`) and paged responses (`returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`); pass `cursor` for next page or call `get_card` for full card detail. Skip a card for focus when actionableFrom is in the future.',
       inputSchema: {
         status: z.string().optional(),
         tag: z.string().optional(),
@@ -313,7 +314,7 @@ export function createMcpServer(
     'get_workspace_snapshot',
     {
       description:
-        'Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows (`compact: true`) with `returned`, `limit`, `hasMore`, `nextCursor`, and `totalOpenCount`; pass `cursor` to page remaining open cards or call `get_card` for full card detail.',
+        'Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows (`compact: true`) with `returned`, `limit`, `hasMore`, `nextCursor`, and `totalOpenCount`; pass `cursor` to page remaining open cards or call `get_card` for full card detail. Skip a card for focus when actionableFrom is in the future.',
       inputSchema: {
         view: z.enum(['compact', 'full']).optional(),
         limit: z.number().int().min(1).max(200).optional(),
@@ -431,7 +432,7 @@ export function createMcpServer(
     'create_card',
     {
       description:
-        'Create a new card. `assignedUserIds`/`awareUserIds` accept canonical user IDs, handles, or `@handles` (see `list_users`). `due` accepts plain `YYYY-MM-DD` (recommended for date-only dues) or ISO datetime; `waitingOn` accepts a string, `{ person, reason? }`, or `null`; `checkBackAt` accepts `YYYY-MM-DD` (resolves to 09:00 local time) or ISO datetime. Consider setting `priorityScore` (0-100) and `priorityReason` directly when creating as an agent, since agent writes do not trigger the human auto-score webhook. When importing a Trello item, first check `search_cards` and `get_card_by_trello`; duplicate `trelloShortLink` creates fail with `DUPLICATE_TRELLO_CARD` (`details.existingCardId` & `details.cardUrl`; HTTP 409 on REST).',
+        'Create a new card. `assignedUserIds`/`awareUserIds` accept canonical user IDs, handles, or `@handles` (see `list_users`). `due` accepts plain `YYYY-MM-DD` (recommended for date-only dues) or ISO datetime; `waitingOn` accepts a string, `{ person, reason? }`, or `null`; `checkBackAt` and `actionableFrom` accept `YYYY-MM-DD` (resolves to 09:00 local time) or ISO datetime. Null `actionableFrom` means the card is actionable now. Consider setting `priorityScore` (0-100) and `priorityReason` directly when creating as an agent, since agent writes do not trigger the human auto-score webhook. When importing a Trello item, first check `search_cards` and `get_card_by_trello`; duplicate `trelloShortLink` creates fail with `DUPLICATE_TRELLO_CARD` (`details.existingCardId` & `details.cardUrl`; HTTP 409 on REST).',
       inputSchema: {
         title: z.string().trim().min(1).max(300),
         description: z.string().max(20000).optional(),
@@ -444,6 +445,7 @@ export function createMcpServer(
         due: cardDueSchema().nullable().optional(),
         dueFirm: z.boolean().optional(),
         dueHasTime: z.boolean().optional(),
+        actionableFrom: actionableFromInputSchema().nullable().optional(),
         recurrence: RecurrenceSchema.nullable().optional(),
         pinned: z.boolean().optional(),
         deferUntil: isoDateTimeSchema().nullable().optional(),
@@ -482,7 +484,7 @@ export function createMcpServer(
     'update_card',
     {
       description:
-        'Update card fields (including `links`, `linkedNoteIds`, `waitingOn` string/`{ person, reason? }`/`null`, `checkBackAt`, and user ID/handle/`@handle` assignments) with optional `ifUpdatedAt` precondition. Unknown fields are strictly rejected (`-32602` on MCP / HTTP 400 `VALIDATION_ERROR` on REST).',
+        'Update card fields (including `links`, `linkedNoteIds`, `waitingOn` string/`{ person, reason? }`/`null`, `checkBackAt`, `actionableFrom`, and user ID/handle/`@handle` assignments) with optional `ifUpdatedAt` precondition. Unknown fields are strictly rejected (`-32602` on MCP / HTTP 400 `VALIDATION_ERROR` on REST).',
       inputSchema: z
         .object({
           cardId: EntityIdSchema,
@@ -497,6 +499,7 @@ export function createMcpServer(
           due: cardDueSchema().nullable().optional(),
           dueFirm: z.boolean().optional(),
           dueHasTime: z.boolean().optional(),
+          actionableFrom: actionableFromInputSchema().nullable().optional(),
           recurrence: RecurrenceSchema.nullable().optional(),
           pinned: z.boolean().optional(),
           sortOrder: z.number().finite().nullable().optional(),

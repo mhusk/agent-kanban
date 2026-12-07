@@ -147,6 +147,7 @@ export const CardSchema = z.object({
   due: CardDueSchema.nullable(),
   dueFirm: z.boolean().default(false),
   dueHasTime: z.boolean().default(false),
+  actionableFrom: IsoDateTimeSchema.nullable().default(null),
   recurrence: RecurrenceSchema.nullable(),
   pinned: z.boolean().default(false),
   sortOrder: z.number().finite().nullable().default(null),
@@ -185,6 +186,7 @@ export const CompactCardSchema = z.object({
   due: CardDueSchema.nullable(),
   dueHasTime: z.boolean(),
   dueFirm: z.boolean(),
+  actionableFrom: IsoDateTimeSchema.nullable(),
   pinned: z.boolean(),
   followUpAt: IsoDateTimeSchema.nullable(),
   waitingOn: z.string().trim().min(1).max(200).nullable(),
@@ -311,6 +313,16 @@ export const SearchCardsQuerySchema = z
   }));
 export type SearchCardsQuery = z.infer<typeof SearchCardsQuerySchema>;
 
+/**
+ * Fresh instance per call so MCP JSON Schema does not `$ref` `actionableFrom` to `due`.
+ * `YYYY-MM-DD` is resolved to 09:00 in the household timezone on write.
+ */
+export function actionableFromInputSchema() {
+  return cardDueSchema().describe(
+    'YYYY-MM-DD (09:00 in the household timezone) or an ISO-8601 datetime with offset. Null means the card is actionable now.',
+  );
+}
+
 export const CreateCardInputSchema = z.object({
   title: z.string().trim().min(1).max(300),
   description: z.string().max(20000).optional().default(''),
@@ -323,6 +335,7 @@ export const CreateCardInputSchema = z.object({
   due: cardDueSchema().nullable().optional().default(null),
   dueFirm: z.boolean().optional().default(false),
   dueHasTime: z.boolean().optional().default(false),
+  actionableFrom: actionableFromInputSchema().nullable().optional().default(null),
   recurrence: RecurrenceSchema.nullable().optional().default(null),
   pinned: z.boolean().optional().default(false),
   sortOrder: z.number().finite().nullable().optional(),
@@ -352,6 +365,7 @@ export const UpdateCardInputSchema = z
     due: cardDueSchema().nullable().optional(),
     dueFirm: z.boolean().optional(),
     dueHasTime: z.boolean().optional(),
+    actionableFrom: actionableFromInputSchema().nullable().optional(),
     recurrence: RecurrenceSchema.nullable().optional(),
     pinned: z.boolean().optional(),
     sortOrder: z.number().finite().nullable().optional(),

@@ -1,7 +1,14 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createCardHandler, updateCardHandler } from '../src/handlers/cards.js';
+import {
+  changeCardStatusHandler,
+  createCardHandler,
+  getCardByIdHandler,
+  listCardsHandler,
+  updateCardHandler,
+} from '../src/handlers/cards.js';
+import { workspaceSnapshotHandler } from '../src/handlers/priorities.js';
 import type { AuthContext } from '../src/types/express.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -126,5 +133,136 @@ describe('create_card and update_card schedule fields (Emulator)', () => {
     expect(updated.card.dueHasTime).toBe(false);
     expect(updated.card.checkBackAt).toBe(CHECK_BACK);
     expect(updated.card.deferUntil).toBe(DEFER_UNTIL);
+  });
+
+  it('keeps a future actionableFrom on the board and out of the snooze list', async () => {
+    const now = new Date('2026-12-01T15:00:00.000Z');
+    const morning = '2026-12-15T14:00:00.000Z';
+    const created = await createCardHandler(
+      auth,
+      {
+        title: 'Do any time before the deadline',
+        due: '2026-12-20',
+        dueHasTime: false,
+        checkBackAt: CHECK_BACK,
+        deferUntil: null,
+        actionableFrom: '2026-12-15',
+      },
+      { db, householdTimezone: TZ, now: () => now },
+    );
+    const cardId = created.body.id;
+    expect(created.body.card).toMatchObject({
+      due: '2026-12-20',
+      dueHasTime: false,
+      checkBackAt: CHECK_BACK,
+      deferUntil: null,
+      followUpAt: null,
+      actionableFrom: morning,
+    });
+
+    const fetched = await getCardByIdHandler(auth, cardId, { db });
+    expect(fetched.card.actionableFrom).toBe(morning);
+
+    const listed = await listCardsHandler(auth, {}, { db, defaultView: 'compact', now: () => now });
+    const compactRow = listed.cards.find((card) => card.id === cardId);
+    expect(compactRow).toMatchObject({ actionableFrom: morning, due: '2026-12-20' });
+
+    const snapshot = await workspaceSnapshotHandler(auth, {
+      db,
+      householdTimezone: TZ,
+      now: () => now,
+      query: { view: 'compact' },
+    });
+    expect(snapshot.cards.some((card) => card.id === cardId)).toBe(true);
+    expect(snapshot.deferredCards.some((card) => card.id === cardId)).toBe(false);
+    expect(snapshot.cards.find((card) => card.id === cardId)).toMatchObject({
+      actionableFrom: morning,
+    });
+
+    const doing = await changeCardStatusHandler(auth, cardId, { status: 'doing' }, { db });
+    expect(doing.card.status).toBe('doing');
+    expect(doing.card.actionableFrom).toBe(morning);
+    expect(doing.card.deferUntil).toBeNull();
+
+    const cleared = await updateCardHandler(
+      auth,
+      cardId,
+      { actionableFrom: null },
+      { db, householdTimezone: TZ },
+    );
+    expect(cleared.card.actionableFrom).toBeNull();
+    expect(cleared.card.due).toBe('2026-12-20');
+    expect(cleared.card.checkBackAt).toBe(CHECK_BACK);
+
+    const timed = await updateCardHandler(
+      auth,
+      cardId,
+      { actionableFrom: '2026-12-18T16:00:00.000Z' },
+      { db, householdTimezone: TZ },
+    );
+    expect(timed.card.actionableFrom).toBe('2026-12-18T16:00:00.000Z');
+    expect(timed.card.due).toBe('2026-12-20');
+    expect(timed.card.dueHasTime).toBe(false);
+
+    const snoozed = await createCardHandler(
+      auth,
+      {
+        title: 'Snoozed until later',
+        due: '2026-12-20',
+        deferUntil: '2026-12-20T15:00:00.000Z',
+        actionableFrom: '2026-12-18T16:00:00.000Z',
+      },
+      { db, householdTimezone: TZ, now: () => now },
+    );
+    const afterSnooze = await workspaceSnapshotHandler(auth, {
+      db,
+      householdTimezone: TZ,
+      now: () => now,
+      query: { view: 'compact' },
+    });
+    expect(snoozed.body.card.deferUntil).toBe('2026-12-20T15:00:00.000Z');
+    expect(afterSnooze.cards.some((card) => card.id === snoozed.body.id)).toBe(false);
+    expect(afterSnooze.deferredCards.find((card) => card.id === snoozed.body.id)).toMatchObject({
+      actionableFrom: '2026-12-18T16:00:00.000Z',
+    });
+
+    const legacyId = 'card-legacy-no-actionable-from';
+    await db
+      .collection('cards')
+      .doc(legacyId)
+      .set({
+        title: 'Legacy card without actionableFrom',
+        description: '',
+        status: 'todo',
+        tags: [],
+        assignedUserIds: ['user-alex'],
+        awareUserIds: [],
+        visibleToUserIds: ['user-alex'],
+        priorityScore: null,
+        priorityReason: null,
+        due: '2026-12-20',
+        dueHasTime: false,
+        recurrence: null,
+        links: [],
+        checklists: [],
+        archived: false,
+        enteredStatusAt: '2026-12-01T12:00:00.000Z',
+        lastTouchedAt: '2026-12-01T12:00:00.000Z',
+        createdBy: 'user-alex',
+        createdAt: '2026-12-01T12:00:00.000Z',
+        updatedAt: '2026-12-01T12:00:00.000Z',
+        searchTokens: ['legacy'],
+      });
+    const legacy = await getCardByIdHandler(auth, legacyId, { db });
+    expect(legacy.card.actionableFrom).toBeNull();
+    const legacySnapshot = await workspaceSnapshotHandler(auth, {
+      db,
+      householdTimezone: TZ,
+      now: () => now,
+      query: { view: 'compact' },
+    });
+    expect(legacySnapshot.cards.find((card) => card.id === legacyId)).toMatchObject({
+      actionableFrom: null,
+    });
   });
 });

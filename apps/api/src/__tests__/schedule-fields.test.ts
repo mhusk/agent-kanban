@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CreateCardInputSchema,
   UpdateCardInputSchema,
+  resolveActionableFromIso,
   resolveCheckBackAtIso,
 } from '@agent-kanban/shared';
 import { normalizeDueWrite } from '../handlers/cards.js';
@@ -13,7 +14,9 @@ const DUE = '2026-12-11T17:00:00-05:00';
 const CHECK_BACK = '2026-12-09T14:30:00-05:00';
 const FOLLOW_UP = '2026-12-10T09:15:00-05:00';
 const DEFER_UNTIL = '2026-12-08T08:00:00-05:00';
+const ACTIONABLE_FROM = '2026-12-07T11:00:00-05:00';
 const TZ = 'America/New_York';
+const FOCUS_SKIP_SENTENCE = 'Skip a card for focus when actionableFrom is in the future.';
 
 const auth = {
   userId: 'user-alex',
@@ -70,19 +73,33 @@ describe('MCP schedule fields stay independent', () => {
     await closeServer?.();
   });
 
-  it('does not alias due, checkBackAt, followUpAt, or deferUntil with $ref', () => {
+  it('does not alias due, checkBackAt, followUpAt, deferUntil, or actionableFrom with $ref', () => {
     for (const name of ['create_card', 'update_card'] as const) {
       const tool = tools.find((entry) => entry.name === name);
       const properties = toolProperties(tool?.inputSchema);
-      for (const key of ['due', 'checkBackAt', 'followUpAt', 'deferUntil'] as const) {
+      for (const key of [
+        'due',
+        'checkBackAt',
+        'followUpAt',
+        'deferUntil',
+        'actionableFrom',
+      ] as const) {
         const field = properties[key];
         expect(schemaHasRef(field), `${name}.${key} ${JSON.stringify(field)}`).toBe(false);
       }
       expect(JSON.stringify(properties.checkBackAt)).toContain('09:00');
       expect(JSON.stringify(properties.checkBackAt)).not.toContain('#/properties/due');
+      expect(JSON.stringify(properties.actionableFrom)).toContain('09:00');
+      expect(JSON.stringify(properties.actionableFrom)).not.toContain('#/properties/due');
+      expect(JSON.stringify(properties.actionableFrom)).not.toContain('#/properties/checkBackAt');
       expect(JSON.stringify(properties.due)).toContain('date-time');
       expect(JSON.stringify(properties.followUpAt)).toContain('date-time');
       expect(JSON.stringify(properties.deferUntil)).toContain('date-time');
+    }
+
+    for (const name of ['list_cards', 'get_workspace_snapshot'] as const) {
+      const tool = tools.find((entry) => entry.name === name);
+      expect(tool?.description).toContain(FOCUS_SKIP_SENTENCE);
     }
 
     const bulk = tools.find((entry) => entry.name === 'bulk_update_cards');
@@ -165,5 +182,33 @@ describe('schedule writes keep each field', () => {
       dueHasTime: true,
     });
     expect(resolveCheckBackAtIso(parsed.checkBackAt ?? null, TZ)).toBe(CHECK_BACK);
+  });
+
+  it('stores and clears actionableFrom without borrowing due or checkBackAt', () => {
+    const created = CreateCardInputSchema.parse({
+      title: 'Wait for the reminder',
+      due: '2026-12-20',
+      dueHasTime: false,
+      checkBackAt: CHECK_BACK,
+      actionableFrom: '2026-12-15',
+    });
+    expect(created.due).toBe('2026-12-20');
+    expect(created.dueHasTime).toBe(false);
+    expect(created.checkBackAt).toBe(CHECK_BACK);
+    expect(created.actionableFrom).toBe('2026-12-15');
+    expect(created.deferUntil).toBeNull();
+    expect(resolveActionableFromIso(created.actionableFrom, TZ)).toBe('2026-12-15T14:00:00.000Z');
+    expect(resolveCheckBackAtIso(created.checkBackAt, TZ)).toBe(CHECK_BACK);
+
+    const updated = UpdateCardInputSchema.parse({
+      actionableFrom: ACTIONABLE_FROM,
+      due: DUE,
+      dueHasTime: true,
+    });
+    expect(updated.actionableFrom).toBe(ACTIONABLE_FROM);
+    expect(updated.due).toBe(DUE);
+    expect(updated.checkBackAt).toBeUndefined();
+    expect(UpdateCardInputSchema.parse({ actionableFrom: null }).actionableFrom).toBeNull();
+    expect(CreateCardInputSchema.parse({ title: 'Open now' }).actionableFrom).toBeNull();
   });
 });
