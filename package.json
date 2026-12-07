@@ -12,6 +12,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit && pnpm -r typecheck",
     "hygiene:check": "node scripts/check-hygiene.mjs",
+    "mcp:tools-fixture": "tsx apps/api/src/mcp/updateToolsFixture.ts",
     "build": "pnpm -r build",
     "test": "vitest run && pnpm -r --if-present test",
     "test:e2e": "node scripts/playwright-test.mjs",

@@ -52,6 +52,7 @@ Never violate these rules while implementing any step:
   - Only `actorType === 'human'` writes and scheduled time checks (`card.due_soon`, `card.overdue`) emit events.
 - **Shared Handlers for REST & MCP:**
   - MCP tools in `/mcp` MUST call the exact same typed handler/service functions as the Express REST routes—never duplicate business logic, validation, or visibility checks.
+- Any MCP tool or schema change must bump `SHARED_VERSION` and update the tools fixture (`pnpm mcp:tools-fixture`).
 - **No Plaintext Webhook Secrets:**
   - Subscription secrets MUST be envelope-encrypted (AES-256-GCM) with `WEBHOOK_ENCRYPTION_KEY` before writing to Firestore, and API keys MUST be stored only as SHA-256 hashes.
 
