@@ -83,6 +83,8 @@ export interface CreateMcpServerOptions {
   householdTimezone?: string;
   publicOrigin?: string;
   maxResponseBytes?: number;
+  /** Already-validated `X-Request-Id` from the HTTP request, when the caller has one. */
+  requestId?: string;
 }
 
 const MAX_AGENT_NAME_LENGTH = 120;
@@ -143,7 +145,96 @@ export function okToolResult(
   };
 }
 
-function errorToolResult(error: unknown) {
+const SAFE_REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+const MAX_LOGGED_ERROR_TEXT = 2_000;
+const MAX_LOGGED_ERROR_STACK = 4_000;
+
+const UNEXPECTED_TOOL_ERROR_MESSAGE =
+  'The server hit an unexpected error while running this tool. Retrying once is reasonable; if the same call fails again, stop retrying and report the server-side problem.';
+
+interface UnexpectedToolErrorLog {
+  name: string;
+  thrownType?: string;
+  code?: string | number;
+  message?: string;
+  stack?: string;
+}
+
+function safeRequestId(requestId: string | undefined): string | undefined {
+  if (requestId !== undefined && SAFE_REQUEST_ID_PATTERN.test(requestId)) {
+    return requestId;
+  }
+  return undefined;
+}
+
+function redactForLog(value: string): string {
+  return value
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\bak_[A-Za-z0-9]{8}_[A-Za-z0-9_-]{20,}\b/g, '[redacted-token]')
+    .replace(/\bsk_(?:live|test|staging)_[A-Za-z0-9_-]+\b/g, '[redacted-token]')
+    .replace(/\bwhsec_[A-Za-z0-9+/=_-]{8,}\b/g, '[redacted-token]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[redacted-jwt]');
+}
+
+function clip(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  return `${value.slice(0, maxLength)}…`;
+}
+
+function readErrorCode(error: Error): string | number | undefined {
+  if (!('code' in error)) {
+    return undefined;
+  }
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 999) {
+    return code;
+  }
+  if (typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(code)) {
+    return code;
+  }
+  return undefined;
+}
+
+function describeUnexpectedToolError(error: unknown): UnexpectedToolErrorLog {
+  if (error instanceof Error) {
+    const code = readErrorCode(error);
+    return {
+      name: clip(redactForLog(error.name), 80),
+      ...(code !== undefined ? { code } : {}),
+      message: clip(redactForLog(error.message), MAX_LOGGED_ERROR_TEXT),
+      ...(typeof error.stack === 'string'
+        ? { stack: clip(redactForLog(error.stack), MAX_LOGGED_ERROR_STACK) }
+        : {}),
+    };
+  }
+
+  const thrownType = error === null ? 'null' : typeof error;
+  if (typeof error === 'string') {
+    return {
+      name: 'NonError',
+      thrownType,
+      message: clip(redactForLog(error), MAX_LOGGED_ERROR_TEXT),
+    };
+  }
+  return { name: 'NonError', thrownType };
+}
+
+function logUnexpectedToolError(error: unknown, requestId: string | undefined): void {
+  const id = safeRequestId(requestId) ?? 'unknown';
+  console.error(`[${id}] Unhandled MCP tool error:`, describeUnexpectedToolError(error));
+}
+
+function unexpectedToolErrorMessage(requestId: string | undefined): string {
+  if (requestId === undefined) {
+    return UNEXPECTED_TOOL_ERROR_MESSAGE;
+  }
+  return `${UNEXPECTED_TOOL_ERROR_MESSAGE} Include request id ${requestId}.`;
+}
+
+function errorToolResult(error: unknown, requestId?: string) {
   if (error instanceof AppError) {
     return {
       isError: true,
@@ -162,6 +253,8 @@ function errorToolResult(error: unknown) {
     };
   }
 
+  logUnexpectedToolError(error, requestId);
+  const id = safeRequestId(requestId);
   return {
     isError: true,
     content: [
@@ -170,7 +263,8 @@ function errorToolResult(error: unknown) {
         text: JSON.stringify({
           error: {
             code: 'INTERNAL_ERROR',
-            message: error instanceof Error ? error.message : 'Unexpected tool execution error',
+            message: unexpectedToolErrorMessage(id),
+            ...(id !== undefined ? { details: { requestId: id } } : {}),
           },
         }),
       },
@@ -178,11 +272,11 @@ function errorToolResult(error: unknown) {
   };
 }
 
-async function runTool(fn: () => Promise<unknown>, maxResponseBytes?: number) {
+async function runTool(fn: () => Promise<unknown>, maxResponseBytes?: number, requestId?: string) {
   try {
     return okToolResult(await fn(), maxResponseBytes);
   } catch (error) {
-    return errorToolResult(error);
+    return errorToolResult(error, requestId);
   }
 }
 
@@ -196,7 +290,8 @@ export function createMcpServer(
   });
 
   const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MCP_MAX_RESPONSE_BYTES;
-  const invokeTool = (fn: () => Promise<unknown>) => runTool(fn, maxResponseBytes);
+  const requestId = options.requestId;
+  const invokeTool = (fn: () => Promise<unknown>) => runTool(fn, maxResponseBytes, requestId);
   const agentAuth = (argAgentName?: string) =>
     toMcpAgentAuth(baseAuth, options.headerAgentName, argAgentName);
 

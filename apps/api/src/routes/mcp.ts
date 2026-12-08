@@ -71,6 +71,7 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
         headerAgentName: req.header('x-agent-name'),
         householdTimezone: config.householdTimezone,
         publicOrigin: resolvePublicOrigin(req),
+        requestId: req.requestId,
       });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
