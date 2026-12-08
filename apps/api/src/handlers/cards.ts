@@ -739,6 +739,7 @@ export async function createCardHandler(
         checklists,
         writtenDue.due,
         writtenDue.dueHasTime,
+        { dueFirm: input.dueFirm },
       );
       const tz = options.householdTimezone ?? getConfig().householdTimezone;
       const actionableFrom = resolveActionableFromIso(input.actionableFrom, tz);

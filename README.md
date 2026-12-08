@@ -143,7 +143,7 @@ Grok Bot custom connectors cache `tools/list` and do not re-list after a deploy.
   - Household notes (`list_notes`, `get_note`, `search_notes`, `create_note`, `update_note`, `archive_note`, `export_notes`) store markdown next to cards. Start at tag `index`. `search_notes` accepts `q` or `query` and returns compact paged excerpts. Note writes do not emit webhook events.
   - `due` accepts plain `YYYY-MM-DD` dates (`dueHasTime: false`), which stay anchored to `HOUSEHOLD_TIMEZONE`; `search_cards` accepts `q` or `query`; `get_card_by_trello` accepts `url`, `trelloUrl`, `shortLink`, or `trelloShortLink`.
   - `actionableFrom` is a nullable datetime on full cards and compact rows (`list_cards`, `get_card`, `get_workspace_snapshot`). Null means the card is actionable now and `due` is only the deadline. `YYYY-MM-DD` is stored as 09:00 in `HOUSEHOLD_TIMEZONE`. A future value stays in `snapshot.cards` and on the board; skip it for focus until that time. It does not snooze the card and does not change `deferUntil`, `checkBackAt`, `followUpAt`, or `due`.
-  - `manage_checklist` and `toggle_checklist_item` accept an optional item `due` (`YYYY-MM-DD` or `null`). The card due date becomes the earliest open item date, and a repeating completion shifts every dated item forward by the card's step.
+  - `manage_checklist` and `toggle_checklist_item` accept an optional item `due` (`YYYY-MM-DD` or `null`). An empty card due becomes the earliest open item date. A firm due stays put. A due set on the card stays put unless it is already that date-only earliest open item date. A repeating completion shifts every dated item forward by the card's step.
 
 v1.1 REST routes and the MCP tools that call the same handlers:
 
