@@ -450,8 +450,6 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
         title: 'Pack the lake cabin',
         assignedUserIds: ['user-alex'],
         awareUserIds: ['user-sam'],
-        due: '2026-12-20T15:00:00.000Z',
-        dueHasTime: true,
         checklists: [
           {
             title: 'Before leaving',
@@ -587,5 +585,141 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
       },
     );
     expect(samPatch.status).toBe(404);
+  });
+
+  it('does not replace a firm or explicit card due when a checklist item has a date', async () => {
+    const firm = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'File the quarterly report',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-18',
+        dueFirm: true,
+      },
+    });
+    expect(firm.status).toBe(201);
+    expect(firm.data.card.due).toBe('2026-12-18');
+    expect(firm.data.card.dueFirm).toBe(true);
+
+    const firmChecklist = await apiRequest<{ card: Card; checklist: Checklist }>(
+      `/api/cards/${firm.data.card.id}/checklists`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Prep',
+          items: [{ text: 'Pull last quarter figures', due: '2026-12-08' }],
+        },
+      },
+    );
+    expect(firmChecklist.status).toBe(201);
+    expect(firmChecklist.data.card.due).toBe('2026-12-18');
+    expect(firmChecklist.data.card.dueFirm).toBe(true);
+    expect(firmChecklist.data.card.dueHasTime).toBe(false);
+    expect(firmChecklist.data.checklist.items[0]?.due).toBe('2026-12-08');
+
+    const explicit = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Book the cabin',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-18T15:00:00.000Z',
+        dueHasTime: true,
+        dueFirm: false,
+      },
+    });
+    expect(explicit.status).toBe(201);
+
+    const explicitChecklist = await apiRequest<{ card: Card }>(
+      `/api/cards/${explicit.data.card.id}/checklists`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Before leaving',
+          items: [{ text: 'Shut the water', due: '2026-12-08' }],
+        },
+      },
+    );
+    expect(explicitChecklist.status).toBe(201);
+    expect(explicitChecklist.data.card.due).toBe('2026-12-18T15:00:00.000Z');
+    expect(explicitChecklist.data.card.dueHasTime).toBe(true);
+    expect(explicitChecklist.data.card.dueFirm).toBe(false);
+
+    const empty = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Pack the day bag',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(empty.status).toBe(201);
+    expect(empty.data.card.due).toBeNull();
+
+    const emptyChecklist = await apiRequest<{ card: Card }>(
+      `/api/cards/${empty.data.card.id}/checklists`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Bag',
+          items: [{ text: 'Raincoat', due: '2026-12-08' }],
+        },
+      },
+    );
+    expect(emptyChecklist.status).toBe(201);
+    expect(emptyChecklist.data.card.due).toBe('2026-12-08');
+    expect(emptyChecklist.data.card.dueHasTime).toBe(false);
+
+    const derived = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Order the filter',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(derived.status).toBe(201);
+    const derivedChecklist = await apiRequest<{ card: Card; checklist: Checklist }>(
+      `/api/cards/${derived.data.card.id}/checklists`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Order',
+          items: [{ text: 'Check the model number', due: '2026-12-18' }],
+        },
+      },
+    );
+    expect(derivedChecklist.status).toBe(201);
+    expect(derivedChecklist.data.card.due).toBe('2026-12-18');
+
+    const firmed = await apiRequest<{ card: Card }>(`/api/cards/${derived.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { dueFirm: true },
+    });
+    expect(firmed.status).toBe(200);
+    expect(firmed.data.card.dueFirm).toBe(true);
+
+    const earlierItem = await apiRequest<{ card: Card }>(
+      `/api/cards/${derived.data.card.id}/checklists/${derivedChecklist.data.checklist.id}/items`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { text: 'Call the supplier', due: '2026-12-08' },
+      },
+    );
+    expect(earlierItem.status).toBe(201);
+    expect(earlierItem.data.card.due).toBe('2026-12-18');
+    expect(earlierItem.data.card.dueFirm).toBe(true);
+    expect(earlierItem.data.card.dueHasTime).toBe(false);
   });
 });

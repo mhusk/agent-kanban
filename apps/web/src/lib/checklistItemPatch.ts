@@ -19,6 +19,7 @@ export function patchChecklistItem(
     nextChecklists,
     card.due,
     card.dueHasTime,
+    { dueFirm: card.dueFirm },
   );
   const dueChanged = rolled.due !== card.due || rolled.dueHasTime !== card.dueHasTime;
   return {

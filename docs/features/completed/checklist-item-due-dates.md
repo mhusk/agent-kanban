@@ -1,7 +1,7 @@
 # Implementation Plan: Due dates on checklist items
 
 - **Date:** 2026-12-03
-- **Status:** Complete
+- **Status:** Complete. A later fix stops item dates from replacing a firm due or a due set on the card. An empty card due is still filled. See the due-date rule in `docs/PRD.md`.
 - **Scope:** Checklist item schema, checklist write handlers, card create, recurring and bulk complete, MCP `manage_checklist` and `toggle_checklist_item`, the desktop card panel, and Card Detail. The board already shows `card.due`. No new event, webhook, Firestore index, or MCP tool.
 
 ## Goal

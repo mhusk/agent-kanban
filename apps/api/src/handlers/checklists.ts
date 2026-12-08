@@ -38,6 +38,7 @@ function nextCardFromChecklists(existing: Card, nextChecklists: Checklist[], now
     nextChecklists,
     existing.due,
     existing.dueHasTime,
+    { dueFirm: existing.dueFirm },
   );
   const dueChanged = rolled.due !== existing.due || rolled.dueHasTime !== existing.dueHasTime;
   return {

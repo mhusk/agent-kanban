@@ -34,18 +34,80 @@ describe('checklist due dates', () => {
     ).toBe('2026-12-05');
   });
 
-  it('moves the card due date from 5 December to 10 December when the earlier item is checked', () => {
+  it('fills an empty card due from the earliest open item date', () => {
+    const open = [list('steps', [item('fifth', '2026-12-05'), item('tenth', '2026-12-10')])];
+
+    expect(applyChecklistDueRollup([], open, null, false)).toEqual({
+      due: '2026-12-05',
+      dueHasTime: false,
+    });
+  });
+
+  it('moves a rollup-owned due from 5 December to 10 December when the earlier item is checked', () => {
     const open = [list('steps', [item('fifth', '2026-12-05'), item('tenth', '2026-12-10')])];
     const fifthChecked = [
       list('steps', [item('fifth', '2026-12-05', true), item('tenth', '2026-12-10')]),
     ];
 
-    expect(applyChecklistDueRollup([], open, '2026-12-20', true)).toEqual({
-      due: '2026-12-05',
-      dueHasTime: false,
-    });
     expect(applyChecklistDueRollup(open, fifthChecked, '2026-12-05', false)).toEqual({
       due: '2026-12-10',
+      dueHasTime: false,
+    });
+  });
+
+  it('does not replace a firm card due with a checklist item date', () => {
+    const before = [list('steps', [item('milk', null)])];
+    const after = [list('steps', [item('milk', null), item('trip', '2026-12-08')])];
+
+    expect(applyChecklistDueRollup(before, after, '2026-12-18', false, { dueFirm: true })).toEqual({
+      due: '2026-12-18',
+      dueHasTime: false,
+    });
+    expect(
+      applyChecklistDueRollup(before, after, '2026-12-18T15:00:00.000Z', true, { dueFirm: true }),
+    ).toEqual({
+      due: '2026-12-18T15:00:00.000Z',
+      dueHasTime: true,
+    });
+  });
+
+  it('does not replace an explicit card due with a checklist item date', () => {
+    const after = [list('steps', [item('trip', '2026-12-08')])];
+
+    expect(applyChecklistDueRollup([], after, '2026-12-18', false)).toEqual({
+      due: '2026-12-18',
+      dueHasTime: false,
+    });
+    expect(applyChecklistDueRollup([], after, '2026-12-18T15:00:00.000Z', true)).toEqual({
+      due: '2026-12-18T15:00:00.000Z',
+      dueHasTime: true,
+    });
+  });
+
+  it('does not clear a firm or explicit card due when the last open dated item is checked', () => {
+    const open = [list('steps', [item('trip', '2026-12-08')])];
+    const checked = [list('steps', [item('trip', '2026-12-08', true)])];
+
+    expect(applyChecklistDueRollup(open, checked, '2026-12-18', false, { dueFirm: true })).toEqual({
+      due: '2026-12-18',
+      dueHasTime: false,
+    });
+    expect(applyChecklistDueRollup(open, checked, '2026-12-18', false)).toEqual({
+      due: '2026-12-18',
+      dueHasTime: false,
+    });
+  });
+
+  it('does not move a firm due that already matches the open item date', () => {
+    const open = [list('steps', [item('fifth', '2026-12-05'), item('tenth', '2026-12-10')])];
+    const fifthChecked = [
+      list('steps', [item('fifth', '2026-12-05', true), item('tenth', '2026-12-10')]),
+    ];
+
+    expect(
+      applyChecklistDueRollup(open, fifthChecked, '2026-12-05', false, { dueFirm: true }),
+    ).toEqual({
+      due: '2026-12-05',
       dueHasTime: false,
     });
   });
