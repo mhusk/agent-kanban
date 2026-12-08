@@ -41,8 +41,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # ubuntu-latest already has Chromium's shared libraries. `--with-deps`
+      # still apt-installs ~35 MB of fonts and library upgrades. On a slow
+      # regional Ubuntu mirror that download took ~19 minutes and the deploy
+      # job was cancelled at its 20-minute timeout before `pnpm ci:verify`.
+      # A missing library fails E2E, which still blocks deploy.
       - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
 
       - name: Install Firebase CLI
         run: npm install -g firebase-tools
