@@ -394,14 +394,21 @@ export function createMcpServer(
     'search_cards',
     {
       description:
-        'Full-text token search across card titles, descriptions, and checklist items (accepts `q` or `query`).',
+        'Full-text token search across card titles, descriptions, and checklist items (accepts `q` or `query`). When the result includes `hasMore`, pass `nextCursor` as `cursor` to read the next matches.',
       inputSchema: {
         q: z.string().trim().min(1).optional(),
         query: z.string().trim().min(1).optional(),
         archived: z.enum(['true', 'false', 'all']).optional(),
+        cursor: z.string().trim().min(1).optional(),
       },
     },
-    async (args) => invokeTool(() => searchCardsHandler(agentAuth(), args)),
+    async (args) =>
+      invokeTool(() =>
+        searchCardsHandler(agentAuth(), args, {
+          defaultLimit: 25,
+          maxPageBytes: 15_000,
+        }),
+      ),
   );
 
   // 5. get_workspace_snapshot

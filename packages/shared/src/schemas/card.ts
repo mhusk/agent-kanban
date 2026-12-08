@@ -290,6 +290,7 @@ export const SearchCardsQuerySchema = z
     q: z.string().trim().min(1).max(500).optional(),
     query: z.string().trim().min(1).max(500).optional(),
     archived: z.enum(['true', 'false', 'all']).optional().default('false'),
+    cursor: z.string().trim().min(1).optional(),
   })
   .superRefine((val, ctx) => {
     if (val.q === undefined && val.query === undefined) {
@@ -310,6 +311,7 @@ export const SearchCardsQuerySchema = z
   .transform((val) => ({
     q: (val.q ?? val.query)!,
     archived: val.archived,
+    ...(val.cursor !== undefined ? { cursor: val.cursor } : {}),
   }));
 export type SearchCardsQuery = z.infer<typeof SearchCardsQuerySchema>;
 

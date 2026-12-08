@@ -17,6 +17,7 @@ import {
   type HouseholdNote,
   type PublicHouseholdNote,
 } from '@agent-kanban/shared';
+import { scanByUpdatedAt } from '../lib/boundedScan.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import { runIdempotentTransaction } from '../services/idempotency.js';
@@ -28,9 +29,10 @@ import {
 } from '../services/noteLinks.js';
 import type { AuthContext } from '../types/express.js';
 import {
+  decodeScanCursor,
   dedupeStrings,
   nextMonotonicIso,
-  paginateItemsByCursorAndBytes,
+  pageBoundedScan,
   parseDateFilterMs,
   type HandlerDeps,
 } from './cards.js';
@@ -40,6 +42,7 @@ export interface ListNotesHandlerDeps extends HandlerDeps {
   defaultView?: 'compact' | 'full';
   defaultLimit?: number;
   maxPageBytes?: number;
+  maxDocsScanned?: number;
 }
 
 const NOTE_MUTABLE_FIELDS = [
@@ -257,15 +260,14 @@ export async function listNotesHandler(
   const updatedSinceMs =
     query.updatedSince !== undefined ? parseDateFilterMs(query.updatedSince, 'start') : undefined;
 
-  let firestoreQuery = db
-    .collection('notes')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId);
-  if (query.archived !== 'all') {
-    firestoreQuery = firestoreQuery.where('archived', '==', query.archived === 'true');
-  }
-
-  const snap = await firestoreQuery.get();
-  const notes = snap.docs
+  const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
+  const scan = await scanByUpdatedAt(db.collection('notes'), {
+    ownerUserId: auth.ownerUserId,
+    archived: query.archived,
+    maxDocs: deps.maxDocsScanned,
+    resumeId: decodedCursor?.resumeId,
+  });
+  const notes = scan.docs
     .map((doc) => parseStoredHouseholdNote(doc.id, doc.data()))
     .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId))
     .filter((note) => {
@@ -295,7 +297,7 @@ export async function listNotesHandler(
   const shouldPaginate =
     effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
 
-  if (!shouldPaginate) {
+  if (scan.exhausted && !shouldPaginate) {
     return {
       notes: projected,
       compact,
@@ -307,11 +309,14 @@ export async function listNotesHandler(
     };
   }
 
-  const page = paginateItemsByCursorAndBytes(projected, {
+  const page = pageBoundedScan(projected, {
     limit: effectiveLimit,
     cursor: query.cursor,
     maxBytes: deps.maxPageBytes,
     baseOverheadBytes: 240,
+    windowResumeId: decodedCursor?.resumeId,
+    exhausted: scan.exhausted,
+    resumeAfterId: scan.resumeAfterId,
   });
   return {
     notes: page.items,
@@ -355,14 +360,14 @@ export async function searchNotesHandler(
     };
   }
 
-  let firestoreQuery = db
-    .collection('notes')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId);
-  if (query.archived !== 'all') {
-    firestoreQuery = firestoreQuery.where('archived', '==', query.archived === 'true');
-  }
-  const snap = await firestoreQuery.get();
-  const notes = snap.docs
+  const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
+  const scan = await scanByUpdatedAt(db.collection('notes'), {
+    ownerUserId: auth.ownerUserId,
+    archived: query.archived,
+    maxDocs: deps.maxDocsScanned,
+    resumeId: decodedCursor?.resumeId,
+  });
+  const notes = scan.docs
     .map((doc) => parseStoredHouseholdNote(doc.id, doc.data()))
     .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId))
     .filter((note) => matchesSearchQuery(note.searchTokens, query.q));
@@ -371,11 +376,14 @@ export async function searchNotesHandler(
   const visible = await visibilitySets(db, auth.ownerUserId, notes);
   const projected = notes.map((note) => toCompactNote(note, visible.notes, visible.cards, query.q));
   const effectiveLimit = query.limit ?? deps.defaultLimit ?? 25;
-  const page = paginateItemsByCursorAndBytes(projected, {
+  const page = pageBoundedScan(projected, {
     limit: effectiveLimit,
     cursor: query.cursor,
     maxBytes: deps.maxPageBytes ?? 15_000,
     baseOverheadBytes: 240,
+    windowResumeId: decodedCursor?.resumeId,
+    exhausted: scan.exhausted,
+    resumeAfterId: scan.resumeAfterId,
   });
   return {
     notes: page.items,
@@ -408,25 +416,28 @@ export async function exportNotesHandler(
   );
   const db = deps.db ?? getDb();
   const now = (deps.now ?? (() => new Date()))();
-  let firestoreQuery = db
-    .collection('notes')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId);
-  if (query.archived !== 'all') {
-    firestoreQuery = firestoreQuery.where('archived', '==', query.archived === 'true');
-  }
-  const snap = await firestoreQuery.get();
-  const notes = snap.docs
+  const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
+  const scan = await scanByUpdatedAt(db.collection('notes'), {
+    ownerUserId: auth.ownerUserId,
+    archived: query.archived,
+    maxDocs: deps.maxDocsScanned,
+    resumeId: decodedCursor?.resumeId,
+  });
+  const notes = scan.docs
     .map((doc) => parseStoredHouseholdNote(doc.id, doc.data()))
     .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId));
   notes.sort(compareNotesDesc);
   const visible = await visibilitySets(db, auth.ownerUserId, notes);
   const projected = notes.map((note) => toPublicNote(note, visible.notes, visible.cards));
   const effectiveLimit = query.limit ?? deps.defaultLimit ?? 25;
-  const page = paginateItemsByCursorAndBytes(projected, {
+  const page = pageBoundedScan(projected, {
     limit: effectiveLimit,
     cursor: query.cursor,
     maxBytes: deps.maxPageBytes ?? 15_000,
     baseOverheadBytes: 280,
+    windowResumeId: decodedCursor?.resumeId,
+    exhausted: scan.exhausted,
+    resumeAfterId: scan.resumeAfterId,
   });
   return {
     exportedAt: now.toISOString(),

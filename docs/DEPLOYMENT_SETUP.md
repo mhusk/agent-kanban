@@ -222,7 +222,7 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 
 ## 7. Firestore indexes and v1.1 rollout
 
-`firebase deploy --only firestore:rules,firestore:indexes,storage,functions,hosting` publishes `firebase/firestore.indexes.json` with the rest of the app. The committed composites are:
+`firebase deploy --only firestore:rules,firestore:indexes,storage,functions,hosting` publishes `firebase/firestore.indexes.json` with the rest of the app. `.github/workflows/deploy.yml` uses that same `--only` list, including `firestore:indexes`. The committed composites are:
 
 | Collection | Fields |
 | :--- | :--- |
@@ -232,9 +232,14 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 | `cards` | `archived` ASC, `due` ASC |
 | `cards` | `archived` ASC, `deferUntil` ASC |
 | `cards` | `archived` ASC, `status` ASC, `followUpAt` ASC |
+| `cards` | `archived` ASC, `checkBackAt` ASC |
+| `cards` | `visibleToUserIds` CONTAINS, `updatedAt` DESC |
+| `notes` | `visibleToUserIds` CONTAINS, `archived` ASC, `updatedAt` DESC |
+| `notes` | `visibleToUserIds` CONTAINS, `updatedAt` DESC |
 | `activity` | `visibleToUserIds` CONTAINS, `createdAt` DESC |
 | `activity` | `cardId` ASC, `createdAt` DESC |
 | `events` | `visibleToUserIds` CONTAINS, `createdAt` ASC |
+| `events` | `visibleToUserIds` CONTAINS, `type` ASC, `createdAt` ASC |
 | `subscriptions` | `ownerUserId` ASC, `active` ASC |
 | `webhookDeliveries` | `status` ASC, `nextAttemptAt` ASC |
 

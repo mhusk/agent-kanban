@@ -58,13 +58,14 @@ Agents hooked up to the existing MCP server can store and retrieve durable markd
    - Reuse `tokenizeQuery` and `matchesSearchQuery` from `packages/shared/src/utils/search.ts`.
    - Add `buildNoteSearchTokens({ title, body })` with the same 500-token cap, title first, then body, plus prefixes.
    - Tags stay a filter, not tokens.
-   - Search loads visible notes and filters in memory, same as `searchCardsHandler`.
+   - Search reads at most 200 visible notes per request, ordered by `updatedAt`, and filters tokens in memory. `hasMore` and `nextCursor` continue a larger scan. A smaller set returns the same pages as a full read.
    - Compact hits include a short excerpt around the first match (cap about 200 characters).
    - `q` and `query` both work.
 
 9. **Reads stay small:**
    - MCP max response is 18,000 bytes (`DEFAULT_MCP_MAX_RESPONSE_BYTES`).
    - `list_notes` and `search_notes` default to compact rows (`id`, `title`, `tags`, `updatedAt`, `archived`, link counts, `excerpt`) with `returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`, and the existing byte paginator (`maxPageBytes: 15000`, default limit 25).
+   - List, search, and export each read at most 200 notes per request. When more notes remain, `hasMore` is true and `nextCursor` continues the scan. `totalCount` is exact when the visible set fits in that scan.
    - `get_note` returns the full body. A body at the 20,000 cap can still trip `RESPONSE_TOO_LARGE`. Tool text tells agents to keep the index short and split long notes.
 
 10. **Archive, not delete:**
@@ -88,7 +89,7 @@ Agents hooked up to the existing MCP server can store and retrieve durable markd
 
 14. **Firestore index, no new cloud primitive:**
     - No secret, trigger, scheduler, or webhook receiver.
-    - One new composite index in `firebase/firestore.indexes.json`: collection `notes`, `visibleToUserIds` ARRAY_CONTAINS, `archived` ASC, `updatedAt` DESC.
+    - Composite indexes in `firebase/firestore.indexes.json`: collection `notes`, `visibleToUserIds` ARRAY_CONTAINS, `archived` ASC, `updatedAt` DESC, plus `visibleToUserIds` ARRAY_CONTAINS, `updatedAt` DESC for scans that include both archived and active notes.
     - Existing CD already deploys indexes. Production list/search returns `FAILED_PRECONDITION` until that index is Enabled.
     - `firebase/firestore.rules` and `firebase/storage.rules` stay `allow read, write: if false`.
 
