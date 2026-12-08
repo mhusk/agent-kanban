@@ -115,11 +115,11 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, email notific
 - **Trigger Policy:** Events publish **only on human actions** (all household users treated equally) and **scheduled time checks** (`card.due_soon`, `card.overdue`). Agent-initiated writes do **not** emit webhooks, preventing loops. Household note creates, updates, archives, and link edits emit no events for human or agent actors. A human change to a card's `linkedNoteIds` still emits `card.updated`.
 - **Event Types:** `card.created` (triggers mid-day AI scoring), `card.updated`, `card.status_changed`, `card.commented` (includes `mentions[]`, `mentionedAgentConnectionIds`, `commentId`, and `text`, plus the usual card fields), `card.completed`, `card.due_soon` (default 2 days in `HOUSEHOLD_TIMEZONE`), `card.overdue` (fires once when past due, or configurable daily), `card.follow_up_due` (`scanDueCards` releases an elapsed blocked follow-up to `todo`).
 - **Subscriptions (User-Owned):** Managed via API/MCP (listed in UI). Each subscription specifies:
-  - `ownerUserId`, `webhookUrl` (HTTPS only)
+  - `ownerUserId`, `webhookUrl` (HTTPS to a public internet host; emulator and test may use `http://127.0.0.1` or `http://localhost`)
   - `authType`: `standard_webhooks` (Standard Webhooks `whsec_` signing for Grok/standard receivers), `bearer` (for routine/bearer-authenticated triggers), or `hmac` (signed body + timestamp for custom harnesses)
   - Encrypted secret (envelope-encrypted via a master key in Secret Manager)
   - **Filters:** `eventTypes[]`, plus optional `tags[]`, `statuses[]`, `assignedUserIds[]`, `mentionedUserIds[]`, or `mentionedConnectionIds[]`. A `card.commented` event is also delivered to each active subscription whose `connectionId` is in `mentionedAgentConnectionIds`. Settings and `PATCH /api/subscriptions/:id` can set that `connectionId` without changing the URL or filters. `card.created` stays a valid filter.
-- **Delivery & Fallback:** Retries with exponential backoff (`1m`, `5m`, `15m`, `60m`, max 5 attempts) using the same `eventId` for receiver idempotency. `retryWebhooks` sweeps due deliveries every 5 minutes, so a retry waits at most 5 minutes past its `nextAttemptAt`. Polling fallback `GET /events?since=<cursor>` retained for 30 days.
+- **Delivery & Fallback:** Delivery resolves the webhook host and records a failed attempt when any address is not a public internet address. Redirects are not followed. Retries with exponential backoff (`1m`, `5m`, `15m`, `60m`, max 5 attempts) using the same `eventId` for receiver idempotency. `retryWebhooks` sweeps due deliveries every 5 minutes, so a retry waits at most 5 minutes past its `nextAttemptAt`. Polling fallback `GET /events?since=<cursor>` retained for 30 days.
 
 ---
 

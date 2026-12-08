@@ -11,6 +11,7 @@ import { getConfig, type AppConfig } from '../config.js';
 import { toPublicSubscription } from '../handlers/subscriptions.js';
 import { decryptSecret } from '../lib/crypto.js';
 import { getDb } from '../lib/firebase.js';
+import { webhookDeliveryRefusal, type WebhookHostResolver } from '../lib/webhookDestination.js';
 
 export const WEBHOOK_TIMEOUT_MS = 5000;
 export const MAX_DELIVERY_ATTEMPTS = 5;
@@ -50,6 +51,8 @@ export interface DispatcherDeps {
   now?: () => Date;
   config?: AppConfig;
   fetchFn?: typeof fetch;
+  resolveHost?: WebhookHostResolver;
+  logger?: Pick<Console, 'warn'>;
 }
 
 function readStringArray(value: unknown): string[] {
@@ -232,6 +235,9 @@ export async function deliverWebhookOnce(params: {
   secret: string;
   now?: Date;
   fetchFn?: typeof fetch;
+  allowLoopbackHttp?: boolean;
+  resolveHost?: WebhookHostResolver;
+  logger?: Pick<Console, 'warn'>;
 }): Promise<WebhookAttemptResult> {
   const now = params.now ?? new Date();
   const unixSeconds = String(Math.floor(now.getTime() / 1000));
@@ -270,14 +276,36 @@ export async function deliverWebhookOnce(params: {
   }
 
   const fetchImpl = params.fetchFn ?? fetch;
+  const logger = params.logger ?? console;
 
   try {
+    const refusal = await webhookDeliveryRefusal(params.subscription.webhookUrl, {
+      allowLoopbackHttp: params.allowLoopbackHttp === true,
+      resolveHost: params.resolveHost,
+    });
+    if (refusal !== null) {
+      logger.warn(
+        `Webhook delivery refused for subscription "${params.subscription.id}": ${refusal}`,
+      );
+      return { ok: false, error: refusal.slice(0, 500) };
+    }
+
     const response = await fetchImpl(params.subscription.webhookUrl, {
       method: 'POST',
       headers,
       body: rawBody,
+      redirect: 'manual',
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
     });
+
+    if (response.status >= 300 && response.status < 400) {
+      const reason = `Webhook delivery refused: destination returned HTTP ${response.status} redirect, which is not followed. Point the subscription at the final https URL.`;
+      logger.warn(
+        `Webhook delivery refused for subscription "${params.subscription.id}": ${reason}`,
+      );
+      await response.body?.cancel()?.catch(() => undefined);
+      return { ok: false, statusCode: response.status, error: reason };
+    }
 
     if (response.ok) {
       return { ok: true, statusCode: response.status };
@@ -449,6 +477,9 @@ export async function dispatchEventWebhooks(
       secret: plaintextSecret,
       now: attemptTime,
       fetchFn: deps.fetchFn,
+      allowLoopbackHttp: config.isEmulator || config.isTest,
+      resolveHost: deps.resolveHost,
+      logger: deps.logger,
     });
 
     if (result.ok) {
@@ -592,6 +623,9 @@ export async function processDueWebhookRetries(
       secret: plaintextSecret,
       now,
       fetchFn: deps.fetchFn,
+      allowLoopbackHttp: config.isEmulator || config.isTest,
+      resolveHost: deps.resolveHost,
+      logger: deps.logger,
     });
 
     if (result.ok) {
