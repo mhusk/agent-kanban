@@ -722,4 +722,96 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     expect(earlierItem.data.card.dueFirm).toBe(true);
     expect(earlierItem.data.card.dueHasTime).toBe(false);
   });
+
+  it('keeps a firm due when update_item checks an item and omits due', async () => {
+    const firm = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'File the quarterly report',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-18',
+        dueFirm: true,
+      },
+    });
+    expect(firm.status).toBe(201);
+
+    const firmChecklist = await apiRequest<{ card: Card; checklist: Checklist }>(
+      `/api/cards/${firm.data.card.id}/checklists`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Prep',
+          items: [
+            { text: 'Pull last quarter figures', due: '2026-12-08' },
+            { text: 'Send the packet', due: '2026-12-26' },
+          ],
+        },
+      },
+    );
+    expect(firmChecklist.status).toBe(201);
+    expect(firmChecklist.data.card.due).toBe('2026-12-18');
+    const figures = firmChecklist.data.checklist.items.find((entry) => entry.due === '2026-12-08')!;
+
+    const checkedFirm = await apiRequest<{ card: Card; item: ChecklistItem }>(
+      `/api/cards/${firm.data.card.id}/checklists/${firmChecklist.data.checklist.id}/items/${figures.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { checked: true },
+      },
+    );
+    expect(checkedFirm.status).toBe(200);
+    expect(checkedFirm.data.item.checked).toBe(true);
+    expect(checkedFirm.data.item.due).toBe('2026-12-08');
+    expect(checkedFirm.data.card.due).toBe('2026-12-18');
+    expect(checkedFirm.data.card.dueFirm).toBe(true);
+    expect(checkedFirm.data.card.dueHasTime).toBe(false);
+
+    const explicit = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Book the cabin',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        due: '2026-12-18',
+        dueFirm: false,
+      },
+    });
+    expect(explicit.status).toBe(201);
+    const explicitChecklist = await apiRequest<{ card: Card; checklist: Checklist }>(
+      `/api/cards/${explicit.data.card.id}/checklists`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Before leaving',
+          items: [
+            { text: 'Shut the water', due: '2026-12-08' },
+            { text: 'Lock the shed', due: '2026-12-26' },
+          ],
+        },
+      },
+    );
+    expect(explicitChecklist.status).toBe(201);
+    const water = explicitChecklist.data.checklist.items.find(
+      (entry) => entry.due === '2026-12-08',
+    )!;
+    const checkedExplicit = await apiRequest<{ card: Card; item: ChecklistItem }>(
+      `/api/cards/${explicit.data.card.id}/checklists/${explicitChecklist.data.checklist.id}/items/${water.id}`,
+      {
+        method: 'PATCH',
+        token: alexToken,
+        body: { checked: true },
+      },
+    );
+    expect(checkedExplicit.status).toBe(200);
+    expect(checkedExplicit.data.item.due).toBe('2026-12-08');
+    expect(checkedExplicit.data.card.due).toBe('2026-12-18');
+    expect(checkedExplicit.data.card.dueFirm).toBe(false);
+    expect(checkedExplicit.data.card.dueHasTime).toBe(false);
+  });
 });
