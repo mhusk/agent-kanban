@@ -54,6 +54,8 @@ User-Agent is not parsed. iPads, installed home-screen PWAs, and a desktop “re
 
 `mcpOutcome` is `ok` when the tool result is not an error. AppError and `RESPONSE_TOO_LARGE` codes are copied from the tool’s JSON envelope (`NOT_FOUND`, `VALIDATION_ERROR`, …). A tool error without that envelope (SDK input validation) is `TOOL_ERROR`. JSON-RPC protocol errors use names such as `INVALID_PARAMS`. HTTP failures before a body is available use `UNAUTHORIZED`, `FORBIDDEN`, or `HTTP_<status>`. A 2xx body that cannot be read is `UNKNOWN`.
 
+An unexpected tool failure (not an `AppError`) still finishes as HTTP 200 with `mcpOutcome` `INTERNAL_ERROR`. The agent-facing text does not include the raw error. A separate console error, prefixed with the same request id (`[requestId] Unhandled MCP tool error:`), records the error name, a short code when the thrown value has one, and the message and stack with emails and token-shaped strings redacted. Tool arguments and non-Error object payloads are not written on that line.
+
 ## Example queries
 
 In Logs Explorer, set the time range to the last 7 days. These filters target the structured line. Group the results with the chart or log fields pane.
