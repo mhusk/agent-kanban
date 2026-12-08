@@ -33,10 +33,6 @@ function useShortcutChrome(): ShortcutChrome {
   return chrome;
 }
 
-export function useOpenCheatsheet(): () => void {
-  return useShortcutChrome().openCheatsheet;
-}
-
 export function useOpenQuickEdit(): (kind: QuickEditKind, cards: readonly Card[]) => void {
   return useShortcutChrome().openQuickEdit;
 }

@@ -9,8 +9,6 @@ import { captureResponseText, readMcpRequest } from '../lib/requestLog.js';
 import { createMcpServer } from '../mcp/server.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
 
-export { resolvePublicOrigin };
-
 export function createMcpRouter(configOverride?: AppConfig): Router {
   const router = Router();
   const baseAuthMiddleware = createAuthMiddleware(
