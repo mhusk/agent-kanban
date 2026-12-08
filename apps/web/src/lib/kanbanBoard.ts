@@ -271,11 +271,8 @@ function cloneGroups(groups: KanbanGroups): KanbanGroups {
   };
 }
 
-function todoHomeGroup(activeGroup: KanbanGroupId, activePinned: boolean): KanbanGroupId {
-  if (activeGroup === 'todo-pinned' || activeGroup === 'todo-unpinned') {
-    return activeGroup;
-  }
-  return activePinned ? 'todo-pinned' : 'todo-unpinned';
+function isTodoGroup(group: KanbanGroupId): boolean {
+  return group === 'todo-pinned' || group === 'todo-unpinned';
 }
 
 export function resolveDragMovingIds(input: {
@@ -305,7 +302,6 @@ export function projectKanbanDrag(input: {
   overId: string | null;
   overPlacement: 'before' | 'after';
   activeGroup: KanbanGroupId;
-  activePinned: boolean;
 }): KanbanDragProjection {
   const movingIds = input.movingIds.length > 0 ? [...input.movingIds] : [];
   const movingSet = new Set(movingIds);
@@ -346,12 +342,15 @@ export function projectKanbanDrag(input: {
     }
   }
 
-  if (targetGroup === 'todo-pinned' || targetGroup === 'todo-unpinned') {
-    const home = todoHomeGroup(input.activeGroup, input.activePinned);
-    if (targetGroup !== home) {
-      targetGroup = home;
-      targetIndex = home === 'todo-pinned' ? groups['todo-pinned'].length : 0;
+  if (isTodoGroup(targetGroup)) {
+    if (isTodoGroup(input.activeGroup)) {
+      return {
+        groups: cloneGroups(input.groups),
+        targetGroup: input.activeGroup,
+        targetIndex: restoredIndex,
+      };
     }
+    return { groups, targetGroup, targetIndex: 0 };
   }
 
   const bounded = Math.min(groups[targetGroup].length, Math.max(0, targetIndex));
@@ -399,6 +398,22 @@ export function buildPositionalDropUpdates(input: {
 }): BulkCardUpdateItem[] {
   if (input.moving.length === 0) {
     return [];
+  }
+  if (input.target === 'todo') {
+    const items: BulkCardUpdateItem[] = [];
+    for (const moving of input.moving) {
+      const deferred = isCardDeferred(moving, input.now);
+      if (moving.status === 'todo' && !deferred) {
+        continue;
+      }
+      items.push({
+        cardId: moving.id,
+        status: 'todo',
+        sortOrder: null,
+        ...(deferred ? { deferUntil: null } : {}),
+      });
+    }
+    return items;
   }
   const sortUpdates = computeReorderUpdates({
     orderedCards: input.destination.map((card) => ({

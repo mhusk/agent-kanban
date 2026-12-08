@@ -131,8 +131,18 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     label: 'Move card right',
     group: 'Card actions',
   },
-  { id: 'move-up', keys: 'Shift+↑', label: 'Move card up', group: 'Card actions' },
-  { id: 'move-down', keys: 'Shift+↓', label: 'Move card down', group: 'Card actions' },
+  {
+    id: 'move-up',
+    keys: 'Shift+↑',
+    label: 'Move card up in Doing or Blocked',
+    group: 'Card actions',
+  },
+  {
+    id: 'move-down',
+    keys: 'Shift+↓',
+    label: 'Move card down in Doing or Blocked',
+    group: 'Card actions',
+  },
 ];
 
 interface ClosestTarget {

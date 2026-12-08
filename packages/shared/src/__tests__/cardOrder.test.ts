@@ -46,13 +46,14 @@ function applyUpdates(
 }
 
 describe('compareTodoCards', () => {
-  it('orders pinned, then manual sortOrder, then priority, due, createdAt, and id', () => {
+  it('orders pinned, then priority, due, createdAt, and id, ignoring sortOrder', () => {
     const cards = [
       card('unpinned-null-high', { priorityScore: 90, createdAt: '2026-05-03T00:00:00.000Z' }),
       card('unpinned-second', { sortOrder: 2000, priorityScore: 1 }),
       card('pinned-null', { pinned: true, priorityScore: 5 }),
       card('pinned-manual', { pinned: true, sortOrder: 1000, priorityScore: 1 }),
       card('unpinned-first', { sortOrder: 1000, priorityScore: 1 }),
+      card('scored-99', { sortOrder: null, priorityScore: 99 }),
       card('same-score-later', {
         priorityScore: 40,
         due: '2026-05-02T00:00:00.000Z',
@@ -73,17 +74,30 @@ describe('compareTodoCards', () => {
         due: '2026-05-08T00:00:00.000Z',
         createdAt: '2026-05-01T00:00:00.000Z',
       }),
+      card('id-z', {
+        priorityScore: 10,
+        due: '2026-05-09T00:00:00.000Z',
+        createdAt: '2026-05-01T00:00:00.000Z',
+      }),
+      card('id-a', {
+        priorityScore: 10,
+        due: '2026-05-09T00:00:00.000Z',
+        createdAt: '2026-05-01T00:00:00.000Z',
+      }),
     ];
     expect(ids([...cards].sort(compareTodoCards))).toEqual([
-      'pinned-manual',
       'pinned-null',
-      'unpinned-first',
-      'unpinned-second',
+      'pinned-manual',
+      'scored-99',
       'unpinned-null-high',
       'same-score-sooner',
       'same-score-later',
       'same-due-earlier-id',
       'same-due-later-id',
+      'id-a',
+      'id-z',
+      'unpinned-first',
+      'unpinned-second',
     ]);
   });
 });
@@ -255,12 +269,12 @@ describe('computeReorderUpdates', () => {
     ]);
   });
 
-  it('keeps To-Do moves inside the card pinned group', () => {
+  it('keeps To-Do sortOrder writes inside the pinned group, and priority wins when re-sorted', () => {
     const cards = [
-      card('pin-a', { pinned: true, sortOrder: 1000 }),
-      card('pin-b', { pinned: true, sortOrder: 2000 }),
-      card('free-a', { sortOrder: 1000 }),
-      card('free-b', { sortOrder: 2000 }),
+      card('pin-a', { pinned: true, sortOrder: 1000, priorityScore: 80 }),
+      card('pin-b', { pinned: true, sortOrder: 2000, priorityScore: 10 }),
+      card('free-a', { sortOrder: 1000, priorityScore: 90 }),
+      card('free-b', { sortOrder: 2000, priorityScore: 1 }),
     ];
     const clamped = computeReorderUpdates({
       orderedCards: cards,
@@ -269,7 +283,7 @@ describe('computeReorderUpdates', () => {
       column: 'todo',
     });
     const resorted = [...applyUpdates(cards, clamped)].sort(compareTodoCards);
-    expect(ids(resorted)).toEqual(['pin-a', 'pin-b', 'free-b', 'free-a']);
+    expect(ids(resorted)).toEqual(['pin-a', 'pin-b', 'free-a', 'free-b']);
     expect(clamped).toEqual([{ cardId: 'free-b', sortOrder: 500 }]);
 
     const withinPinned = computeReorderUpdates({
@@ -280,8 +294,8 @@ describe('computeReorderUpdates', () => {
     });
     expect(withinPinned).toEqual([{ cardId: 'pin-a', sortOrder: 2000 + SORT_ORDER_STEP }]);
     expect(ids([...applyUpdates(cards, withinPinned)].sort(compareTodoCards)).slice(0, 2)).toEqual([
-      'pin-b',
       'pin-a',
+      'pin-b',
     ]);
   });
 
