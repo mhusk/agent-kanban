@@ -15,6 +15,7 @@ import { getConfig, type AppConfig } from '../config.js';
 import { encryptSecret } from '../lib/crypto.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { webhookUrlSyntaxRefusal } from '../lib/webhookDestination.js';
 import type { AuthContext } from '../types/express.js';
 import type { HandlerDeps } from './cards.js';
 
@@ -24,6 +25,18 @@ export interface SubscriptionHandlerDeps extends HandlerDeps {
 
 function allowLocalWebhookUrls(config: Pick<AppConfig, 'isEmulator' | 'isTest'>): boolean {
   return config.isEmulator || config.isTest;
+}
+
+function assertWebhookDestination(
+  webhookUrl: string,
+  config: Pick<AppConfig, 'isEmulator' | 'isTest'>,
+): void {
+  const reason = webhookUrlSyntaxRefusal(webhookUrl, {
+    allowLoopbackHttp: allowLocalWebhookUrls(config),
+  });
+  if (reason !== null) {
+    throw new AppError(400, 'VALIDATION_ERROR', reason);
+  }
 }
 
 function dedupeArray<T extends string>(items: readonly T[] | undefined): T[] | undefined {
@@ -142,6 +155,7 @@ export async function createSubscriptionHandler(
     ? CreateSubscriptionEmulatorSchema
     : CreateSubscriptionSchema;
   const input = parseWithSchema(createSchema, rawInput, 'Invalid webhook subscription payload');
+  assertWebhookDestination(input.webhookUrl, config);
   const db = deps.db ?? getDb();
   const nowIso = (deps.now ?? (() => new Date()))().toISOString();
 
@@ -200,6 +214,9 @@ export async function updateSubscriptionHandler(
     ? UpdateSubscriptionEmulatorSchema
     : UpdateSubscriptionSchema;
   const input = parseWithSchema(updateSchema, rawInput, 'Invalid subscription update payload');
+  if (input.webhookUrl !== undefined) {
+    assertWebhookDestination(input.webhookUrl, config);
+  }
   const db = deps.db ?? getDb();
   const nowIso = (deps.now ?? (() => new Date()))().toISOString();
 
