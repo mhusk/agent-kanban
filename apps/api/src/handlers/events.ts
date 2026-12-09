@@ -1,11 +1,5 @@
 import { z } from 'zod';
-import {
-  EventSchema,
-  EventTypeSchema,
-  IsoDateTimeSchema,
-  type Event,
-  type EventType,
-} from '@agent-kanban/shared';
+import { EventSchema, EventTypeSchema, IsoDateTimeSchema, type Event } from '@agent-kanban/shared';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import type { AuthContext } from '../types/express.js';
@@ -53,6 +47,12 @@ export async function listEventsHandler(
     .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
     .orderBy('createdAt', 'asc');
 
+  if (query.type !== undefined) {
+    // Filtered polls use the events composite index on visibleToUserIds, type, and createdAt.
+    // Apply the equality filter before startAfter; the SDK rejects where() after a cursor.
+    firestoreQuery = firestoreQuery.where('type', '==', query.type);
+  }
+
   if (query.since !== undefined) {
     const cursorSnap = await db.collection('events').doc(query.since).get();
     if (cursorSnap.exists) {
@@ -68,27 +68,10 @@ export async function listEventsHandler(
     }
   }
 
-  const filterType: EventType | undefined = query.type;
-  if (filterType === undefined) {
-    const snap = await firestoreQuery.limit(query.limit + 1).get();
-    const hasMore = snap.docs.length > query.limit;
-    const pageDocs = hasMore ? snap.docs.slice(0, query.limit) : snap.docs;
-    const events = pageDocs.map((doc) => parseStoredEvent(doc.id, doc.data()));
-    const lastEvent = events[events.length - 1];
-    return {
-      events,
-      nextCursor: lastEvent ? lastEvent.id : (query.since ?? null),
-      hasMore,
-    };
-  }
-
-  // Filter optional event type in memory so no extra composite index is needed.
-  const snap = await firestoreQuery.get();
-  const matching = snap.docs
-    .map((doc) => parseStoredEvent(doc.id, doc.data()))
-    .filter((event) => event.type === filterType);
-  const hasMore = matching.length > query.limit;
-  const events = hasMore ? matching.slice(0, query.limit) : matching;
+  const snap = await firestoreQuery.limit(query.limit + 1).get();
+  const hasMore = snap.docs.length > query.limit;
+  const pageDocs = hasMore ? snap.docs.slice(0, query.limit) : snap.docs;
+  const events = pageDocs.map((doc) => parseStoredEvent(doc.id, doc.data()));
   const lastEvent = events[events.length - 1];
   return {
     events,

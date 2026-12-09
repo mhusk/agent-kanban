@@ -330,12 +330,37 @@ export async function searchCards(
   archived: 'true' | 'false' | 'all' = 'false',
   signal?: AbortSignal,
 ): Promise<Card[]> {
-  const params = new URLSearchParams({ q, archived });
-  const data = await apiRequest<{ cards: unknown }>(`/api/cards/search?${params.toString()}`, {
-    getAccessToken,
-    signal,
-  });
-  return CardSchema.array().parse(data.cards);
+  const cards: Card[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page += 1) {
+    const params = new URLSearchParams({ q, archived });
+    if (cursor !== undefined) {
+      params.set('cursor', cursor);
+    }
+    const data = await apiRequest<{
+      cards: unknown;
+      hasMore?: boolean;
+      nextCursor?: string | null;
+    }>(`/api/cards/search?${params.toString()}`, {
+      getAccessToken,
+      signal,
+    });
+    cards.push(...CardSchema.array().parse(data.cards));
+    if (
+      data.hasMore !== true ||
+      typeof data.nextCursor !== 'string' ||
+      data.nextCursor.length === 0
+    ) {
+      break;
+    }
+    if (seenCursors.has(data.nextCursor)) {
+      break;
+    }
+    seenCursors.add(data.nextCursor);
+    cursor = data.nextCursor;
+  }
+  return cards;
 }
 
 export async function fetchCard(

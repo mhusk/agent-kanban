@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { AgentConnection, Card, Event } from '@agent-kanban/shared';
+import { EventSchema, type AgentConnection, type Card, type Event } from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -288,5 +288,49 @@ describe('Domain event pipeline, agent loop suppression & GET /api/events pollin
     expect(page5.status).toBe(200);
     expect(page5.data.events).toHaveLength(1);
     expect(page5.data.events[0]!.type).toBe('card.status_changed');
+  });
+
+  it('pages a type filter with since cursors instead of returning every later event', async () => {
+    const ids = ['evt-bound-1', 'evt-bound-2', 'evt-bound-3', 'evt-bound-4'] as const;
+    const types = ['card.created', 'card.updated', 'card.created', 'card.updated'] as const;
+    for (let index = 0; index < ids.length; index += 1) {
+      const event = EventSchema.parse({
+        id: ids[index],
+        type: types[index],
+        cardId: 'card-seed-1',
+        visibleToUserIds: ['user-alex'],
+        actor: { actorType: 'human', actorId: 'user-alex' },
+        note: null,
+        payload: {},
+        createdAt: `2099-06-01T00:00:0${index}.000Z`,
+        deliveries: {},
+      });
+      await db.collection('events').doc(event.id).set(event);
+    }
+
+    const first = await apiRequest<{
+      events: Event[];
+      nextCursor: string | null;
+      hasMore: boolean;
+    }>('/api/events?type=card.updated&limit=1&since=2099-01-01T00:00:00.000Z', {
+      token: alexToken,
+    });
+    expect(first.status).toBe(200);
+    expect(first.data.events.map((event) => event.id)).toEqual(['evt-bound-2']);
+    expect(first.data.events.every((event) => event.type === 'card.updated')).toBe(true);
+    expect(first.data.hasMore).toBe(true);
+
+    const second = await apiRequest<{
+      events: Event[];
+      nextCursor: string | null;
+      hasMore: boolean;
+    }>(
+      `/api/events?type=card.updated&limit=1&since=${encodeURIComponent(first.data.nextCursor!)}`,
+      { token: alexToken },
+    );
+    expect(second.status).toBe(200);
+    expect(second.data.events.map((event) => event.id)).toEqual(['evt-bound-4']);
+    expect(second.data.hasMore).toBe(false);
+    expect(second.data.nextCursor).toBe('evt-bound-4');
   });
 });

@@ -227,6 +227,11 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(UpdateCardInputSchema.safeParse({ prioriyScore: 50 }).success).toBe(false);
 
     expect(SearchCardsQuerySchema.parse({ q: 'hvac' })).toEqual({ q: 'hvac', archived: 'false' });
+    expect(SearchCardsQuerySchema.parse({ q: 'hvac', cursor: 'next-page' })).toEqual({
+      q: 'hvac',
+      archived: 'false',
+      cursor: 'next-page',
+    });
     expect(SearchCardsQuerySchema.parse({ query: 'hvac' })).toEqual({
       q: 'hvac',
       archived: 'false',
