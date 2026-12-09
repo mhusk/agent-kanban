@@ -34,6 +34,65 @@ export type { ErrorResponseBody };
 
 const MAX_REQUEST_ID_LENGTH = 128;
 const SAFE_REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+const MAX_PRODUCTION_ERROR_MESSAGE = 500;
+
+function useShortProductionErrorLog(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === 'production' && env.FUNCTIONS_EMULATOR !== 'true';
+}
+
+function clipLogText(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  return `${value.slice(0, maxLength)}…`;
+}
+
+function redactErrorLogText(value: string): string {
+  return value
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\bak_[A-Za-z0-9]{8}_[A-Za-z0-9_-]{20,}\b/g, '[redacted-token]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[redacted-jwt]');
+}
+
+function loggedRequestId(requestId: string | undefined): string {
+  if (
+    requestId !== undefined &&
+    requestId.length > 0 &&
+    requestId.length <= MAX_REQUEST_ID_LENGTH &&
+    SAFE_REQUEST_ID_PATTERN.test(requestId)
+  ) {
+    return requestId;
+  }
+  return 'unknown';
+}
+
+export function formatProductionUnhandledError(
+  requestId: string | undefined,
+  err: unknown,
+): string {
+  const id = loggedRequestId(requestId);
+  if (err instanceof Error) {
+    const name = clipLogText(redactErrorLogText(err.name || 'Error'), 80);
+    const message = clipLogText(redactErrorLogText(err.message), MAX_PRODUCTION_ERROR_MESSAGE);
+    return `[${id}] Unhandled API error: ${name}: ${message}`;
+  }
+  if (typeof err === 'string') {
+    const message = clipLogText(redactErrorLogText(err), MAX_PRODUCTION_ERROR_MESSAGE);
+    return `[${id}] Unhandled API error: NonError: ${message}`;
+  }
+  const thrownType = err === null ? 'null' : typeof err;
+  return `[${id}] Unhandled API error: NonError (${thrownType})`;
+}
+
+function logUnhandledApiError(req: Request, err: unknown): void {
+  const requestId = loggedRequestId(req.requestId);
+  if (useShortProductionErrorLog()) {
+    console.error(formatProductionUnhandledError(requestId, err));
+    return;
+  }
+  console.error(`[${requestId}] Unhandled API error:`, err);
+}
 
 function resolveRequestId(rawHeader: string | undefined): string {
   if (
@@ -161,7 +220,7 @@ export const errorHandler: ErrorRequestHandler = (
     }
   }
 
-  console.error(`[${req.requestId ?? 'unknown'}] Unhandled API error:`, err);
+  logUnhandledApiError(req, err);
   const body: ErrorResponseBody = {
     error: {
       code: 'INTERNAL_ERROR',

@@ -56,6 +56,8 @@ User-Agent is not parsed. iPads, installed home-screen PWAs, and a desktop “re
 
 An unexpected tool failure (not an `AppError`) still finishes as HTTP 200 with `mcpOutcome` `INTERNAL_ERROR`. The agent-facing text does not include the raw error. A separate console error, prefixed with the same request id (`[requestId] Unhandled MCP tool error:`), records the error name, a short code when the thrown value has one, and the message and stack with emails and token-shaped strings redacted. Tool arguments and non-Error object payloads are not written on that line.
 
+An unexpected Express error (not an `AppError`, validation error, or body-parser error) still responds with HTTP 500 `INTERNAL_ERROR` and the message `Internal server error`. When `NODE_ENV` is `production` and the Functions emulator is not running, the console line is `[requestId] Unhandled API error:` plus the error name and a clipped message (emails and token-shaped strings redacted). Outside that mode the same prefix is logged with the error object.
+
 ## Example queries
 
 In Logs Explorer, set the time range to the last 7 days. These filters target the structured line. Group the results with the chart or log fields pane.
