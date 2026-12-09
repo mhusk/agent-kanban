@@ -26,6 +26,10 @@ export const api = onRequest(
   {
     region: 'us-central1',
     memory: '512MiB',
+    // 512MiB is assigned 1 CPU on 2nd gen, so concurrency stays at the default of 80.
+    // Two instances cover the web UI and agents, including an overlapping cold start.
+    // No minimum is set, so the function still scales to zero.
+    maxInstances: 2,
     secrets: [webhookEncryptionKey, vapidPrivateKey],
   },
   app,
