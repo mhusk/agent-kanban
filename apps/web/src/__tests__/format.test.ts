@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { User } from '@agent-kanban/shared';
-import { formatActivitySummary, formatActorLabel, formatChecklistItemDue } from '../lib/format.js';
+import {
+  formatActivitySummary,
+  formatActorLabel,
+  formatChecklistItemDue,
+  formatChecklistTally,
+} from '../lib/format.js';
 
 const USERS: User[] = [
   {
@@ -24,6 +29,25 @@ const USERS: User[] = [
 ];
 
 const USERS_BY_ID = new Map(USERS.map((u) => [u.id, u]));
+
+describe('formatChecklistTally', () => {
+  it('stays yes/total until an item is no', () => {
+    expect(formatChecklistTally({ checked: 3, declined: 0, total: 6 })).toBe('3/6');
+    expect(formatChecklistTally({ checked: 1, declined: 0, total: 3 })).toBe('1/3');
+  });
+
+  it('adds the no count and the waiting count, including zero waiting', () => {
+    expect(formatChecklistTally({ checked: 3, declined: 2, total: 6 })).toBe(
+      '3/6 · 2 no · 1 waiting',
+    );
+    expect(formatChecklistTally({ checked: 3, declined: 3, total: 6 })).toBe(
+      '3/6 · 3 no · 0 waiting',
+    );
+    expect(formatChecklistTally({ checked: 1, declined: 1, total: 3 })).toBe(
+      '1/3 · 1 no · 1 waiting',
+    );
+  });
+});
 
 describe('formatChecklistItemDue', () => {
   it('prints a short month and day with no year or relative wording', () => {
@@ -110,6 +134,81 @@ describe('formatActivitySummary', () => {
         USERS_BY_ID,
       ).headline,
     ).toBe('checked "Pack water"');
+
+    expect(
+      formatActivitySummary(
+        {
+          action: 'card.checklist_item_updated',
+          diff: {
+            checklistItem: {
+              from: { text: 'Alex', checked: true, declined: false },
+              to: { text: 'Alex', checked: false, declined: false },
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('unchecked "Alex"');
+
+    expect(
+      formatActivitySummary(
+        {
+          action: 'card.checklist_item_updated',
+          diff: {
+            checklistItem: {
+              from: { text: 'Alex', checked: false, declined: false },
+              to: { text: 'Alex', checked: false, declined: true },
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('marked "Alex" no');
+
+    expect(
+      formatActivitySummary(
+        {
+          action: 'card.checklist_item_updated',
+          diff: {
+            checklistItem: {
+              from: { text: 'Alex', checked: false, declined: true },
+              to: { text: 'Alex', checked: false, declined: false },
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('cleared no on "Alex"');
+
+    expect(
+      formatActivitySummary(
+        {
+          action: 'card.checklist_item_updated',
+          diff: {
+            checklistItem: {
+              from: { text: 'Alex', checked: false, declined: true },
+              to: { text: 'Alex', checked: true, declined: false },
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('checked "Alex"');
+
+    expect(
+      formatActivitySummary(
+        {
+          action: 'card.checklist_item_updated',
+          diff: {
+            checklistItem: {
+              from: { text: 'Alex', checked: true, declined: false },
+              to: { text: 'Alex', checked: false, declined: true },
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('marked "Alex" no');
 
     expect(
       formatActivitySummary(

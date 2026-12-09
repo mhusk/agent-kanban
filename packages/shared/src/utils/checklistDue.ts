@@ -5,6 +5,7 @@ import {
   isLegacyMidnightUtcDateOnly,
   isValidIanaTimezone,
 } from '../schemas/common.js';
+import { clearChecklistItemMarks } from './checklistItem.js';
 import { computeNextDueDate } from './recurrence.js';
 
 export interface ChecklistDueRollup {
@@ -246,7 +247,7 @@ export function shiftChecklistItemDates(
 function uncheckChecklists(checklists: readonly Checklist[]): Checklist[] {
   return checklists.map((checklist) => ({
     ...checklist,
-    items: checklist.items.map((item) => ({ ...item, checked: false })),
+    items: checklist.items.map((item) => clearChecklistItemMarks(item)),
   }));
 }
 

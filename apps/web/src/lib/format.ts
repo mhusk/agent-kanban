@@ -132,9 +132,11 @@ export function getUserInitials(displayName: string): string {
 
 export function getChecklistProgress(card: Pick<Card, 'checklists'>): {
   checked: number;
+  declined: number;
   total: number;
 } {
   let checked = 0;
+  let declined = 0;
   let total = 0;
   for (const checklist of card.checklists) {
     for (const item of checklist.items) {
@@ -142,9 +144,25 @@ export function getChecklistProgress(card: Pick<Card, 'checklists'>): {
       if (item.checked) {
         checked += 1;
       }
+      if (item.declined) {
+        declined += 1;
+      }
     }
   }
-  return { checked, total };
+  return { checked, declined, total };
+}
+
+export function formatChecklistTally(counts: {
+  checked: number;
+  declined: number;
+  total: number;
+}): string {
+  const base = `${counts.checked}/${counts.total}`;
+  if (counts.declined === 0) {
+    return base;
+  }
+  const waiting = counts.total - counts.checked - counts.declined;
+  return `${base} · ${counts.declined} no · ${waiting} waiting`;
 }
 
 export function formatActorLabel(
@@ -487,15 +505,32 @@ export function formatActivitySummary(
       const toRec = asRecord(diff.checklistItem?.to);
       const fromText = getStringField(fromRec, 'text');
       const toText = getStringField(toRec, 'text');
-      if (
-        fromRec &&
-        toRec &&
-        typeof fromRec.checked === 'boolean' &&
-        fromRec.checked !== toRec.checked
-      ) {
-        const label = toText ?? fromText ?? 'item';
+      const label = toText ?? fromText ?? 'item';
+      const fromChecked = fromRec?.checked === true;
+      const toChecked = toRec?.checked === true;
+      const fromDeclined = fromRec?.declined === true;
+      const toDeclined = toRec?.declined === true;
+      if (toChecked && !fromChecked) {
         return {
-          headline: toRec.checked ? `checked "${label}"` : `unchecked "${label}"`,
+          headline: `checked "${label}"`,
+          details: [],
+        };
+      }
+      if (toDeclined && !fromDeclined) {
+        return {
+          headline: `marked "${label}" no`,
+          details: [],
+        };
+      }
+      if (fromChecked && !toChecked) {
+        return {
+          headline: `unchecked "${label}"`,
+          details: [],
+        };
+      }
+      if (fromDeclined && !toDeclined) {
+        return {
+          headline: `cleared no on "${label}"`,
           details: [],
         };
       }

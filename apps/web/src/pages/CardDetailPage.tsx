@@ -7,7 +7,7 @@ import {
   type RecurrenceUnit,
   type User,
 } from '@agent-kanban/shared';
-import { RefreshCw } from 'lucide-react';
+import { Check, RefreshCw, X } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AttachmentSection } from '../components/AttachmentSection.js';
 import { ChecklistItemDue } from '../components/ChecklistItemDue.js';
@@ -42,7 +42,12 @@ import {
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
 import { patchChecklistItem } from '../lib/checklistItemPatch.js';
-import { formatActivitySummary, formatActorLabel, getChecklistProgress } from '../lib/format.js';
+import {
+  formatActivitySummary,
+  formatActorLabel,
+  formatChecklistTally,
+  getChecklistProgress,
+} from '../lib/format.js';
 import { normalizeTagList } from '../lib/tagPicker.js';
 import {
   WEEKDAY_OPTIONS,
@@ -387,7 +392,9 @@ export function CardDetailPage({ user }: { user: User }) {
   // Sub-forms
   const [newChecklistTitle, setNewChecklistTitle] = useState('');
   const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
-  const [pendingItemChecks, setPendingItemChecks] = useState<Record<string, boolean>>({});
+  const [pendingItemMarks, setPendingItemMarks] = useState<
+    Record<string, { checked: boolean; declined: boolean }>
+  >({});
   const [newLinkUrl, setNewLinkUrl] = useState('');
   const [newLinkLabel, setNewLinkLabel] = useState('');
   const [commentText, setCommentText] = useState('');
@@ -651,18 +658,20 @@ export function CardDetailPage({ user }: { user: User }) {
       checklistId,
       itemId,
       checked,
+      declined,
     }: {
       checklistId: string;
       itemId: string;
       checked: boolean;
-    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { checked }),
-    onMutate: async ({ checklistId, itemId, checked }) => {
+      declined: boolean;
+    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { checked, declined }),
+    onMutate: async ({ checklistId, itemId, checked, declined }) => {
       await queryClient.cancelQueries({ queryKey: ['card', cardId] });
       const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
       if (previousCard) {
         queryClient.setQueryData<Card>(
           ['card', cardId],
-          patchChecklistItem(previousCard, checklistId, itemId, { checked }),
+          patchChecklistItem(previousCard, checklistId, itemId, { checked, declined }),
         );
       }
       return { previousCard };
@@ -671,7 +680,7 @@ export function CardDetailPage({ user }: { user: User }) {
       if (context?.previousCard) {
         queryClient.setQueryData(['card', cardId], context.previousCard);
       }
-      setPendingItemChecks((prev) => {
+      setPendingItemMarks((prev) => {
         const next = { ...prev };
         delete next[variables.itemId];
         return next;
@@ -680,7 +689,7 @@ export function CardDetailPage({ user }: { user: User }) {
     },
     onSuccess: (result, variables) => {
       queryClient.setQueryData(['card', cardId], result.card);
-      setPendingItemChecks((prev) => {
+      setPendingItemMarks((prev) => {
         const next = { ...prev };
         delete next[variables.itemId];
         return next;
@@ -837,7 +846,15 @@ export function CardDetailPage({ user }: { user: User }) {
 
   const comments = commentsQuery.data ?? [];
   const activity = activityQuery.data?.activity ?? [];
-  const checklistProgress = getChecklistProgress(card);
+  const checklistProgress = getChecklistProgress({
+    checklists: card.checklists.map((checklist) => ({
+      ...checklist,
+      items: checklist.items.map((item) => {
+        const pending = pendingItemMarks[item.id];
+        return pending === undefined ? item : { ...item, ...pending };
+      }),
+    })),
+  });
 
   return (
     <section className="space-y-5">
@@ -1491,26 +1508,30 @@ export function CardDetailPage({ user }: { user: User }) {
         <div className="flex items-center justify-between">
           <h2
             id="checklists-heading"
-            className="text-sm font-semibold tracking-wide text-slate-600 uppercase"
+            className="text-sm font-semibold tracking-wide text-slate-600"
           >
-            Checklists
-            {checklistProgress.total > 0
-              ? ` (${checklistProgress.checked}/${checklistProgress.total})`
-              : ''}
+            <span className="uppercase">Checklists</span>
+            {checklistProgress.total > 0 ? ` (${formatChecklistTally(checklistProgress)})` : ''}
           </h2>
         </div>
 
         {card.checklists.map((checklist) => {
-          const checkedCount = checklist.items.filter((i) => i.checked).length;
+          const displayedItems = checklist.items.map((item) => {
+            const pending = pendingItemMarks[item.id];
+            return pending === undefined ? item : { ...item, ...pending };
+          });
+          const tally = formatChecklistTally({
+            checked: displayedItems.filter((item) => item.checked).length,
+            declined: displayedItems.filter((item) => item.declined).length,
+            total: displayedItems.length,
+          });
           const draft = itemDrafts[checklist.id] ?? '';
           return (
             <div key={checklist.id} className="space-y-2.5 rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-slate-900">
                   {checklist.title}{' '}
-                  <span className="text-xs font-normal text-slate-500 tabular-nums">
-                    ({checkedCount}/{checklist.items.length})
-                  </span>
+                  <span className="text-xs font-normal text-slate-500 tabular-nums">({tally})</span>
                 </h3>
                 <button
                   type="button"
@@ -1522,37 +1543,70 @@ export function CardDetailPage({ user }: { user: User }) {
               </div>
 
               <ul className="space-y-1">
-                {checklist.items.map((item) => {
-                  const isChecked = pendingItemChecks[item.id] ?? item.checked;
+                {displayedItems.map((item) => {
+                  const isChecked = item.checked;
+                  const isDeclined = item.declined;
+                  const applyMarks = (marks: { checked: boolean; declined: boolean }) => {
+                    setPendingItemMarks((prev) => ({ ...prev, [item.id]: marks }));
+                    toggleItemMutation.mutate({
+                      checklistId: checklist.id,
+                      itemId: item.id,
+                      checked: marks.checked,
+                      declined: marks.declined,
+                    });
+                  };
                   return (
                     <li
                       key={item.id}
                       className="group/item flex items-center justify-between gap-2"
                     >
-                      <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-sm">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(event) => {
-                            const nextChecked = event.target.checked;
-                            setPendingItemChecks((prev) => ({
-                              ...prev,
-                              [item.id]: nextChecked,
-                            }));
-                            toggleItemMutation.mutate({
-                              checklistId: checklist.id,
-                              itemId: item.id,
-                              checked: nextChecked,
-                            });
-                          }}
-                          className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600"
-                        />
-                        <span
-                          className={isChecked ? 'text-slate-400 line-through' : 'text-slate-800'}
-                        >
+                      <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            aria-pressed={isChecked}
+                            aria-label={`Yes for ${item.text}`}
+                            onClick={() => {
+                              applyMarks(
+                                isChecked
+                                  ? { checked: false, declined: false }
+                                  : { checked: true, declined: false },
+                              );
+                            }}
+                            className={[
+                              'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border',
+                              isChecked
+                                ? 'border-emerald-700 bg-emerald-600 text-white'
+                                : 'border-slate-300 bg-white text-emerald-700 hover:bg-emerald-50',
+                            ].join(' ')}
+                          >
+                            <Check className="h-5 w-5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={isDeclined}
+                            aria-label={`No for ${item.text}`}
+                            onClick={() => {
+                              applyMarks(
+                                isDeclined
+                                  ? { checked: false, declined: false }
+                                  : { checked: false, declined: true },
+                              );
+                            }}
+                            className={[
+                              'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border',
+                              isDeclined
+                                ? 'border-rose-700 bg-rose-600 text-white'
+                                : 'border-slate-300 bg-white text-rose-700 hover:bg-rose-50',
+                            ].join(' ')}
+                          >
+                            <X className="h-5 w-5" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <span className="min-w-0 flex-1 text-sm break-words text-slate-800">
                           {item.text}
                         </span>
-                      </label>
+                      </div>
                       <ChecklistItemDue
                         itemText={item.text}
                         due={item.due}

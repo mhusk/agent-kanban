@@ -11,6 +11,7 @@ import {
   UpdateChecklistItemInputSchema,
   applyChecklistDueRollup,
   buildSearchTokens,
+  resolveChecklistItemMarks,
   type ActivityAction,
   type Card,
   type Checklist,
@@ -56,6 +57,16 @@ function nextCardFromChecklists(existing: Card, nextChecklists: Checklist[], now
       checklists: nextChecklists,
     }),
   };
+}
+
+function resolveStoredMarks(
+  previous: { checked: boolean; declined: boolean },
+  patch: { checked?: boolean; declined?: boolean },
+): { checked: boolean; declined: boolean } {
+  return resolveChecklistItemMarks(previous, {
+    ...(patch.checked !== undefined ? { checked: patch.checked } : {}),
+    ...(patch.declined !== undefined ? { declined: patch.declined } : {}),
+  });
 }
 
 function checklistDueDiff(existing: Card, next: Card): Record<string, FieldDiff> {
@@ -171,12 +182,19 @@ export async function createChecklistHandler(
       const newChecklist: Checklist = {
         id: `chk-${crypto.randomUUID()}`,
         title: input.title,
-        items: input.items.map((item) => ({
-          id: `chki-${crypto.randomUUID()}`,
-          text: item.text,
-          checked: item.checked ?? false,
-          due: item.due ?? null,
-        })),
+        items: input.items.map((item) => {
+          const marks = resolveStoredMarks(
+            { checked: false, declined: false },
+            { checked: item.checked, declined: item.declined },
+          );
+          return {
+            id: `chki-${crypto.randomUUID()}`,
+            text: item.text,
+            checked: marks.checked,
+            declined: marks.declined,
+            due: item.due ?? null,
+          };
+        }),
       };
 
       const nextChecklists = [...existing.checklists, newChecklist];
@@ -242,10 +260,18 @@ export async function updateChecklistHandler(
           }
           seenIds.add(itemId);
           const previous = prevChecklist.items.find((entry) => entry.id === itemId);
+          const marks = resolveStoredMarks(
+            {
+              checked: previous?.checked ?? false,
+              declined: previous?.declined ?? false,
+            },
+            { checked: item.checked, declined: item.declined },
+          );
           return {
             id: itemId,
             text: item.text,
-            checked: item.checked ?? false,
+            checked: marks.checked,
+            declined: marks.declined,
             due: item.due !== undefined ? item.due : (previous?.due ?? null),
           };
         });
@@ -362,10 +388,15 @@ export async function addChecklistItemHandler(
       }
 
       const targetChecklist = existing.checklists[index]!;
+      const marks = resolveStoredMarks(
+        { checked: false, declined: false },
+        { checked: input.checked, declined: input.declined },
+      );
       const newItem: ChecklistItem = {
         id: `chki-${crypto.randomUUID()}`,
         text: input.text,
-        checked: input.checked,
+        checked: marks.checked,
+        declined: marks.declined,
         due: input.due,
       };
 
@@ -436,10 +467,15 @@ export async function updateChecklistItemHandler(
       }
 
       const prevItem = targetChecklist.items[itemIndex]!;
+      const marks = resolveStoredMarks(prevItem, {
+        ...(input.checked !== undefined ? { checked: input.checked } : {}),
+        ...(input.declined !== undefined ? { declined: input.declined } : {}),
+      });
       const updatedItem: ChecklistItem = {
         id: prevItem.id,
         text: input.text ?? prevItem.text,
-        checked: input.checked ?? prevItem.checked,
+        checked: marks.checked,
+        declined: marks.declined,
         due: input.due !== undefined ? input.due : prevItem.due,
       };
 

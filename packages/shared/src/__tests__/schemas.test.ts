@@ -14,6 +14,7 @@ import {
   ChangeCardStatusInputSchema,
   ChecklistItemSchema,
   ChecklistSchema,
+  CreateChecklistItemInputSchema,
   CommentSchema,
   CreateAgentConnectionSchema,
   CreateCardInputSchema,
@@ -39,6 +40,8 @@ import {
   SubscriptionSchema,
   UpdateAgentConnectionSchema,
   UpdateCardInputSchema,
+  UpdateChecklistInputSchema,
+  UpdateChecklistItemInputSchema,
   UpdateSubscriptionSchema,
   UploadUrlRequestSchema,
   UserSchema,
@@ -164,7 +167,31 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     }
 
     expect(ChecklistItemSchema.parse({ id: 'i1', text: 'Milk' }).checked).toBe(false);
+    expect(ChecklistItemSchema.parse({ id: 'i1', text: 'Milk' }).declined).toBe(false);
     expect(ChecklistItemSchema.parse({ id: 'i1', text: 'Milk' }).due).toBeNull();
+    expect(
+      ChecklistItemSchema.safeParse({ id: 'i1', text: 'Alex', checked: true, declined: true })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateChecklistItemInputSchema.safeParse({ text: 'Alex', checked: true, declined: true })
+        .success,
+    ).toBe(false);
+    expect(UpdateChecklistItemInputSchema.safeParse({ declined: true }).success).toBe(true);
+    expect(
+      UpdateChecklistItemInputSchema.safeParse({ checked: true, declined: true }).success,
+    ).toBe(false);
+    expect(
+      UpdateChecklistInputSchema.safeParse({
+        items: [{ text: 'Alex', checked: true, declined: true }],
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateCardInputSchema.safeParse({
+        title: 'Saturday guests',
+        checklists: [{ title: 'Coming', items: [{ text: 'Alex', checked: true, declined: true }] }],
+      }).success,
+    ).toBe(false);
     expect(ChecklistSchema.parse({ id: 'c1', title: 'Groceries' }).items).toEqual([]);
     expect(LinkAttachmentSchema.parse({ id: 'l1', url: 'https://example.test' }).url).toBe(
       'https://example.test',

@@ -29,6 +29,7 @@ import {
   normalizeTags,
   projectNextOccurrences,
   resolveActionableFromIso,
+  resolveChecklistItemMarks,
   resolveCheckBackAtIso,
   resolveDefaultLeadDays,
   tokenizeQuery,
@@ -795,12 +796,19 @@ export async function createCardHandler(
       const checklists: Checklist[] = input.checklists.map((chk) => ({
         id: `chk-${crypto.randomUUID()}`,
         title: chk.title,
-        items: chk.items.map((item) => ({
-          id: `chki-${crypto.randomUUID()}`,
-          text: item.text,
-          checked: item.checked ?? false,
-          due: item.due ?? null,
-        })),
+        items: chk.items.map((item) => {
+          const marks = resolveChecklistItemMarks(
+            { checked: false, declined: false },
+            { checked: item.checked, declined: item.declined },
+          );
+          return {
+            id: `chki-${crypto.randomUUID()}`,
+            text: item.text,
+            checked: marks.checked,
+            declined: marks.declined,
+            due: item.due ?? null,
+          };
+        }),
       }));
 
       const trelloUrl = input.trelloUrl ?? null;

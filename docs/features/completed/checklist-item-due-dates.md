@@ -19,7 +19,7 @@ A checklist item can have a calendar due date. The card's due date becomes the e
 - Confirmed: the server stores the result on `card.due`. Board sort, filters, due-soon and overdue scans, webhooks, and agents read that field. There is no new event type. When the stored due date changes, clear `dueSoonNotifiedAt` and `overdueNotifiedAt`, the same way a normal due edit does.
 - Confirmed: repeating completion shifts every dated item, then sets the card due date from the earliest open item. See Phase 3. A repeating card whose items have no dates keeps today's reset.
 - The stored field is `due` on the checklist item, nullable, defaulting to `null` when an old card omits it. Search tokens stay the item text.
-- [`checklist-yes-no.md`](../checklist-yes-no.md) is a separate draft. `due` and a future `declined` flag are independent. Whichever plan lands second must keep the other's field on item objects and on recurring reset.
+- [`checklist-yes-no.md`](../checklist-yes-no.md) is implemented. `due` and `declined` are independent. A recurring reset clears both marks and still shifts item dates.
 - Trello import stays undated. Checklist rows from an export do not gain dates.
 - REST and MCP call the same handlers. Tool count stays 25.
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { rejectConflictingChecklistMarks } from '../utils/checklistItem.js';
 import {
   CardDueSchema,
   EntityIdSchema,
@@ -18,12 +19,15 @@ import {
 export const CardStatusSchema = z.enum(['todo', 'doing', 'blocked', 'done']);
 export type CardStatus = z.infer<typeof CardStatusSchema>;
 
-export const ChecklistItemSchema = z.object({
-  id: EntityIdSchema,
-  text: z.string().trim().min(1).max(500),
-  checked: z.boolean().default(false),
-  due: IsoDateOnlySchema.nullable().default(null),
-});
+export const ChecklistItemSchema = z
+  .object({
+    id: EntityIdSchema,
+    text: z.string().trim().min(1).max(500),
+    checked: z.boolean().default(false),
+    declined: z.boolean().default(false),
+    due: IsoDateOnlySchema.nullable().default(null),
+  })
+  .superRefine(rejectConflictingChecklistMarks);
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 
 export const ChecklistSchema = z.object({
@@ -213,11 +217,14 @@ export const CreateChecklistInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   items: z
     .array(
-      z.object({
-        text: z.string().trim().min(1).max(500),
-        checked: z.boolean().optional().default(false),
-        due: IsoDateOnlySchema.nullable().optional().default(null),
-      }),
+      z
+        .object({
+          text: z.string().trim().min(1).max(500),
+          checked: z.boolean().optional().default(false),
+          declined: z.boolean().optional().default(false),
+          due: IsoDateOnlySchema.nullable().optional().default(null),
+        })
+        .superRefine(rejectConflictingChecklistMarks),
     )
     .optional()
     .default([]),
@@ -235,12 +242,15 @@ export const UpdateChecklistInputSchema = z
     title: z.string().trim().min(1).max(200).optional(),
     items: z
       .array(
-        z.object({
-          id: EntityIdSchema.optional(),
-          text: z.string().trim().min(1).max(500),
-          checked: z.boolean().optional().default(false),
-          due: IsoDateOnlySchema.nullable().optional(),
-        }),
+        z
+          .object({
+            id: EntityIdSchema.optional(),
+            text: z.string().trim().min(1).max(500),
+            checked: z.boolean().optional().default(false),
+            declined: z.boolean().optional().default(false),
+            due: IsoDateOnlySchema.nullable().optional(),
+          })
+          .superRefine(rejectConflictingChecklistMarks),
       )
       .optional(),
     ifUpdatedAt: IsoDateTimeSchema.optional(),
@@ -251,25 +261,40 @@ export const UpdateChecklistInputSchema = z
   });
 export type UpdateChecklistInput = z.infer<typeof UpdateChecklistInputSchema>;
 
-export const CreateChecklistItemInputSchema = z.object({
-  text: z.string().trim().min(1).max(500),
-  checked: z.boolean().optional().default(false),
-  due: IsoDateOnlySchema.nullable().optional().default(null),
-  ifUpdatedAt: IsoDateTimeSchema.optional(),
-  note: NoteSchema.optional(),
-});
+export const CreateChecklistItemInputSchema = z
+  .object({
+    text: z.string().trim().min(1).max(500),
+    checked: z.boolean().optional().default(false),
+    declined: z.boolean().optional().default(false),
+    due: IsoDateOnlySchema.nullable().optional().default(null),
+    ifUpdatedAt: IsoDateTimeSchema.optional(),
+    note: NoteSchema.optional(),
+  })
+  .superRefine(rejectConflictingChecklistMarks);
 export type CreateChecklistItemInput = z.infer<typeof CreateChecklistItemInputSchema>;
 
 export const UpdateChecklistItemInputSchema = z
   .object({
     text: z.string().trim().min(1).max(500).optional(),
     checked: z.boolean().optional(),
+    declined: z.boolean().optional(),
     due: IsoDateOnlySchema.nullable().optional(),
     ifUpdatedAt: IsoDateTimeSchema.optional(),
     note: NoteSchema.optional(),
   })
-  .refine((v) => v.text !== undefined || v.checked !== undefined || v.due !== undefined, {
-    message: 'At least one of "text", "checked", or "due" must be provided',
+  .superRefine((value, ctx) => {
+    if (
+      value.text === undefined &&
+      value.checked === undefined &&
+      value.declined === undefined &&
+      value.due === undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'At least one of "text", "checked", "declined", or "due" must be provided',
+      });
+    }
+    rejectConflictingChecklistMarks(value, ctx);
   });
 export type UpdateChecklistItemInput = z.infer<typeof UpdateChecklistItemInputSchema>;
 
