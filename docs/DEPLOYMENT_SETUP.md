@@ -2,7 +2,7 @@
 
 This guide captures the manual provisioning steps and real-world gotchas for deploying `agent-kanban` to Firebase with WorkOS AuthKit and GitHub Actions (Step M0.8).
 
-> **Public Repo Safety:** Never commit `.env` files, `.firebaserc`, service account JSON keys, real project IDs, WorkOS client IDs, or personal emails/names. Keep all deployment values in GitHub Actions Secrets, Google Secret Manager, or gitignored local files.
+> **Public Repo Safety:** Never commit `.env` files, `.firebaserc`, `.secret.local` (any directory), service account JSON keys, real project IDs, WorkOS client IDs, or personal emails/names. Keep all deployment values in GitHub Actions Secrets, Google Secret Manager, or gitignored local files. `pnpm hygiene:check` fails if a `.secret.local` file is tracked.
 
 ---
 
@@ -104,6 +104,7 @@ By default, WorkOS AuthKit access tokens do **not** include `email` or `email_ve
 ```
 
 - **Template syntax:** Leave `{{ user.email }}` **unquoted**—WorkOS serializes it as a JSON string automatically (verify in the Preview pane that `"email"` renders as a string and `"email_verified"` renders as a boolean).
+- **Verification:** The API treats the address as verified only when `email_verified` is the boolean `true`. A missing claim is not verified, so first-time email matching needs this template.
 - **Shared WorkOS environments:** Adding `email` and `email_verified` is strictly additive and backwards-compatible with other apps in the same environment.
 
 ### Gotcha 2: Multi-Application `iss` and JWKS Use the Default Client ID
@@ -115,6 +116,8 @@ Configure your secrets accordingly:
 - `VITE_WORKOS_CLIENT_ID` → the **`agent-kanban` application's** Client ID.
 - `WORKOS_ISSUER` → `https://api.workos.com/user_management/<DEFAULT_APP_CLIENT_ID>` (must match the JWT `iss` claim exactly, or `/api/me` returns `401 INVALID_TOKEN` and the UI auto-signs out).
 - `WORKOS_JWKS_URL` → `https://api.workos.com/sso/jwks/<DEFAULT_APP_CLIENT_ID>` (open in a browser to confirm it returns `{"keys":[...]}`).
+
+WorkOS mode requires `WORKOS_ISSUER` and `WORKOS_CLIENT_ID`. The API checks `iss` against `WORKOS_ISSUER` and the access token `client_id` claim against `WORKOS_CLIENT_ID` (the same application client ID as `VITE_WORKOS_CLIENT_ID`).
 
 *(If you only have a single Default application in your WorkOS environment, all three values use that same Client ID.)*
 

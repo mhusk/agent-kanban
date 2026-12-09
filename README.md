@@ -92,7 +92,7 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
    - Enable required GCP APIs (`Cloud Functions`, `Cloud Build`, `Cloud Run`, `Artifact Registry`, `Eventarc`, `Secret Manager`).
 2. **WorkOS AuthKit:**
    - Configure Redirect URIs (`https://<FIREBASE_PROJECT_ID>.web.app/callback`), Sign-out URIs, and CORS origins.
-   - Add `"email"` and `"email_verified"` to your WorkOS JWT Template so `/api/me` can match allowlisted household accounts on first sign-in.
+   - Add `"email"` and boolean `"email_verified"` to your WorkOS JWT Template so `/api/me` can match allowlisted household accounts on first sign-in. A missing `email_verified` claim is not treated as verified.
 3. **Environment Variables & Secrets:**
    - Generate a 32-byte key (`openssl rand -base64 32`) and save it in Google Secret Manager as `WEBHOOK_ENCRYPTION_KEY`.
    - _(Optional — for Home Screen web push)_ Generate a VAPID key pair (`npx web-push generate-vapid-keys`), save the private key in Google Secret Manager as `VAPID_PRIVATE_KEY`, and add `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, and `PUBLIC_APP_ORIGIN` to GitHub Actions Secrets.
