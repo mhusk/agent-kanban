@@ -27,19 +27,6 @@ export interface KanbanNavigation {
 
 const DRAG_BLOCK_SELECTOR = 'button, input, textarea, select, [role="checkbox"]';
 
-export function parseKanbanColumnId(value: string | null): KanbanColumnId | null {
-  switch (value) {
-    case 'todo':
-    case 'doing':
-    case 'blocked':
-    case 'done':
-    case 'snoozed':
-      return value;
-    default:
-      return null;
-  }
-}
-
 export function isKanbanDragBlockedTarget(target: unknown): boolean {
   if (typeof target !== 'object' || target === null || !('closest' in target)) {
     return true;

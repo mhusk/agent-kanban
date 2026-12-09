@@ -10,11 +10,6 @@ const REENCODE_BYTES_THRESHOLD = 500 * 1024;
 
 const ALLOWLISTED_MIME_SET = new Set<string>(ALLOWED_ATTACHMENT_MIME_TYPES);
 
-export interface ImageDimensions {
-  width: number;
-  height: number;
-}
-
 export interface DecodedImage {
   width: number;
   height: number;

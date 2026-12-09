@@ -80,18 +80,6 @@ export function writeEventInTransaction(
   return event;
 }
 
-export async function publishEvent(
-  db: Firestore,
-  params: PublishEventParams,
-): Promise<Event | null> {
-  const event = buildEventRecord(params);
-  if (event === null) {
-    return null;
-  }
-  await db.collection('events').doc(event.id).set(event);
-  return event;
-}
-
 export interface BuildBulkEventRecordsParams {
   cards: readonly Card[];
   auth: Pick<AuthContext, 'actorType' | 'userId' | 'agentName' | 'platform'>;
