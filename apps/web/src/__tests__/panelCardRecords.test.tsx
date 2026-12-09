@@ -34,7 +34,9 @@ const attachment: Attachment = {
 const checklist: Checklist = {
   id: 'chk_01',
   title: 'Steps',
-  items: [{ id: 'item_01', text: 'Install new filter', checked: false, due: null }],
+  items: [
+    { id: 'item_01', text: 'Install new filter', checked: false, declined: false, due: null },
+  ],
 };
 
 let root: Root | null = null;
@@ -132,7 +134,15 @@ describe('desktop panel card records', () => {
   it('shows an item due date and reports changes and clears', () => {
     const dated: Checklist = {
       ...checklist,
-      items: [{ id: 'item_01', text: 'Install new filter', checked: false, due: '2026-12-05' }],
+      items: [
+        {
+          id: 'item_01',
+          text: 'Install new filter',
+          checked: false,
+          declined: false,
+          due: '2026-12-05',
+        },
+      ],
     };
     const updates: Array<string | null> = [];
     container = document.createElement('div');
@@ -175,8 +185,14 @@ describe('desktop panel card records', () => {
     const mixed: Checklist = {
       ...checklist,
       items: [
-        { id: 'item_01', text: 'Install new filter', checked: false, due: '2026-12-06' },
-        { id: 'item_02', text: 'Rinse the housing', checked: false, due: null },
+        {
+          id: 'item_01',
+          text: 'Install new filter',
+          checked: false,
+          declined: false,
+          due: '2026-12-06',
+        },
+        { id: 'item_02', text: 'Rinse the housing', checked: false, declined: false, due: null },
       ],
     };
     const view = renderRecords({ checklists: [mixed] });

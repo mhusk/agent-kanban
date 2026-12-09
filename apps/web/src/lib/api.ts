@@ -739,7 +739,7 @@ export async function addChecklistItem(
   getAccessToken: AccessTokenProvider,
   cardId: string,
   checklistId: string,
-  payload: { text: string; checked?: boolean; due?: string | null },
+  payload: { text: string; checked?: boolean; declined?: boolean; due?: string | null },
 ): Promise<{ card: Card; item: ChecklistItem }> {
   const data = await apiRequest<{ card: unknown; item: unknown }>(
     `/api/cards/${encodeURIComponent(cardId)}/checklists/${encodeURIComponent(checklistId)}/items`,
@@ -760,7 +760,7 @@ export async function updateChecklistItem(
   cardId: string,
   checklistId: string,
   itemId: string,
-  payload: { text?: string; checked?: boolean; due?: string | null },
+  payload: { text?: string; checked?: boolean; declined?: boolean; due?: string | null },
 ): Promise<{ card: Card; item: ChecklistItem }> {
   const data = await apiRequest<{ card: unknown; item: unknown }>(
     `/api/cards/${encodeURIComponent(cardId)}/checklists/${encodeURIComponent(checklistId)}/items/${encodeURIComponent(itemId)}`,

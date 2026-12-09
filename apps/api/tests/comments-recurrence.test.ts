@@ -551,7 +551,7 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
             title: 'Close up',
             items: [
               { text: 'Shut the water', due: '2026-12-05', checked: true },
-              { text: 'Lock the shed', due: '2026-12-10' },
+              { text: 'Lock the shed', due: '2026-12-10', declined: true },
             ],
           },
         ],
@@ -570,10 +570,11 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
         entry.text,
         entry.due,
         entry.checked,
+        entry.declined,
       ]),
     ).toEqual([
-      ['Shut the water', '2026-12-12', false],
-      ['Lock the shed', '2026-12-17', false],
+      ['Shut the water', '2026-12-12', false, false],
+      ['Lock the shed', '2026-12-17', false, false],
     ]);
 
     const plainDue = '2026-12-05';
@@ -604,5 +605,6 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
     );
     expect(plainComplete.data.card.checklists[0]?.items[0]?.due).toBeNull();
     expect(plainComplete.data.card.checklists[0]?.items[0]?.checked).toBe(false);
+    expect(plainComplete.data.card.checklists[0]?.items[0]?.declined).toBe(false);
   });
 });

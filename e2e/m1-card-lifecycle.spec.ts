@@ -104,10 +104,10 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
 
     await main.getByLabel('Add item to Gear').fill('Pack water bottles');
     await main.getByRole('button', { name: 'Add', exact: true }).click();
-    const itemCheckbox = main.getByRole('checkbox', { name: 'Pack water bottles' });
-    await expect(itemCheckbox).toBeVisible();
-    await itemCheckbox.check();
-    await expect(itemCheckbox).toBeChecked();
+    const yesButton = main.getByRole('button', { name: 'Yes for Pack water bottles' });
+    await expect(yesButton).toBeVisible();
+    await yesButton.click();
+    await expect(yesButton).toHaveAttribute('aria-pressed', 'true');
 
     // Add link
     await main.getByLabel('Link URL').fill('https://example.test/trail-map');
@@ -141,7 +141,10 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
     await expect(main.getByLabel('Description')).toHaveValue(
       'Check trailhead parking and weather.',
     );
-    await expect(main.getByRole('checkbox', { name: 'Pack water bottles' })).toBeChecked();
+    await expect(main.getByRole('button', { name: 'Yes for Pack water bottles' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await expect(main.getByRole('link', { name: 'Trail map' })).toBeVisible();
     await expect(main.getByText('Hey @sam bring sunscreen', { exact: true })).toBeVisible();
     await expect(main.getByRole('button', { name: 'Doing' })).toHaveAttribute(
@@ -183,7 +186,10 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
       'aria-pressed',
       'true',
     );
-    await expect(main.getByRole('checkbox', { name: 'Pack water bottles' })).not.toBeChecked();
+    await expect(main.getByRole('button', { name: 'Yes for Pack water bottles' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
     await expect(main.getByLabel('Due date', { exact: true })).not.toHaveValue('');
     await expect(main.getByRole('link', { name: 'Trail map' })).toBeVisible();
     await expect(main.getByText('Hey @sam bring sunscreen', { exact: true })).toBeVisible();

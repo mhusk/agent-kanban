@@ -788,7 +788,8 @@ export function createMcpServer(
   server.registerTool(
     'manage_checklist',
     {
-      description: 'Create, update, or delete checklists and checklist items on a card.',
+      description:
+        'Create, update, or delete checklists and checklist items. An item is unanswered (both false), yes (`checked: true`, which clears no), or no (`declined: true`, which clears yes). `checked: false` clears yes and leaves no. `declined: false` clears no and leaves yes. Both true is rejected. Optional `due` is YYYY-MM-DD or null.',
       inputSchema: {
         action: z.enum([
           'create_checklist',
@@ -807,13 +808,27 @@ export function createMcpServer(
             z.object({
               id: EntityIdSchema.optional(),
               text: z.string().trim().min(1).max(500),
-              checked: z.boolean().optional(),
+              checked: z
+                .boolean()
+                .optional()
+                .describe('Yes when true (clears no). False clears yes and leaves no.'),
+              declined: z
+                .boolean()
+                .optional()
+                .describe('No when true (clears yes). False clears no and leaves yes.'),
               due: IsoDateOnlySchema.nullable().optional(),
             }),
           )
           .optional(),
         text: z.string().trim().min(1).max(500).optional(),
-        checked: z.boolean().optional(),
+        checked: z
+          .boolean()
+          .optional()
+          .describe('Yes when true (clears no). False clears yes and leaves no.'),
+        declined: z
+          .boolean()
+          .optional()
+          .describe('No when true (clears yes). False clears no and leaves yes.'),
         due: IsoDateOnlySchema.nullable().optional(),
         ifUpdatedAt: IsoDateTimeSchema.optional(),
         note: NoteSchema.optional(),
@@ -845,12 +860,19 @@ export function createMcpServer(
     'toggle_checklist_item',
     {
       description:
-        'Toggle `checked`, update `text`, or set `due` (YYYY-MM-DD or null) on a checklist item.',
+        'Set a checklist item to yes (`checked`), no (`declined`), or unanswered, or update `text` or `due` (YYYY-MM-DD or null). Yes clears no. No clears yes. `checked: false` alone clears yes and leaves no. `declined: false` alone clears no and leaves yes. Both true is rejected.',
       inputSchema: {
         cardId: EntityIdSchema,
         checklistId: EntityIdSchema,
         itemId: EntityIdSchema,
-        checked: z.boolean().optional(),
+        checked: z
+          .boolean()
+          .optional()
+          .describe('Yes when true (clears no). False clears yes and leaves no.'),
+        declined: z
+          .boolean()
+          .optional()
+          .describe('No when true (clears yes). False clears no and leaves yes.'),
         text: z.string().trim().min(1).max(500).optional(),
         due: IsoDateOnlySchema.nullable().optional(),
         ifUpdatedAt: IsoDateTimeSchema.optional(),

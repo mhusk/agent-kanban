@@ -7,8 +7,8 @@ import {
   shiftChecklistItemDates,
 } from '../utils/checklistDue.js';
 
-function item(id: string, due: string | null, checked = false): ChecklistItem {
-  return { id, text: id, checked, due };
+function item(id: string, due: string | null, checked = false, declined = false): ChecklistItem {
+  return { id, text: id, checked, declined, due };
 }
 
 function list(id: string, items: ChecklistItem[]): Checklist {

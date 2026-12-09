@@ -814,4 +814,98 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
     expect(checkedExplicit.data.card.dueFirm).toBe(false);
     expect(checkedExplicit.data.card.dueHasTime).toBe(false);
   });
+
+  it('sets no, switches that item to yes, clears it, and rejects both marks', async () => {
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Saturday guests',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        checklists: [
+          {
+            title: 'Coming',
+            items: [{ text: 'Alex', due: '2026-12-05' }, { text: 'Pack water' }],
+          },
+        ],
+      },
+    });
+    expect(created.status).toBe(201);
+    const cardId = created.data.card.id;
+    const checklist = created.data.card.checklists[0]!;
+    const alex = checklist.items.find((item) => item.text === 'Alex')!;
+    expect(alex.declined).toBe(false);
+    expect(alex.due).toBe('2026-12-05');
+
+    const markedNo = await apiRequest<{ item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/${alex.id}`,
+      { method: 'PATCH', token: alexToken, body: { declined: true } },
+    );
+    expect(markedNo.status).toBe(200);
+    expect(markedNo.data.item).toMatchObject({
+      checked: false,
+      declined: true,
+      due: '2026-12-05',
+    });
+
+    const legacyUncheck = await apiRequest<{ item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/${alex.id}`,
+      { method: 'PATCH', token: alexToken, body: { checked: false } },
+    );
+    expect(legacyUncheck.status).toBe(200);
+    expect(legacyUncheck.data.item).toMatchObject({
+      checked: false,
+      declined: true,
+      due: '2026-12-05',
+    });
+
+    const switched = await apiRequest<{ item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/${alex.id}`,
+      { method: 'PATCH', token: alexToken, body: { checked: true } },
+    );
+    expect(switched.status).toBe(200);
+    expect(switched.data.item).toMatchObject({
+      checked: true,
+      declined: false,
+      due: '2026-12-05',
+    });
+
+    const cleared = await apiRequest<{ item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/${alex.id}`,
+      { method: 'PATCH', token: alexToken, body: { checked: false, declined: false } },
+    );
+    expect(cleared.status).toBe(200);
+    expect(cleared.data.item).toMatchObject({
+      checked: false,
+      declined: false,
+      due: '2026-12-05',
+    });
+
+    const both = await apiRequest<ApiErrorBody>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/${alex.id}`,
+      { method: 'PATCH', token: alexToken, body: { checked: true, declined: true } },
+    );
+    expect(both.status).toBe(400);
+    expect(both.data.error.code).toBe('VALIDATION_ERROR');
+
+    const hidden = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Private guests',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: [],
+        checklists: [{ title: 'Coming', items: [{ text: 'Alex' }] }],
+      },
+    });
+    expect(hidden.status).toBe(201);
+    const hiddenChecklist = hidden.data.card.checklists[0]!;
+    const hiddenItem = hiddenChecklist.items[0]!;
+    const samPatch = await apiRequest<ApiErrorBody>(
+      `/api/cards/${hidden.data.card.id}/checklists/${hiddenChecklist.id}/items/${hiddenItem.id}`,
+      { method: 'PATCH', token: samToken, body: { declined: true } },
+    );
+    expect(samPatch.status).toBe(404);
+  });
 });

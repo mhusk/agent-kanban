@@ -1,8 +1,8 @@
 # Implementation Plan: Yes and no on checklist items
 
 - **Date:** 2026-11-28
-- **Status:** Draft
-- **Scope:** Checklist item schema, checklist write handlers, MCP `manage_checklist` and `toggle_checklist_item`, recurring and bulk complete, Card Detail, and the activity line for an item update. The board chip stays a yes/total count. No new event, webhook, Firestore index, or MCP tool. Building waits until asked. This plan does not check off a milestone step. The first unchecked milestone step remains M5.2. The M6.3 `[HUMAN]` gate stays in place.
+- **Status:** Implemented
+- **Scope:** Checklist item schema, checklist write handlers, MCP `manage_checklist` and `toggle_checklist_item`, recurring and bulk complete, Card Detail, and the activity line for an item update. The board chip stays a yes/total count. No new event, webhook, Firestore index, or MCP tool. Implemented. This plan does not check off a milestone step. The first unchecked milestone step remains M5.2. The M6.3 `[HUMAN]` gate stays in place.
 
 ## Goal
 
@@ -16,9 +16,10 @@ A checklist item can be unanswered, a green yes, or a red no. A guest list works
 - Confirmed: a count stays `3/6` while every item is yes or unanswered, and only a yes counts as done. When any item is no, that checklist header also shows the no count and the waiting count, including zero waiting (`3/6 · 2 no · 0 waiting`). The Checklists section heading does the same when any item on the card is no. The board chip stays `☑ 3/6`.
 - Confirmed: completing a repeating card clears every yes and every no back to unanswered. Bulk complete uses the same clear.
 - An item stores `checked` and `declined`, both booleans. Yes is `checked: true, declined: false`. No is `checked: false, declined: true`. Unanswered is both false. Both true is rejected. Existing cards omit `declined`; the schema default is `false`, so they read as unanswered or yes exactly as they do today.
+- `due` and `declined` coexist. A recurring or bulk reset clears both marks and keeps today's item due behavior: dated items still shift, undated items stay undated. A no stays unchecked, so that item's date still counts as open for the card due rollup.
 - A patch that sends only `checked: true` stores yes and clears a previous no. A patch that sends only `checked: false` clears yes and leaves a no in place. A patch that sends only `declined: true` stores no and clears yes. A patch that sends only `declined: false` clears no and leaves yes in place. The two buttons always send both fields.
 - Search tokens stay the item text. `checked` and `declined` are not searchable words.
-- Workspace snapshot `checklistCounts` stays `{ checked, total }`, and `checked` means yes. Agents read `declined` on each item. REST and MCP call the same handlers. Tool count stays 24.
+- Workspace snapshot `checklistCounts` stays `{ checked, total }`, and `checked` means yes. Agents read `declined` on each item. REST and MCP call the same handlers. Tool count stays 33.
 - A human yes or no still writes `card.checklist_item_updated` and still emits no extra webhook. An agent write still emits no event.
 - Activity lines: yes is `checked "Alex"`, clearing a yes is `unchecked "Alex"`, no is `marked "Alex" no`, and clearing a no is `cleared no on "Alex"`. Switching from no to yes uses the checked line. Switching from yes to no uses the marked-no line.
 - Trello import and seed data that only set `checked` keep working. Omitted `declined` becomes false on parse.
@@ -30,13 +31,13 @@ A checklist item can be unanswered, a green yes, or a red no. A guest list works
 
 **Changes:**
 
-- [ ] Add `declined: z.boolean().default(false)` to `ChecklistItemSchema` in `packages/shared/src/schemas/card.ts`. Reject an item where `checked` and `declined` are both true. Add optional `declined` to the create-item, create-checklist, and replace-items payloads, with the same rejection when both marks are true in one payload.
-- [ ] Add `packages/shared/src/utils/checklistItem.ts`.
+- [x] Add `declined: z.boolean().default(false)` to `ChecklistItemSchema` in `packages/shared/src/schemas/card.ts`. Reject an item where `checked` and `declined` are both true. Add optional `declined` to the create-item, create-checklist, and replace-items payloads, with the same rejection when both marks are true in one payload.
+- [x] Add `packages/shared/src/utils/checklistItem.ts`.
   - `resolveChecklistItemMarks(previous, patch)` applies the patch rules above and returns `{ checked, declined }`.
   - `clearChecklistItemMarks(item)` returns the same item with both marks false.
-- [ ] `packages/shared/src/__tests__/checklistItem.test.ts` locks yes, no, unanswered, switching, a legacy check that clears a no, a legacy uncheck that leaves a no, and a both-true rejection.
-- [ ] `packages/shared/src/__tests__/schemas.test.ts` locks that an item object without `declined` parses as `declined: false`.
-- [ ] Set `declined: false` on every checklist item object the type checker treats as a stored item, so the new output field typechecks. Behavior stays yes-or-unanswered until Phase 2.
+- [x] `packages/shared/src/__tests__/checklistItem.test.ts` locks yes, no, unanswered, switching, a legacy check that clears a no, a legacy uncheck that leaves a no, and a both-true rejection.
+- [x] `packages/shared/src/__tests__/schemas.test.ts` locks that an item object without `declined` parses as `declined: false`.
+- [x] Set `declined: false` on every checklist item object the type checker treats as a stored item, so the new output field typechecks. Behavior stays yes-or-unanswered until Phase 2.
 
 **Validation Gate 1:**
 
@@ -48,11 +49,11 @@ A checklist item can be unanswered, a green yes, or a red no. A guest list works
 
 **Changes:**
 
-- [ ] In `apps/api/src/handlers/checklists.ts`, build create, replace, add, and update items through `resolveChecklistItemMarks`. A both-true payload returns `400` from the schema before the transaction.
-- [ ] In `apps/api/src/handlers/cards.ts` and `apps/api/src/handlers/priorities.ts`, the recurring reset maps items through `clearChecklistItemMarks`.
-- [ ] In `apps/api/src/mcp/server.ts`, add optional `declined` to `manage_checklist` and `toggle_checklist_item`. Both tools keep calling `updateChecklistItemHandler` and the other checklist handlers. No new tool.
-- [ ] Extend `apps/api/tests/checklists-search.test.ts`: set no, switch that item to yes, clear it, and reject both marks in one patch. A hidden card still returns `404` for the item patch.
-- [ ] Extend `apps/api/tests/comments-recurrence.test.ts` and `apps/api/tests/bulk-safety.test.ts`: a recurring complete leaves each reset item `checked: false` and `declined: false`.
+- [x] In `apps/api/src/handlers/checklists.ts`, build create, replace, add, and update items through `resolveChecklistItemMarks`. A both-true payload returns `400` from the schema before the transaction.
+- [x] In `apps/api/src/handlers/cards.ts` and `apps/api/src/handlers/priorities.ts`, the recurring reset goes through `applyRecurringChecklistReset`, which maps items through `clearChecklistItemMarks`. Item `due` values still shift when present.
+- [x] In `apps/api/src/mcp/server.ts`, add optional `declined` to `manage_checklist` and `toggle_checklist_item`. Both tools keep calling `updateChecklistItemHandler` and the other checklist handlers. No new tool.
+- [x] Extend `apps/api/tests/checklists-search.test.ts`: set no, switch that item to yes, clear it, and reject both marks in one patch. A hidden card still returns `404` for the item patch.
+- [x] Extend `apps/api/tests/comments-recurrence.test.ts` and `apps/api/tests/bulk-safety.test.ts`: a recurring complete leaves each reset item `checked: false` and `declined: false`.
 
 **Validation Gate 2:**
 
@@ -64,12 +65,12 @@ A checklist item can be unanswered, a green yes, or a red no. A guest list works
 
 **Changes:**
 
-- [ ] Add `formatChecklistTally({ checked, declined, total })` in `apps/web/src/lib/format.ts`. It returns `3/6` when `declined` is 0, and `3/6 · 2 no · 1 waiting` when anyone declined. Waiting is `total - checked - declined`.
-- [ ] Extend `getChecklistProgress` to also return `declined`. `apps/web/src/components/CardRow.tsx` keeps using `checked` and `total` only.
-- [ ] Extend the `card.checklist_item_updated` headline in `format.ts` for the four activity lines in Assumptions.
-- [ ] Lock the tally and the four headlines in `apps/web/src/__tests__/format.test.ts`, including the existing `checked "Pack water"` case.
-- [ ] In `apps/web/src/lib/api.ts`, `updateChecklistItem` accepts `declined`.
-- [ ] In `apps/web/src/pages/CardDetailPage.tsx`, replace the item checkbox with the green check and the red X. Optimistic updates write both fields and roll back both on error. The item text stays `text-slate-800`. The checklist title and the Checklists heading use `formatChecklistTally`.
+- [x] Add `formatChecklistTally({ checked, declined, total })` in `apps/web/src/lib/format.ts`. It returns `3/6` when `declined` is 0, and `3/6 · 2 no · 1 waiting` when anyone declined. Waiting is `total - checked - declined`.
+- [x] Extend `getChecklistProgress` to also return `declined`. `apps/web/src/components/CardRow.tsx` keeps using `checked` and `total` only.
+- [x] Extend the `card.checklist_item_updated` headline in `format.ts` for the four activity lines in Assumptions.
+- [x] Lock the tally and the four headlines in `apps/web/src/__tests__/format.test.ts`, including the existing `checked "Pack water"` case.
+- [x] In `apps/web/src/lib/api.ts`, `updateChecklistItem` accepts `declined`.
+- [x] In `apps/web/src/pages/CardDetailPage.tsx`, replace the item checkbox with the green check and the red X. Optimistic updates write both fields and roll back both on error. The item text stays `text-slate-800`. The checklist title and the Checklists heading use `formatChecklistTally`.
 
 **Validation Gate 3:**
 
@@ -82,9 +83,9 @@ A checklist item can be unanswered, a green yes, or a red no. A guest list works
 
 **Changes:**
 
-- [ ] In `docs/PRD.md`, describe checklist items as yes, no, or unanswered, and describe a recurring reset as clearing both marks.
-- [ ] Record any gate failure that came from an omitted `declined` or from a reset path that only set `checked: false`.
-- [ ] Mark the phase checkboxes in this file and set **Status** to `Complete`. In `docs/IMPLEMENTATION_PLAN.md`, change this feature's link line from draft to complete.
+- [x] In `docs/PRD.md`, describe checklist items as yes, no, or unanswered, and describe a recurring reset as clearing both marks.
+- [x] Record any gate failure that came from an omitted `declined` or from a reset path that only set `checked: false`. None did. Single complete and bulk complete both use `applyRecurringChecklistReset`, which clears both marks and still shifts item due dates.
+- [x] Mark the phase checkboxes in this file and set **Status** to Implemented. In `docs/IMPLEMENTATION_PLAN.md`, change this feature's link line from draft to complete.
 
 **Final Validation Gate:**
 

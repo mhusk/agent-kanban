@@ -14,7 +14,6 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | :--- | :--- | :--- |
 | [`card-detail-inline-edit.md`](features/card-detail-inline-edit.md) | Superseded | Folded into [`desktop-card-panel.md`](features/completed/desktop-card-panel.md). The four always-open metadata sections are retired. |
 | [`markdown-description.md`](features/markdown-description.md) | Superseded | Folded into [`desktop-card-panel.md`](features/completed/desktop-card-panel.md). Formatted description is desktop-panel only. |
-| [`checklist-yes-no.md`](features/checklist-yes-no.md) | Draft | Tri-state checklist items (unanswered, green yes, red no) with `yes/total` board chips and full reset on recurring completion. |
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
 | [`recurring-card-end.md`](features/recurring-card-end.md) | Draft | Optional `endDate` and `maxOccurrences` on recurrence. The completion that would pass either limit marks the card done, keeps the rule for analytics, and stops schedule projection. |
@@ -25,6 +24,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
+- [`checklist-yes-no.md`](features/checklist-yes-no.md) — **Implemented.** Checklist items are unanswered, yes, or no. The board chip stays yes/total. A repeating completion clears both marks and keeps each item due date.
 - [`todo-column-priority-sort.md`](features/completed/todo-column-priority-sort.md) — **Complete.** To-Do ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep a dragged position, including `Shift+↑` / `Shift+↓`.
 - [`actionable-from.md`](features/completed/actionable-from.md) — **Complete.** Nullable card datetime `actionableFrom`. Null means actionable now. A future value stays on the board and in `snapshot.cards` so focus picks can skip it until that time. Date-only values resolve to 09:00 in `HOUSEHOLD_TIMEZONE`. No backfill, scanner, webhook, or new index.
 - [`REQUEST_LOGS.md`](REQUEST_LOGS.md) — **Complete.** One structured Cloud Logging line per HTTP request (`surface`, credential `actorType`, route, status, latency). MCP `tools/call` adds tool name, outcome, and duration. No new Firestore writes.

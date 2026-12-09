@@ -1,6 +1,6 @@
 export const APP_NAME = 'agent-kanban' as const;
 
-export const SHARED_VERSION = '0.3.1' as const;
+export const SHARED_VERSION = '0.3.2' as const;
 
 export function formatServiceBanner(service: string): string {
   return `${APP_NAME}:${service}@${SHARED_VERSION}`;
@@ -22,5 +22,6 @@ export * from './utils/dates.js';
 export * from './utils/recurrence.js';
 export * from './utils/cardOrder.js';
 export * from './utils/checklistDue.js';
+export * from './utils/checklistItem.js';
 export * from './utils/analytics.js';
 export * from './requestLog.js';

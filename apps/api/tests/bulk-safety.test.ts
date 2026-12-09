@@ -911,8 +911,8 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
           {
             title: 'Close up',
             items: [
-              { text: 'Shut the water', due: '2026-12-05' },
-              { text: 'Lock the shed', due: '2026-12-10' },
+              { text: 'Shut the water', due: '2026-12-05', declined: true },
+              { text: 'Lock the shed', due: '2026-12-10', checked: true },
             ],
           },
         ],
@@ -945,9 +945,11 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     const plainCard = completed.data.cards.find((card) => card.id === plain.data.card.id);
     expect(datedCard?.due).toBe('2026-12-12');
     expect(datedCard?.dueHasTime).toBe(false);
-    expect(datedCard?.checklists[0]?.items.map((entry) => [entry.due, entry.checked])).toEqual([
-      ['2026-12-12', false],
-      ['2026-12-17', false],
+    expect(
+      datedCard?.checklists[0]?.items.map((entry) => [entry.due, entry.checked, entry.declined]),
+    ).toEqual([
+      ['2026-12-12', false, false],
+      ['2026-12-17', false, false],
     ]);
     const completedAt = plainCard?.lastCompletedAt;
     expect(completedAt).toBeTruthy();
@@ -956,5 +958,6 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     );
     expect(plainCard?.checklists[0]?.items[0]?.due).toBeNull();
     expect(plainCard?.checklists[0]?.items[0]?.checked).toBe(false);
+    expect(plainCard?.checklists[0]?.items[0]?.declined).toBe(false);
   });
 });
