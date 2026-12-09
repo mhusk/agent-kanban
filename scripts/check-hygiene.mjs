@@ -72,6 +72,9 @@ export function checkForbiddenPath(relPath) {
   if (base === '.hygiene-denylist.local') {
     return `Tracked local denylist file is forbidden: ${normalized}`;
   }
+  if (base === '.secret.local') {
+    return `Tracked local secret file is forbidden: ${normalized}`;
+  }
   if (/service-account.*\.json$/i.test(base) || /firebase-adminsdk.*\.json$/i.test(base)) {
     return `Tracked service account credential file is forbidden: ${normalized}`;
   }

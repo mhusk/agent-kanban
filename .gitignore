@@ -28,6 +28,9 @@ storage-debug.log*
 *.pem
 *.key
 
+# Local secret files in any directory
+**/.secret.local
+
 # Build outputs & caches
 dist/
 build/
