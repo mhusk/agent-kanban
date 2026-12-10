@@ -8,6 +8,8 @@ import { assertEmulatorAuthAllowed, readConfig, type AppConfig } from '../config
 import {
   EMULATOR_JWT_AUDIENCE,
   EMULATOR_JWT_ISSUER,
+  EMULATOR_JWT_KEY_ID,
+  getEmulatorKeyPair,
   resetEmulatorKeyPairForTests,
   signEmulatorToken,
   verifyEmulatorToken,
@@ -113,6 +115,37 @@ describe('Emulator RSA JWT signing & verification', () => {
       email: 'alex@example.test',
       emailVerified: true,
     });
+  });
+
+  it('treats a missing or false email_verified claim as unverified', async () => {
+    const { privateKey } = getEmulatorKeyPair(TEST_EMULATOR_CONFIG);
+    const missingClaim = await new SignJWT({ email: 'alex@example.test' })
+      .setProtectedHeader({ alg: 'RS256', kid: EMULATOR_JWT_KEY_ID, typ: 'JWT' })
+      .setSubject('workos_missing_verified')
+      .setIssuer(EMULATOR_JWT_ISSUER)
+      .setAudience(EMULATOR_JWT_AUDIENCE)
+      .setIssuedAt()
+      .setExpirationTime('1h')
+      .sign(privateKey);
+
+    const missingIdentity = await verifyJwt(missingClaim, TEST_EMULATOR_CONFIG);
+    expect(missingIdentity).toEqual({
+      workosUserId: 'workos_missing_verified',
+      email: 'alex@example.test',
+      emailVerified: false,
+    });
+
+    const explicitFalse = await signEmulatorToken(
+      {
+        sub: 'workos_unverified',
+        email: 'sam@example.test',
+        emailVerified: false,
+      },
+      TEST_EMULATOR_CONFIG,
+    );
+    const explicitIdentity = await verifyJwt(explicitFalse, TEST_EMULATOR_CONFIG);
+    expect(explicitIdentity.emailVerified).toBe(false);
+    expect(explicitIdentity.email).toBe('sam@example.test');
   });
 
   it('rejects JWTs signed by an untrusted RSA key with 401', async () => {

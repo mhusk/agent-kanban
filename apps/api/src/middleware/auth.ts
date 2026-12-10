@@ -40,6 +40,46 @@ export interface VerifiedJwtIdentity {
   emailVerified: boolean;
 }
 
+function requireWorkosAuthConfig(config: AppConfig): {
+  jwksUrl: string;
+  issuer: string;
+  clientId: string;
+} {
+  if (!config.workosJwksUrl) {
+    throw new AppError(
+      500,
+      'AUTH_MISCONFIGURED',
+      'WORKOS_JWKS_URL is not configured for WorkOS authentication mode',
+    );
+  }
+  if (!config.workosIssuer) {
+    throw new AppError(
+      500,
+      'AUTH_MISCONFIGURED',
+      'WORKOS_ISSUER is not configured for WorkOS authentication mode',
+    );
+  }
+  if (!config.workosClientId) {
+    throw new AppError(
+      500,
+      'AUTH_MISCONFIGURED',
+      'WORKOS_CLIENT_ID is not configured for WorkOS authentication mode',
+    );
+  }
+  return {
+    jwksUrl: config.workosJwksUrl,
+    issuer: config.workosIssuer,
+    clientId: config.workosClientId,
+  };
+}
+
+function assertWorkosClientId(payload: JWTPayload, clientId: string): void {
+  const tokenClientId = payload.client_id;
+  if (typeof tokenClientId !== 'string' || tokenClientId !== clientId) {
+    throw new AppError(401, 'INVALID_TOKEN', 'Invalid or expired authentication token');
+  }
+}
+
 export async function verifyJwt(
   token: string,
   config: AppConfig = getConfig(),
@@ -51,17 +91,12 @@ export async function verifyJwt(
     if (config.authMode === 'emulator') {
       payload = await verifyEmulatorToken(token, config);
     } else {
-      if (!config.workosJwksUrl) {
-        throw new AppError(
-          500,
-          'AUTH_MISCONFIGURED',
-          'WORKOS_JWKS_URL is not configured for WorkOS authentication mode',
-        );
-      }
-      const jwks = getWorkosJwks(config.workosJwksUrl);
+      const workos = requireWorkosAuthConfig(config);
+      const jwks = getWorkosJwks(workos.jwksUrl);
       const result = await jwtVerify(token, jwks, {
-        ...(config.workosIssuer ? { issuer: config.workosIssuer } : {}),
+        issuer: workos.issuer,
       });
+      assertWorkosClientId(result.payload, workos.clientId);
       payload = result.payload;
     }
   } catch (error) {
@@ -76,7 +111,9 @@ export async function verifyJwt(
     throw new AppError(401, 'INVALID_TOKEN', 'Authentication token is missing subject claim');
   }
 
-  const emailVerified = payload.email_verified !== false;
+  // The JWT template supplies this claim as a boolean. Anything else, including a
+  // missing claim, is not a verified email.
+  const emailVerified = payload.email_verified === true;
   const rawEmail = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : null;
   const email = rawEmail && rawEmail.length > 0 ? rawEmail : null;
 

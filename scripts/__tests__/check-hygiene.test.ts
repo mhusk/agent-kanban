@@ -24,12 +24,15 @@ afterEach(() => {
 });
 
 describe('checkForbiddenPath', () => {
-  it('flags env files, firebaserc, denylist, service accounts, and private key files', () => {
+  it('flags env files, firebaserc, denylist, secret files, service accounts, and private key files', () => {
     expect(checkForbiddenPath('.env')).not.toBeNull();
     expect(checkForbiddenPath('.env.local')).not.toBeNull();
     expect(checkForbiddenPath('apps/api/.env.production')).not.toBeNull();
     expect(checkForbiddenPath('.firebaserc')).not.toBeNull();
     expect(checkForbiddenPath('.hygiene-denylist.local')).not.toBeNull();
+    expect(checkForbiddenPath('.secret.local')).not.toBeNull();
+    expect(checkForbiddenPath('apps/api/.secret.local')).not.toBeNull();
+    expect(checkForbiddenPath('nested/dir/.secret.local')).not.toBeNull();
     expect(checkForbiddenPath('secrets/prod-service-account.json')).not.toBeNull();
     expect(checkForbiddenPath('my-app-firebase-adminsdk-abc12.json')).not.toBeNull();
     expect(checkForbiddenPath('certs/local.pem')).not.toBeNull();
@@ -39,6 +42,8 @@ describe('checkForbiddenPath', () => {
   it('allows safe example templates and normal source files', () => {
     expect(checkForbiddenPath('.env.example')).toBeNull();
     expect(checkForbiddenPath('.firebaserc.example')).toBeNull();
+    expect(checkForbiddenPath('notes/secret.local')).toBeNull();
+    expect(checkForbiddenPath('.secret.local.example')).toBeNull();
     expect(checkForbiddenPath('packages/shared/src/index.ts')).toBeNull();
   });
 });
@@ -112,6 +117,25 @@ describe('runHygieneCheck end-to-end against a git repo', () => {
     expect(badResult.ok).toBe(false);
     expect(badResult.findings.map((f) => f.rule)).toEqual(
       expect.arrayContaining(['local-denylist', 'secret-key-prefix']),
+    );
+  });
+
+  it('fails when a .secret.local file is tracked in a nested directory', () => {
+    const repoDir = createTempGitRepo();
+    const nested = path.join(repoDir, 'apps', 'api');
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(nested, '.secret.local'), 'local-only\n');
+    execFileSync('git', ['add', 'apps/api/.secret.local'], { cwd: repoDir });
+
+    const result = runHygieneCheck({ cwd: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          file: 'apps/api/.secret.local',
+          rule: 'forbidden-path',
+        }),
+      ]),
     );
   });
 });

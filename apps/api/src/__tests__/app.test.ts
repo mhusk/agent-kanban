@@ -4,6 +4,7 @@ import { z, ZodError } from 'zod';
 import {
   AppError,
   errorHandler,
+  formatProductionUnhandledError,
   parseWithSchema,
   requestIdMiddleware,
   validateRequest,
@@ -210,5 +211,69 @@ describe('Express middleware, Zod validation helper & structured error handler',
       },
     });
     consoleErrorSpy.mockRestore();
+  });
+
+  it('logs only the error name and a clipped message in production', () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevEmulator = process.env.FUNCTIONS_EMULATOR;
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const req = { requestId: 'test-req-1' } as unknown as Request;
+    const next = vi.fn() as unknown as NextFunction;
+
+    const tail = 'TAIL_MARKER';
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signaturevalue';
+    const failure = new Error(
+      `Bearer header.payload.sig alex@example.test ${jwt} ${'a'.repeat(500)}${tail}`,
+    );
+    failure.stack = 'Error: secret-stack-line\n    at shouldNotAppear';
+
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.FUNCTIONS_EMULATOR;
+
+      const mock = createMockResponse();
+      errorHandler(failure, req, mock.res, next);
+      expect(mock.getStatus()).toBe(500);
+      expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+      expect(consoleErrorSpy.mock.calls[0]).toHaveLength(1);
+      const line = consoleErrorSpy.mock.calls[0]?.[0];
+      expect(line).toBe(formatProductionUnhandledError('test-req-1', failure));
+      expect(typeof line).toBe('string');
+      expect(line).toContain('[test-req-1] Unhandled API error: Error:');
+      expect(line).not.toContain('secret-stack-line');
+      expect(line).not.toContain('shouldNotAppear');
+      expect(line).not.toContain('alex@example.test');
+      expect(line).toContain('[redacted-email]');
+      expect(line).toContain('Bearer [redacted]');
+      expect(line).not.toContain(jwt);
+      expect(line).toContain('[redacted-jwt]');
+      expect(line).not.toContain(tail);
+      expect(String(line).endsWith('…')).toBe(true);
+
+      consoleErrorSpy.mockClear();
+      const objectFailure = { body: 'request-payload-secret' };
+      errorHandler(objectFailure, req, createMockResponse().res, next);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        '[test-req-1] Unhandled API error: NonError (object)',
+      );
+      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('request-payload-secret');
+
+      consoleErrorSpy.mockClear();
+      process.env.FUNCTIONS_EMULATOR = 'true';
+      errorHandler(failure, req, createMockResponse().res, next);
+      expect(consoleErrorSpy).toHaveBeenCalledWith('[test-req-1] Unhandled API error:', failure);
+    } finally {
+      if (prevNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = prevNodeEnv;
+      }
+      if (prevEmulator === undefined) {
+        delete process.env.FUNCTIONS_EMULATOR;
+      } else {
+        process.env.FUNCTIONS_EMULATOR = prevEmulator;
+      }
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
