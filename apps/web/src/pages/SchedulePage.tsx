@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isCardDeferred, type Card } from '@agent-kanban/shared';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate, type Location } from 'react-router-dom';
 import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
 import { CardSelectionCheckbox } from '../components/CardRow.js';
 import {
@@ -63,6 +63,46 @@ function isSelectionTarget(target: EventTarget | null): boolean {
     target instanceof Element &&
     Boolean(target.closest('a, button, input, textarea, select, [data-card-selection]'))
   );
+}
+
+function useScheduleCardNavigation(embedded: boolean, onClose?: () => void) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const openCard = (cardId: string) => {
+    if (embedded) {
+      onClose?.();
+    }
+    navigate(scheduleCardPath(cardId, location), scheduleCardNavigateOptions(location, embedded));
+  };
+  const link = (cardId: string) => ({
+    to: scheduleCardPath(cardId, location),
+    ...scheduleCardNavigateOptions(location, embedded),
+  });
+  return { openCard, link };
+}
+
+function scheduleCardPath(cardId: string, location: Location) {
+  return { pathname: `/cards/${cardId}`, search: location.search };
+}
+
+function scheduleCardNavigateOptions(location: Location, embedded: boolean) {
+  return embedded ? { state: { backgroundLocation: location } } : {};
+}
+
+function onScheduleCardClick(
+  event: MouseEvent<HTMLElement>,
+  cardId: string,
+  selection: ListSelection | null,
+  openCard: (cardId: string) => void,
+): void {
+  if (isSelectionTarget(event.target)) {
+    return;
+  }
+  if (selection !== null && (selection.selectMode || event.shiftKey)) {
+    selection.toggleCard(cardId, event.shiftKey);
+    return;
+  }
+  openCard(cardId);
 }
 
 export function SchedulePage({
@@ -227,6 +267,8 @@ export function SchedulePage({
           <UpcomingTimeline
             schedule={schedule}
             selection={selection}
+            embedded={embedded}
+            onClose={onClose}
             wakingCardId={wakeMutation.isPending ? (wakeMutation.variables?.id ?? null) : null}
             onWake={(card) => wakeMutation.mutate(card)}
           />
@@ -234,6 +276,8 @@ export function SchedulePage({
           <AllRecurringList
             schedule={schedule}
             selection={selection}
+            embedded={embedded}
+            onClose={onClose}
             wakingCardId={wakeMutation.isPending ? (wakeMutation.variables?.id ?? null) : null}
             completingCardId={
               completeMutation.isPending ? (completeMutation.variables?.id ?? null) : null
@@ -280,11 +324,15 @@ function ModeButton({
 function UpcomingTimeline({
   schedule,
   selection,
+  embedded,
+  onClose,
   wakingCardId,
   onWake,
 }: {
   schedule: RecurringSchedule;
   selection: ListSelection;
+  embedded: boolean;
+  onClose?: () => void;
   wakingCardId: string | null;
   onWake: (card: Card) => void;
 }) {
@@ -329,6 +377,8 @@ function UpcomingTimeline({
                   item={item}
                   timeZone={schedule.timezone}
                   selection={selection}
+                  embedded={embedded}
+                  onClose={onClose}
                   waking={wakingCardId === item.card.id}
                   highlighted={highlighted}
                   primary={primaryKey === item.key}
@@ -354,6 +404,8 @@ function TimelineRow({
   item,
   timeZone,
   selection,
+  embedded,
+  onClose,
   waking,
   highlighted,
   primary,
@@ -364,6 +416,8 @@ function TimelineRow({
   item: UpcomingTimelineItem;
   timeZone: string;
   selection: ListSelection;
+  embedded: boolean;
+  onClose?: () => void;
   waking: boolean;
   highlighted: boolean;
   primary: boolean;
@@ -371,6 +425,7 @@ function TimelineRow({
   onHoverEnd: () => void;
   onWake: (card: Card) => void;
 }) {
+  const { link, openCard } = useScheduleCardNavigation(embedded, onClose);
   const whenLabel =
     item.kind === 'snoozed'
       ? `Wakes ${formatScheduleInstant(item.whenIso, timeZone, false)}`
@@ -389,14 +444,20 @@ function TimelineRow({
         data-list-cursor={highlighted ? 'true' : undefined}
         data-row-highlight={highlighted ? 'true' : 'false'}
         className={[
-          'flex min-w-0 items-baseline gap-2 rounded-lg px-2 py-1 text-xs text-slate-500',
+          'flex min-w-0 cursor-pointer items-baseline gap-2 rounded-lg px-2 py-1 text-xs text-slate-500',
           highlightClass,
         ].join(' ')}
         onMouseEnter={onHover}
         onMouseLeave={onHoverEnd}
+        onClick={(event) => onScheduleCardClick(event, item.card.id, null, openCard)}
       >
         <Link
-          to={`/cards/${item.card.id}`}
+          {...link(item.card.id)}
+          onClick={() => {
+            if (embedded) {
+              onClose?.();
+            }
+          }}
           className="shrink-0 font-medium text-slate-600 hover:text-sky-800"
         >
           {whenLabel}
@@ -414,21 +475,13 @@ function TimelineRow({
       data-list-cursor={highlighted ? 'true' : undefined}
       data-row-highlight={highlighted ? 'true' : 'false'}
       className={[
-        'group min-w-0 rounded-2xl border bg-white p-4 shadow-xs',
+        'group min-w-0 cursor-pointer rounded-2xl border bg-white p-4 shadow-xs',
         selected ? 'border-sky-600' : 'border-slate-200',
         highlightClass,
       ].join(' ')}
       onMouseEnter={onHover}
       onMouseLeave={onHoverEnd}
-      onClick={(event) => {
-        if (!selection.selectMode && !event.shiftKey) {
-          return;
-        }
-        if (isSelectionTarget(event.target)) {
-          return;
-        }
-        selection.toggleCard(item.card.id, event.shiftKey);
-      }}
+      onClick={(event) => onScheduleCardClick(event, item.card.id, selection, openCard)}
     >
       <div className="flex min-w-0 items-start gap-2">
         <CardSelectionCheckbox
@@ -439,7 +492,7 @@ function TimelineRow({
         />
         <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
           <Link
-            to={`/cards/${item.card.id}`}
+            {...link(item.card.id)}
             onMouseDown={(event) => {
               if (!selection.selectMode && !event.shiftKey) {
                 return;
@@ -447,12 +500,15 @@ function TimelineRow({
               event.preventDefault();
             }}
             onClick={(event) => {
-              if (!selection.selectMode && !event.shiftKey) {
+              if (selection.selectMode || event.shiftKey) {
+                event.preventDefault();
+                event.stopPropagation();
+                selection.toggleCard(item.card.id, event.shiftKey);
                 return;
               }
-              event.preventDefault();
-              event.stopPropagation();
-              selection.toggleCard(item.card.id, event.shiftKey);
+              if (embedded) {
+                onClose?.();
+              }
             }}
             className="min-w-0 flex-1 text-sm font-semibold wrap-break-word text-slate-900 hover:text-sky-800"
           >
@@ -493,6 +549,8 @@ function TimelineRow({
 function AllRecurringList({
   schedule,
   selection,
+  embedded,
+  onClose,
   wakingCardId,
   completingCardId,
   onWake,
@@ -500,6 +558,8 @@ function AllRecurringList({
 }: {
   schedule: RecurringSchedule;
   selection: ListSelection;
+  embedded: boolean;
+  onClose?: () => void;
   wakingCardId: string | null;
   completingCardId: string | null;
   onWake: (card: Card) => void;
@@ -524,6 +584,8 @@ function AllRecurringList({
           timeZone={schedule.timezone}
           now={now}
           selection={selection}
+          embedded={embedded}
+          onClose={onClose}
           waking={wakingCardId === entry.card.id}
           completing={completingCardId === entry.card.id}
           onWake={onWake}
@@ -539,6 +601,8 @@ function RecurringMasterRow({
   timeZone,
   now,
   selection,
+  embedded,
+  onClose,
   waking,
   completing,
   onWake,
@@ -548,11 +612,14 @@ function RecurringMasterRow({
   timeZone: string;
   now: Date;
   selection: ListSelection;
+  embedded: boolean;
+  onClose?: () => void;
   waking: boolean;
   completing: boolean;
   onWake: (card: Card) => void;
   onComplete: (card: Card) => void;
 }) {
+  const { link, openCard } = useScheduleCardNavigation(embedded, onClose);
   const nextDue = entry.card.due ?? entry.nextOccurrences[0] ?? null;
   const deferred = isCardDeferred(entry.card, now);
   const cadenceLabel = formatScheduleCadence(entry.card.recurrence);
@@ -564,19 +631,11 @@ function RecurringMasterRow({
     <li
       {...cursor.rowProps}
       className={[
-        'group min-w-0 rounded-2xl border bg-white p-4 shadow-xs',
+        'group min-w-0 cursor-pointer rounded-2xl border bg-white p-4 shadow-xs',
         selected ? 'border-sky-600' : 'border-slate-200',
         cursor.focused ? 'ring-2 ring-sky-600 ring-offset-2' : '',
       ].join(' ')}
-      onClick={(event) => {
-        if (!selection.selectMode && !event.shiftKey) {
-          return;
-        }
-        if (isSelectionTarget(event.target)) {
-          return;
-        }
-        selection.toggleCard(entry.card.id, event.shiftKey);
-      }}
+      onClick={(event) => onScheduleCardClick(event, entry.card.id, selection, openCard)}
     >
       <div className="flex min-w-0 items-start gap-2">
         <CardSelectionCheckbox
@@ -586,7 +645,7 @@ function RecurringMasterRow({
           onToggle={(shiftKey) => selection.toggleCard(entry.card.id, shiftKey)}
         />
         <Link
-          to={`/cards/${entry.card.id}`}
+          {...link(entry.card.id)}
           onMouseDown={(event) => {
             if (!selection.selectMode && !event.shiftKey) {
               return;
@@ -594,12 +653,15 @@ function RecurringMasterRow({
             event.preventDefault();
           }}
           onClick={(event) => {
-            if (!selection.selectMode && !event.shiftKey) {
+            if (selection.selectMode || event.shiftKey) {
+              event.preventDefault();
+              event.stopPropagation();
+              selection.toggleCard(entry.card.id, event.shiftKey);
               return;
             }
-            event.preventDefault();
-            event.stopPropagation();
-            selection.toggleCard(entry.card.id, event.shiftKey);
+            if (embedded) {
+              onClose?.();
+            }
           }}
           className="min-w-0 flex-1 text-sm font-semibold wrap-break-word text-slate-900 hover:text-sky-800"
         >

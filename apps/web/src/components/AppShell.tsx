@@ -242,11 +242,11 @@ function AppShellLayout({ user }: AppShellProps) {
   });
 
   useEffect(() => {
-    if (overlayWasOpen.current && !overlayOpen) {
+    if (overlayWasOpen.current && !overlayOpen && !drawerOpen) {
       document.getElementById('main-content')?.focus({ preventScroll: true });
     }
     overlayWasOpen.current = overlayOpen;
-  }, [overlayOpen]);
+  }, [drawerOpen, overlayOpen]);
 
   const usersQuery = useQuery({
     queryKey: ['users'],
