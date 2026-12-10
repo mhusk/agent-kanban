@@ -17,6 +17,7 @@ export * from './utils/mentions.js';
 export * from './utils/dates.js';
 export * from './utils/recurrence.js';
 export * from './utils/cardOrder.js';
+export * from './utils/priority.js';
 export * from './utils/checklistDue.js';
 export * from './utils/checklistItem.js';
 export * from './utils/analytics.js';
