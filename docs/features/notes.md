@@ -64,7 +64,7 @@ Agents hooked up to the existing MCP server can store and retrieve durable markd
 
 9. **Reads stay small:**
    - MCP max response is 18,000 bytes (`DEFAULT_MCP_MAX_RESPONSE_BYTES`).
-   - `list_notes` and `search_notes` default to compact rows (`id`, `title`, `tags`, `updatedAt`, `archived`, link counts, `excerpt`) with `returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`, and the existing byte paginator (`maxPageBytes: 15000`, default limit 25).
+   - `list_notes` and `search_notes` default to compact rows (`id`, `title`, `tags`, `updatedAt`, `archived`, link counts, `excerpt`) with `returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`, and the existing byte paginator (`maxPageBytes: 15000`, default limit 25). A search hit that still cannot fit, for example a very long tag list, drops fields until it fits and sets `textTrimmed: true`. `get_note` returns the full note.
    - List, search, and export each read at most 200 notes per request. When more notes remain, `hasMore` is true and `nextCursor` continues the scan. `totalCount` is exact when the visible set fits in that scan.
    - `get_note` returns the full body. A body at the 20,000 cap can still trip `RESPONSE_TOO_LARGE`. Tool text tells agents to keep the index short and split long notes.
 
