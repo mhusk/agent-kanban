@@ -3,6 +3,7 @@
 - **Date:** 2026-12-05
 - **Status:** Draft
 - **To-Do order (2026-12-07):** Michael decided a saved `sortOrder` is ignored in To-Do. Order is pinned, then `priorityScore`. That overrides decision 7. Escalation is not implemented in that change.
+- **Overdue climb (2026-12-09):** Michael decided an overdue card keeps climbing instead of leveling off at the last knot. Before the due date, and on the due date, the knot tables below are unchanged. After the due date both firm and soft bonuses gain 5 points per calendar day (`OVERDUE_PRIORITY_BONUS_PER_DAY`), and the score still caps at 100.
 - **Scope:** A stored priority floor, a computed effective score, and one opt-in webhook when that score crosses 60. Touches the shared card schema and a new priority helper (`packages/shared`), the card read and write paths plus `scanDueCards` (`apps/api`), MCP tool text, and the priority badge and reason lines (`apps/web`). No new Cloud Scheduler job, Firestore index, secret, push template, or migration script. Building waits for explicit go-ahead. This plan does not check off a milestone.
 
 ## Goal
@@ -18,7 +19,7 @@ The scale stays the one already in `docs/PRD.md`: `0–100`, absolute. `100` mea
 Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUntil` is `86` (about twelve weeks). That `30` already reflects "financial, but not soon." Under today's code it is still `30` the day before it is due. The ramp below leaves it at `30` until eight weeks out, then raises it, and reaches `100` when it is due tomorrow.
 
 - **Firm financial card, floor 30.** Stays `30` while it is more than eight weeks out. Crosses `60` at `21` days. Reads `100` when `daysUntil` is `1`, `0`, or negative.
-- **The same floor on a soft due.** Stays `30` until four weeks out. Still `55` the day before it is due. Crosses `60` only on the due date (`65`) and stays there while overdue. A soft date does not become a `100` by itself.
+- **The same floor on a soft due.** Stays `30` until four weeks out. Still `55` the day before it is due. Crosses `60` on the due date (`65`). Each overdue day adds `5`, so it reads `70` one day late and `100` after seven days late.
 - **No due date.** The floor is the score. Nothing is added.
 - **Agent freeze.** `priorityEscalation: "locked"` keeps the read-back score equal to the floor on every day.
 - **Next occurrence of a repeating card.** The existing reset clears the floor and the reason. The new occurrence does not inherit the old ramp. It climbs only after a new floor is set.
@@ -39,7 +40,7 @@ Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUnti
    - `done` and `archived` cards do not ramp. Effective score equals the floor, and the reason is `null`. The scanner already skips them.
    - No `due`, or a `null` floor: effective score is the floor (`null` stays `null`), reason is `null`.
    - `'locked'`: effective score equals the floor, reason is `null`.
-   - Otherwise the bonus comes from the knots below. Interpolate linearly between the surrounding knots and round with `Math.round` (every bonus is `>= 0`). At and past the last knot, use that knot's bonus. Effective score is `min(100, floor + bonus)`. The bonus never goes below `0`, so the effective score never sits under the floor.
+   - Otherwise the bonus comes from the knots below. Interpolate linearly between the surrounding knots and round with `Math.round` (every bonus is `>= 0`). From the last knot through the due date (`daysUntil` `0`), use that knot's bonus. Effective score is `min(100, floor + bonus)`. The bonus never goes below `0`, so the effective score never sits under the floor. When `daysUntil` is negative, add `OVERDUE_PRIORITY_BONUS_PER_DAY` (`5`) for each calendar day overdue, then apply the same cap. That overdue slope is the 2026-12-09 decision. The knot tables themselves are unchanged.
 
    Firm knots (`daysUntil` → bonus). `dueFirm: true` is the existing "real consequences if missed" flag from `CardSchema`.
 
@@ -49,7 +50,7 @@ Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUnti
    | `28` | `20` |
    | `14` | `40` |
    | `2` | `60` |
-   | `1` or fewer, including overdue | `70` |
+   | `1`, and the due date (`0`) | `70` |
 
    Soft knots:
 
@@ -58,16 +59,18 @@ Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUnti
    | `28` or more | `0` |
    | `7` | `15` |
    | `1` | `25` |
-   | `0` or fewer, including overdue | `35` |
+   | `0` (the due date) | `35` |
 
-   Worked example, floor `30`, firm: `86` days → `30`; `56` → `30`; `42` → `40`; `28` → `50`; `22` → `59`; `21` → `60`; `14` → `70`; `7` → `82`; `2` → `90`; `1`, `0`, and overdue → `100`. The same floor, soft: `86` and `28` → `30`; `14` → `40`; `7` → `45`; `1` → `55`; `0` and overdue → `65`.
+   Overdue, both curves: the due-date bonus plus `5` per calendar day past the due date, then cap the score at `100`.
+
+   Worked example, floor `30`, firm: `86` days → `30`; `56` → `30`; `42` → `40`; `28` → `50`; `22` → `59`; `21` → `60`; `14` → `70`; `7` → `82`; `2` → `90`; `1` and `0` → `100`. A firm floor of `30` is already at the cap on the due date, so it stays `100` while overdue. The same floor, soft: `86` and `28` → `30`; `14` → `40`; `7` → `45`; `1` → `55`; `0` → `65`; one day overdue → `70`; seven days overdue → `100`.
 
 3. **The reason string is computed next to the score.** `priorityEscalationReason` is `null` when the applied bonus is `0`, the floor is `null`, the card is locked, or the card is done or archived. Otherwise:
 
    - `Firm due in 21 days (+30)` / `Soft due in 7 days (+15)` when `daysUntil > 1`
    - `Firm due tomorrow (+70)` / `Soft due tomorrow (+25)` when `daysUntil === 1`
    - `Firm due today (+70)` / `Soft due today (+35)` when `daysUntil === 0`
-   - `Firm overdue by 1 day (+70)` / `Soft overdue by 3 days (+35)` when `daysUntil < 0` (`1 day` when the gap is one, `N days` otherwise)
+   - `Firm overdue by 1 day (+75)` / `Soft overdue by 3 days (+50)` when `daysUntil < 0` (`1 day` when the gap is one, `N days` otherwise). Those two examples use floors the raw bonus still fits under (`10` firm, `30` soft). A firm floor of `30` one day overdue is already capped: `Firm overdue by 1 day (+70) · capped at 100`.
 
    The number in parentheses is the applied bonus, `effective - floor`, not the raw knot bonus. When the raw bonus would pass `100`, append ` · capped at 100`. A firm floor of `50` due tomorrow reads `100` with reason `Firm due tomorrow (+50) · capped at 100`.
 
@@ -119,9 +122,9 @@ Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUnti
 
 - **DST.** Spring-forward and fall-back do not change `daysUntil`, because both sides are calendar dates in `HOUSEHOLD_TIMEZONE`. A date-only due still becomes overdue at `23:59:59` local via `resolveEffectiveDueInstant`. The ramp uses the calendar date, so the score reaches the final knot on the due date even though the overdue instant is the end of that day.
 - **Checklist dates.** An empty card due becomes the earliest open item date (`dueHasTime` false). A firm due stays put. A due set on the card stays put unless it already matches that earliest item date. The ramp follows the card due that remains. Checking off the last dated item clears a rollup-owned due, the score falls back to the floor, and the due-change path clears `priorityEscalatedNotifiedAt`. A later due can notify again.
-- **Overdue plateau.** Past the last knot the bonus does not grow. A firm floor of `30` stays `100`. A soft floor of `30` stays `65`. No second webhook.
+- **Overdue climb (replaces the plateau, 2026-12-09).** Past the due date the bonus keeps growing by 5 points per calendar day until the score hits 100. A firm floor of `30` is already `100` on the due date, so it stays `100` while overdue. A soft floor of `30` is `65` on the due date, `70` one day overdue, and `100` at seven days overdue. No second webhook.
 - **Cap.** A firm floor of `80` due tomorrow is `100`, not `150`. Reason uses the applied `+20` and the capped suffix. No webhook, because the floor was already `>= 60`.
-- **`dueFirm` flip.** Turning a soft overdue floor of `30` into a firm card moves the score from `65` to `100` on the next read. The flag is not cleared by `dueFirm` alone. If the soft card had not yet notified, the next scan emits. If it had, it does not emit again for this due.
+- **`dueFirm` flip.** Turning a soft floor of `30` that is one day overdue into a firm card moves the score from `70` to `100` on the next read. The flag is not cleared by `dueFirm` alone. If the soft card had not yet notified, the next scan emits. If it had, it does not emit again for this due.
 - **Echo.** A client that writes the read-back `priorityScore` (`70`) stores `70` as the new floor. Send `priorityBaseScore` to keep the floor. Decision 5 is the rule. The tool description says this in one sentence.
 - **Doing and Blocked.** The badge can read `82` while the column order stays put. To-Do is the column that reorders.
 - **Manual order.** A To-Do card with `sortOrder` set does not bubble when the score crosses `60`. Pin still wins over both.
@@ -155,7 +158,7 @@ The badge already renders `card.priorityScore` (`CardRow`, `CardDetailPage`, `De
 ## Acceptance criteria
 
 - [ ] A firm card with floor `30` and `daysUntil` `86` reads `priorityScore` `30`, `priorityBaseScore` `30`, and `priorityEscalationReason` `null`. The stored document's `priorityScore` is still `30`.
-- [ ] The same card reads `60` at `21` days (`Firm due in 21 days (+30)`), `100` at `1` day, and `100` when overdue. A soft floor of `30` reads `55` at `1` day and `65` on the due date.
+- [ ] The same card reads `60` at `21` days (`Firm due in 21 days (+30)`), `100` at `1` day, and `100` when overdue. A soft floor of `30` reads `55` at `1` day, `65` on the due date, and `70` one day overdue.
 - [ ] A missing `due`, a `null` floor, a done card, and an archived card read the floor with a null reason.
 - [ ] `priorityEscalation: "locked"` reads the floor on a due date that would otherwise add a bonus. Unlocking resumes the ramp.
 - [ ] `POST` and `PATCH` with `priorityScore` store that number as the floor. Sending `priorityBaseScore` and a different `priorityScore` stores `priorityBaseScore`. Writing the same floor does not clear `priorityEscalatedNotifiedAt`. Changing the floor, the due, or the mode does.
@@ -176,7 +179,7 @@ Shared (`packages/shared/src/__tests__/priority.test.ts`, plus `schemas.test.ts`
 - Floor `50` firm, due tomorrow: effective `100`, reason ends with `capped at 100`, applied bonus `50`.
 - Floor `null`, no due, locked, `done`, and `archived` add nothing.
 - Calendar-day gap in `America/New_York` across the spring-forward and fall-back fixtures already used in `packages/shared/src/__tests__/dates.test.ts`. A date-only due and a timed due on that calendar date return the same bonus.
-- `daysUntil` `0` and `-3` use the final knot and the overdue wording, with `1 day` singular.
+- `daysUntil` `0` uses the final knot and the due-today wording. `daysUntil` `-1` and `-3` add 5 points per overdue day on top of that knot and use the overdue wording, with `1 day` singular.
 
 API (emulator):
 
