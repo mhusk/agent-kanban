@@ -394,7 +394,7 @@ export function createMcpServer(
     'search_cards',
     {
       description:
-        'Full-text token search across card titles, descriptions, and checklist items (accepts `q` or `query`). When the result includes `hasMore`, pass `nextCursor` as `cursor` to read the next matches.',
+        'Full-text token search across card titles, descriptions, and checklist items (accepts `q` or `query`). Returns matches newest-update first, paged to the response budget (`returned`, `hasMore`, `nextCursor`). Pass `nextCursor` as `cursor` for the next matches. A hit with `textTrimmed: true` shortened long text; call `get_card` for the full card.',
       inputSchema: {
         q: z.string().trim().min(1).optional(),
         query: z.string().trim().min(1).optional(),
@@ -1010,7 +1010,7 @@ export function createMcpServer(
     'search_notes',
     {
       description:
-        'Token search across visible note titles and bodies. Accepts `q` or `query`. Returns compact paged hits with an excerpt around the match. Tags are a `list_notes` filter, not search tokens.',
+        'Token search across visible note titles and bodies. Accepts `q` or `query`. Returns compact hits newest-update first, paged with an excerpt (`returned`, `hasMore`, `nextCursor`). Pass `nextCursor` as `cursor` for the next matches. A hit with `textTrimmed: true` shortened long fields; call `get_note` for the full note. Tags are a `list_notes` filter, not search tokens.',
       inputSchema: {
         q: z.string().trim().min(1).optional(),
         query: z.string().trim().min(1).optional(),

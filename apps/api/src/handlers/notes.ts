@@ -31,9 +31,12 @@ import type { AuthContext } from '../types/express.js';
 import {
   decodeScanCursor,
   dedupeStrings,
+  jsonUtf8Bytes,
   nextMonotonicIso,
   pageBoundedScan,
   parseDateFilterMs,
+  responseEnvelopeOverhead,
+  WORST_CASE_PAGE_CURSOR,
   type HandlerDeps,
 } from './cards.js';
 import { resolveUserIdentifiers } from './users.js';
@@ -82,6 +85,56 @@ export function toPublicNote(
     linkedNoteIds: note.linkedNoteIds.filter((id) => visibleNoteIds.has(id)),
     linkedCardIds: note.linkedCardIds.filter((id) => visibleCardIds.has(id)),
   };
+}
+
+type NoteSearchHit = CompactHouseholdNote & { textTrimmed?: true };
+
+const NOTE_SEARCH_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
+  {
+    notes: [],
+    compact: true,
+    returned: 200,
+    limit: 200,
+    nextCursor: WORST_CASE_PAGE_CURSOR,
+    hasMore: true,
+    totalCount: 200,
+  },
+  'notes',
+);
+
+function maxSearchHitBytes(maxPageBytes: number, overheadBytes: number): number {
+  return Math.max(1, maxPageBytes - overheadBytes - 2);
+}
+
+function fitNoteSearchHit(note: CompactHouseholdNote, maxItemBytes: number): NoteSearchHit {
+  if (jsonUtf8Bytes(note) <= maxItemBytes) {
+    return note;
+  }
+
+  let tags = [...note.tags];
+  let title = note.title;
+  let excerpt = note.excerpt;
+  const build = (): NoteSearchHit => ({
+    ...note,
+    tags,
+    title,
+    excerpt,
+    textTrimmed: true,
+  });
+  let hit = build();
+  while (jsonUtf8Bytes(hit) > maxItemBytes && tags.length > 0) {
+    tags = tags.slice(0, Math.floor(tags.length / 2));
+    hit = build();
+  }
+  while (jsonUtf8Bytes(hit) > maxItemBytes && (title.length > 1 || excerpt.length > 0)) {
+    if (excerpt.length > 0) {
+      excerpt = excerpt.slice(0, Math.floor(excerpt.length / 2));
+    } else {
+      title = title.slice(0, Math.max(1, Math.floor(title.length / 2)));
+    }
+    hit = build();
+  }
+  return hit;
 }
 
 export function toCompactNote(
@@ -334,7 +387,7 @@ export async function searchNotesHandler(
   rawQuery: unknown,
   deps: ListNotesHandlerDeps = {},
 ): Promise<{
-  notes: CompactHouseholdNote[];
+  notes: NoteSearchHit[];
   compact: true;
   returned: number;
   limit: number | null;
@@ -376,11 +429,14 @@ export async function searchNotesHandler(
   const visible = await visibilitySets(db, auth.ownerUserId, notes);
   const projected = notes.map((note) => toCompactNote(note, visible.notes, visible.cards, query.q));
   const effectiveLimit = query.limit ?? deps.defaultLimit ?? 25;
-  const page = pageBoundedScan(projected, {
+  const maxPageBytes = deps.maxPageBytes ?? 15_000;
+  const maxItemBytes = maxSearchHitBytes(maxPageBytes, NOTE_SEARCH_PAGE_OVERHEAD_BYTES);
+  const hits = projected.map((note) => fitNoteSearchHit(note, maxItemBytes));
+  const page = pageBoundedScan(hits, {
     limit: effectiveLimit,
     cursor: query.cursor,
-    maxBytes: deps.maxPageBytes ?? 15_000,
-    baseOverheadBytes: 240,
+    maxBytes: maxPageBytes,
+    baseOverheadBytes: NOTE_SEARCH_PAGE_OVERHEAD_BYTES,
     windowResumeId: decodedCursor?.resumeId,
     exhausted: scan.exhausted,
     resumeAfterId: scan.resumeAfterId,

@@ -12,6 +12,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { listEventsHandler } from '../handlers/events.js';
 import { searchCardsHandler } from '../handlers/cards.js';
 import { exportNotesHandler, listNotesHandler, searchNotesHandler } from '../handlers/notes.js';
+import { DEFAULT_MCP_MAX_RESPONSE_BYTES, okToolResult } from '../mcp/server.js';
 import type { AuthContext } from '../types/express.js';
 
 const alex: AuthContext = {
@@ -483,5 +484,239 @@ describe('bounded Firestore reads', () => {
     expect(ids).toEqual(['card-4', 'card-2', 'card-1']);
     expect(largeDb.limits.every((limit) => limit === 3)).toBe(true);
     expect(largeDb.limits.length).toBeGreaterThan(1);
+  });
+
+  it('pages a broad card search inside the MCP response budget without dropping matches', async () => {
+    const cards = Array.from({ length: 40 }, (_, index) =>
+      makeCard({
+        id: `card-${String(index).padStart(2, '0')}`,
+        title: `Card ${String(index).padStart(2, '0')}`,
+        description: `card ${'detail '.repeat(280)}`,
+        updatedAt: new Date(Date.UTC(2026, 0, 1, 0, index, 0)).toISOString(),
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, index, 0)).toISOString(),
+        searchTokens: ['card', 'detail'],
+      }),
+    );
+    cards.push(
+      makeCard({
+        id: 'card-archived',
+        title: 'Archived card',
+        description: `card ${'detail '.repeat(280)}`,
+        archived: true,
+        updatedAt: '2026-02-01T00:00:00.000Z',
+        createdAt: '2026-02-01T00:00:00.000Z',
+        searchTokens: ['card', 'detail'],
+      }),
+      makeCard({
+        id: 'card-hidden',
+        title: 'Hidden card',
+        description: 'card secret',
+        updatedAt: '2026-03-01T00:00:00.000Z',
+        visibleToUserIds: ['user-sam'],
+        assignedUserIds: ['user-sam'],
+        searchTokens: ['card', 'detail'],
+      }),
+      makeCard({
+        id: 'card-other',
+        title: 'Other topic',
+        description: 'plumbing only',
+        updatedAt: '2026-04-01T00:00:00.000Z',
+        searchTokens: ['plumbing'],
+      }),
+    );
+    const { db } = createFakeDb({ cards: store(cards) });
+    const mcpDeps = { db, defaultLimit: 25, maxPageBytes: 15_000 };
+    const unpaged = await searchCardsHandler(alex, { q: 'card', archived: 'all' }, { db });
+    const unpagedBytes = Buffer.byteLength(JSON.stringify(unpaged), 'utf8');
+    expect(unpagedBytes).toBeGreaterThan(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let firstPageBytes = 0;
+    for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
+      const page = await searchCardsHandler(
+        alex,
+        { q: 'card', archived: 'all', ...(cursor !== undefined ? { cursor } : {}) },
+        mcpDeps,
+      );
+      const raw = JSON.stringify(page);
+      const bytes = Buffer.byteLength(raw, 'utf8');
+      if (pageNumber === 0) {
+        firstPageBytes = bytes;
+        expect(page.hasMore).toBe(true);
+        expect(page.nextCursor).toEqual(expect.any(String));
+      }
+      expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+      expect(okToolResult(page).isError).not.toBe(true);
+      expect(page.cards.length).toBeGreaterThan(0);
+      for (const card of page.cards) {
+        expect(card.textTrimmed).toBeUndefined();
+        expect(card.description.length).toBeGreaterThan(200);
+      }
+      ids.push(...page.cards.map((card) => card.id));
+      if (page.hasMore !== true) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      cursor = page.nextCursor ?? undefined;
+      if (pageNumber === 19) {
+        throw new Error('broad card search paging did not finish');
+      }
+    }
+
+    const expected = cards
+      .filter(
+        (card) =>
+          card.visibleToUserIds.includes(alex.ownerUserId) && card.searchTokens.includes('card'),
+      )
+      .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+    expect(ids).toEqual(expected.map((card) => card.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(firstPageBytes).toBeLessThanOrEqual(15_000 + 800);
+  });
+
+  it('trims one oversized card hit so the search page still fits and keeps every match', async () => {
+    const hugeChecklist = {
+      id: 'chk-1',
+      title: 'Steps',
+      items: Array.from({ length: 60 }, (_, index) => ({
+        id: `item-${String(index).padStart(2, '0')}`,
+        text: 'x'.repeat(400),
+        checked: false,
+        declined: false,
+        due: null,
+      })),
+    };
+    const cards = [
+      makeCard({
+        id: 'card-huge',
+        title: 'Huge needle card',
+        description: `${'a'.repeat(19_000)} needle`,
+        checklists: [hugeChecklist],
+        updatedAt: '2026-06-02T00:00:00.000Z',
+        createdAt: '2026-06-02T00:00:00.000Z',
+        searchTokens: ['needle'],
+      }),
+      ...Array.from({ length: 6 }, (_, index) =>
+        makeCard({
+          id: `card-small-${index}`,
+          title: `Needle ${index}`,
+          description: 'needle in a short note',
+          updatedAt: new Date(Date.UTC(2026, 5, 1, 0, index, 0)).toISOString(),
+          createdAt: new Date(Date.UTC(2026, 5, 1, 0, index, 0)).toISOString(),
+          searchTokens: ['needle'],
+        }),
+      ),
+    ];
+    const { db } = createFakeDb({ cards: store(cards) });
+    const unpaged = await searchCardsHandler(alex, { q: 'needle' }, { db });
+    const unpagedBytes = Buffer.byteLength(JSON.stringify(unpaged), 'utf8');
+    expect(unpagedBytes).toBeGreaterThan(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let sawTrimmed = false;
+    for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
+      const page = await searchCardsHandler(
+        alex,
+        { q: 'needle', ...(cursor !== undefined ? { cursor } : {}) },
+        { db, defaultLimit: 25, maxPageBytes: 15_000 },
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+      expect(okToolResult(page).isError).not.toBe(true);
+      const huge = page.cards.find((card) => card.id === 'card-huge');
+      if (huge !== undefined) {
+        sawTrimmed = true;
+        expect(huge.textTrimmed).toBe(true);
+        expect(huge.description.toLowerCase()).toContain('needle');
+        expect(huge.description.length).toBeLessThanOrEqual(200);
+        expect(huge.checklists).toEqual([]);
+      }
+      ids.push(...page.cards.map((card) => card.id));
+      if (page.hasMore !== true) {
+        break;
+      }
+      cursor = page.nextCursor ?? undefined;
+    }
+
+    expect(sawTrimmed).toBe(true);
+    expect(ids).toEqual([
+      'card-huge',
+      'card-small-5',
+      'card-small-4',
+      'card-small-3',
+      'card-small-2',
+      'card-small-1',
+      'card-small-0',
+    ]);
+  });
+
+  it('pages a broad note search inside the MCP budget and trims an oversized tag list', async () => {
+    const longTag = (index: number): string =>
+      `${String(index).padStart(4, '0')}${'t'.repeat(45)}`.slice(0, 50);
+    const notes = Array.from({ length: 24 }, (_, index) =>
+      makeNote({
+        id: `note-${String(index).padStart(2, '0')}`,
+        title: `${'River note '.repeat(12)}${index}`.slice(0, 300),
+        body: `river ${'body '.repeat(400)}`,
+        tags: Array.from({ length: 16 }, (_, tagIndex) => longTag(index * 20 + tagIndex)),
+        updatedAt: new Date(Date.UTC(2026, 0, 1, 0, index, 0)).toISOString(),
+        searchTokens: ['river'],
+      }),
+    );
+    notes.push(
+      makeNote({
+        id: 'note-tags',
+        title: 'River tag bomb',
+        body: `river ${'body '.repeat(400)}`,
+        tags: Array.from({ length: 400 }, (_, tagIndex) => longTag(10_000 + tagIndex)),
+        updatedAt: '2026-08-01T00:00:00.000Z',
+        searchTokens: ['river'],
+      }),
+    );
+    const { db } = createFakeDb({ notes: store(notes) });
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let firstPageBytes = 0;
+    let trimmedTags = -1;
+    for (let pageNumber = 0; pageNumber < 12; pageNumber += 1) {
+      const page = await searchNotesHandler(
+        alex,
+        { q: 'river', ...(cursor !== undefined ? { cursor } : {}) },
+        { db, defaultLimit: 25, maxPageBytes: 15_000 },
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+      if (pageNumber === 0) {
+        firstPageBytes = bytes;
+        expect(page.hasMore).toBe(true);
+      }
+      expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+      expect(okToolResult(page).isError).not.toBe(true);
+      expect(page.notes.length).toBeGreaterThan(0);
+      const bomb = page.notes.find((note) => note.id === 'note-tags');
+      if (bomb !== undefined) {
+        expect(bomb.textTrimmed).toBe(true);
+        expect(bomb.tags.length).toBeLessThan(400);
+        expect(bomb.excerpt.toLowerCase()).toContain('river');
+        trimmedTags = bomb.tags.length;
+      }
+      ids.push(...page.notes.map((note) => note.id));
+      if (page.hasMore !== true) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      cursor = page.nextCursor ?? undefined;
+      if (pageNumber === 11) {
+        throw new Error('broad note search paging did not finish');
+      }
+    }
+
+    const expected = [...notes].sort(
+      (left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
+    );
+    expect(ids).toEqual(expected.map((note) => note.id));
+    expect(trimmedTags).toBeGreaterThanOrEqual(0);
+    expect(firstPageBytes).toBeLessThanOrEqual(15_000 + 800);
   });
 });
