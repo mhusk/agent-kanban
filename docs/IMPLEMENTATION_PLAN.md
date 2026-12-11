@@ -17,7 +17,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`trello-json-card-import.md`](features/trello-json-card-import.md) | Draft | Paste a Trello Export JSON card into New card to populate title, description, tags, due date, Trello link, checklists, and status. |
 | [`webhook-filter-editing-and-rescore-ux.md`](features/webhook-filter-editing-and-rescore-ux.md) | Draft | Inline editing of webhook filters and routing in Settings, compact confirmation popover for the `r` rescore shortcut (single-card `card.rescore_requested`), and server-checked amber warnings when no active webhook listens for rescores. |
 | [`recurring-card-end.md`](features/recurring-card-end.md) | Draft | Optional `endDate` and `maxOccurrences` on recurrence. The completion that would pass either limit marks the card done, keeps the rule for analytics, and stops schedule projection. |
-| [`priority-escalation.md`](features/priority-escalation.md) | Draft | Stored priority floor plus a computed score that rises as the due date nears. Firm dues climb faster than soft ones. One opt-in webhook fires when the climb crosses 60. |
+| [`priority-escalation.md`](features/priority-escalation.md) | Phases 1–3 | Stored priority floor plus a computed score that rises as the due date nears, including while overdue. Firm dues climb faster than soft ones. The opt-in webhook is not built yet. |
 ---
 
 ## Completed

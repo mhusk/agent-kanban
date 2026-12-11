@@ -110,6 +110,10 @@ export type PriorityScore = z.infer<typeof PriorityScoreSchema>;
 export const PriorityReasonSchema = z.string().trim().min(1).max(500).nullable();
 export type PriorityReason = z.infer<typeof PriorityReasonSchema>;
 
+/** Missing on old documents. Reads as `auto`. */
+export const PriorityEscalationSchema = z.enum(['auto', 'locked']);
+export type PriorityEscalation = z.infer<typeof PriorityEscalationSchema>;
+
 export const WaitingOnObjectInputSchema = z
   .object({
     person: z.string().trim().min(1).max(120),
@@ -148,6 +152,8 @@ export const CardSchema = z.object({
   visibleToUserIds: z.array(EntityIdSchema).min(1),
   priorityScore: PriorityScoreSchema,
   priorityReason: PriorityReasonSchema,
+  priorityEscalation: PriorityEscalationSchema.default('auto'),
+  priorityEscalatedNotifiedAt: IsoDateTimeSchema.nullable().default(null),
   due: CardDueSchema.nullable(),
   dueFirm: z.boolean().default(false),
   dueHasTime: z.boolean().default(false),
@@ -179,7 +185,12 @@ export const CardSchema = z.object({
 });
 export type Card = z.infer<typeof CardSchema>;
 
-export const PublicCardSchema = CardSchema.omit({ searchTokens: true });
+export const PublicCardSchema = CardSchema.omit({ searchTokens: true }).extend({
+  /** Stored floor. The response `priorityScore` is the effective score. */
+  priorityBaseScore: PriorityScoreSchema,
+  /** Null when the time bonus is zero, the card is locked, done, archived, or unscored. */
+  priorityEscalationReason: z.string().nullable(),
+});
 export type PublicCard = z.infer<typeof PublicCardSchema>;
 
 export const CompactCardSchema = z.object({
@@ -187,6 +198,9 @@ export const CompactCardSchema = z.object({
   title: z.string().trim().min(1).max(300),
   status: CardStatusSchema,
   priorityScore: PriorityScoreSchema,
+  priorityBaseScore: PriorityScoreSchema,
+  priorityEscalation: PriorityEscalationSchema,
+  priorityEscalationReason: z.string().nullable(),
   due: CardDueSchema.nullable(),
   dueHasTime: z.boolean(),
   dueFirm: z.boolean(),
@@ -358,6 +372,8 @@ export const CreateCardInputSchema = z.object({
   assignedUserIds: z.array(EntityIdSchema).optional(),
   awareUserIds: z.array(EntityIdSchema).optional().default([]),
   priorityScore: PriorityScoreSchema.optional().default(null),
+  priorityBaseScore: PriorityScoreSchema.optional(),
+  priorityEscalation: PriorityEscalationSchema.optional(),
   priorityReason: PriorityReasonSchema.optional().default(null),
   due: cardDueSchema().nullable().optional().default(null),
   dueFirm: z.boolean().optional().default(false),
@@ -388,6 +404,8 @@ export const UpdateCardInputSchema = z
     assignedUserIds: z.array(EntityIdSchema).optional(),
     awareUserIds: z.array(EntityIdSchema).optional(),
     priorityScore: PriorityScoreSchema.optional(),
+    priorityBaseScore: PriorityScoreSchema.optional(),
+    priorityEscalation: PriorityEscalationSchema.optional(),
     priorityReason: PriorityReasonSchema.optional(),
     due: cardDueSchema().nullable().optional(),
     dueFirm: z.boolean().optional(),
@@ -440,6 +458,8 @@ export type RescoreCardInput = z.infer<typeof RescoreCardInputSchema>;
 export const BulkPriorityUpdateItemSchema = z.object({
   cardId: EntityIdSchema,
   priorityScore: PriorityScoreSchema,
+  priorityBaseScore: PriorityScoreSchema.optional(),
+  priorityEscalation: PriorityEscalationSchema.optional(),
   priorityReason: PriorityReasonSchema.optional(),
 });
 export type BulkPriorityUpdateItem = z.infer<typeof BulkPriorityUpdateItemSchema>;

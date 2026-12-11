@@ -16,6 +16,7 @@ import {
   normalizeTags,
   projectNextOccurrences,
   resolveEffectiveDueInstant,
+  resolvePriorityFloorWrite,
   type Card,
   type Checklist,
   type Comment,
@@ -38,7 +39,7 @@ import { visibleEntityIds } from '../services/noteLinks.js';
 import type { AuthContext } from '../types/express.js';
 import {
   assertCardVisible,
-  compareTodoCards,
+  compareTodoCardsByEffectivePriority,
   compareUpdatedDesc,
   dedupeStrings,
   nextMonotonicIso,
@@ -71,6 +72,7 @@ const BULK_TRACKED_DIFF_FIELDS = [
   'followUpAt',
   'priorityScore',
   'priorityReason',
+  'priorityEscalation',
 ] as const;
 
 const RECURRING_BULK_DONE_MESSAGE =
@@ -127,6 +129,7 @@ export async function bulkUpdatePrioritiesHandler(
 
   const db = options.db ?? getDb();
   const now = (options.now ?? (() => new Date()))();
+  const timeZone = options.householdTimezone ?? getConfig().householdTimezone;
 
   return runIdempotentTransaction(db, {
     scope: 'cards.bulk_priorities',
@@ -158,16 +161,42 @@ export async function bulkUpdatePrioritiesHandler(
         const existing = existingCards[i]!;
         const cardRef = cardRefs[i]!;
         const nowIso = nextMonotonicIso(existing.updatedAt, now);
+        const priorityWrite = resolvePriorityFloorWrite({
+          storedFloor: existing.priorityScore,
+          storedMode: existing.priorityEscalation,
+          storedNotifiedAt: existing.priorityEscalatedNotifiedAt,
+          sentPriorityScore: update.priorityScore,
+          ...(update.priorityBaseScore !== undefined
+            ? { sentPriorityBaseScore: update.priorityBaseScore }
+            : {}),
+          ...(update.priorityEscalation !== undefined
+            ? { sentPriorityEscalation: update.priorityEscalation }
+            : {}),
+          due: existing.due,
+          dueFirm: existing.dueFirm,
+          dueHasTime: existing.dueHasTime,
+          status: existing.status,
+          archived: existing.archived,
+          now,
+          timeZone,
+          dueChanged: false,
+        });
 
         const nextCard = CardSchema.parse({
           ...existing,
-          priorityScore: update.priorityScore,
+          priorityScore: priorityWrite.priorityScore,
           priorityReason:
             update.priorityReason !== undefined ? update.priorityReason : existing.priorityReason,
+          priorityEscalation: priorityWrite.priorityEscalation,
+          priorityEscalatedNotifiedAt: priorityWrite.priorityEscalatedNotifiedAt,
           updatedAt: nowIso,
         });
 
-        const diff = computeFieldDiff(existing, nextCard, ['priorityScore', 'priorityReason']);
+        const diff = computeFieldDiff(existing, nextCard, [
+          'priorityScore',
+          'priorityReason',
+          'priorityEscalation',
+        ]);
         const activity = buildActivityEntry({
           cardId: nextCard.id,
           visibleToUserIds: nextCard.visibleToUserIds,
@@ -193,7 +222,9 @@ export async function bulkUpdatePrioritiesHandler(
 
       return {
         status: 200,
-        body: { cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds)) },
+        body: {
+          cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds, { now, timeZone })),
+        },
       };
     },
   });
@@ -209,6 +240,7 @@ export async function bulkUpdateCardsHandler(
 
   const db = options.db ?? getDb();
   const now = (options.now ?? (() => new Date()))();
+  const timeZone = options.householdTimezone ?? getConfig().householdTimezone;
 
   return runIdempotentTransaction(db, {
     scope: 'cards.bulk_update',
@@ -324,6 +356,9 @@ export async function bulkUpdateCardsHandler(
           followUpAt,
           priorityScore: rescoreRequested ? null : existing.priorityScore,
           priorityReason: rescoreRequested ? null : existing.priorityReason,
+          priorityEscalation: rescoreRequested ? 'auto' : existing.priorityEscalation,
+          priorityEscalatedNotifiedAt:
+            rescoreRequested || dueChanged ? null : existing.priorityEscalatedNotifiedAt,
           enteredStatusAt:
             update.enteredStatusAt !== undefined
               ? update.enteredStatusAt
@@ -373,7 +408,9 @@ export async function bulkUpdateCardsHandler(
 
       return {
         status: 200,
-        body: { cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds)) },
+        body: {
+          cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds, { now, timeZone })),
+        },
       };
     },
   });
@@ -469,6 +506,8 @@ function planBulkCompletion(
     checklists: resetChecklists,
     priorityScore: null,
     priorityReason: null,
+    priorityEscalation: 'auto',
+    priorityEscalatedNotifiedAt: null,
     pinned: false,
     sortOrder: null,
     deferUntil,
@@ -538,6 +577,7 @@ export async function bulkCompleteCardsHandler(
               'due',
               'priorityScore',
               'priorityReason',
+              'priorityEscalation',
               'checklists',
               'pinned',
               'sortOrder',
@@ -593,7 +633,9 @@ export async function bulkCompleteCardsHandler(
       return {
         status: 200,
         body: {
-          cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds)),
+          cards: updatedCards.map((card) =>
+            toPublicCard(card, visibleNoteIds, { now, timeZone: householdTimezone }),
+          ),
           completedCardIds,
           recurringResetCardIds,
         },
@@ -615,6 +657,7 @@ export async function smartQueryCardsHandler(
   const db = deps.db ?? getDb();
   const tz = deps.householdTimezone ?? getConfig().householdTimezone;
   const now = (deps.now ?? (() => new Date()))();
+  const clock = { now, timeZone: tz };
 
   const snap = await db
     .collection('cards')
@@ -637,13 +680,13 @@ export async function smartQueryCardsHandler(
         if (aDueMs !== bDueMs) {
           return aDueMs - bDueMs;
         }
-        return compareTodoCards(a, b);
+        return compareTodoCardsByEffectivePriority(now, tz)(a, b);
       });
       return {
         query: input.query,
         days,
         timezone: tz,
-        cards: await presentPublicCards(db, auth.ownerUserId, matched),
+        cards: await presentPublicCards(db, auth.ownerUserId, matched, clock),
       };
     }
     case 'stale_in_todo_days': {
@@ -664,7 +707,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: await presentPublicCards(db, auth.ownerUserId, stale),
+        cards: await presentPublicCards(db, auth.ownerUserId, stale, clock),
       };
     }
     case 'upcoming_recurring': {
@@ -702,7 +745,7 @@ export async function smartQueryCardsHandler(
         query: input.query,
         days,
         timezone: tz,
-        cards: await presentPublicCards(db, auth.ownerUserId, matched),
+        cards: await presentPublicCards(db, auth.ownerUserId, matched, clock),
       };
     }
     default: {
@@ -794,6 +837,7 @@ export async function workspaceSnapshotHandler(
   const db = deps.db ?? getDb();
   const tz = deps.householdTimezone ?? getConfig().householdTimezone;
   const now = (deps.now ?? (() => new Date()))();
+  const clock = { now, timeZone: tz };
 
   const [cardsSnap, usersSnap] = await Promise.all([
     db
@@ -831,7 +875,7 @@ export async function workspaceSnapshotHandler(
 
   const todoCards = allCards
     .filter((card) => card.status === 'todo' && !deferredIds.has(card.id))
-    .sort(compareTodoCards);
+    .sort(compareTodoCardsByEffectivePriority(now, tz));
   const doingCards = allCards
     .filter((card) => card.status === 'doing' && !deferredIds.has(card.id))
     .sort(compareUpdatedDesc);
@@ -858,7 +902,7 @@ export async function workspaceSnapshotHandler(
 
   if (view === 'compact') {
     const toCompactSummary = (card: Card): CompactSnapshotCard => ({
-      ...toCompactCard(card),
+      ...toCompactCard(card, clock),
       isOverdue: isOverdue(card, now, tz),
       isDueSoon: isDueSoon(card, now, tz, 2),
       checklistCounts: summarizeChecklistCounts(card),
@@ -893,7 +937,7 @@ export async function workspaceSnapshotHandler(
       }
 
       return {
-        ...toPublicCard(card, visibleNoteIds),
+        ...toPublicCard(card, visibleNoteIds, clock),
         isOverdue: isOverdue(card, now, tz),
         isDueSoon: isDueSoon(card, now, tz, 2),
         checklistCounts: summarizeChecklistCounts(card),

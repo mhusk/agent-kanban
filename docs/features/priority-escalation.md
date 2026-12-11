@@ -1,9 +1,10 @@
 # Implementation Plan: Priority escalation
 
 - **Date:** 2026-12-05
-- **Status:** Draft
+- **Status:** Phases 1–3 implemented. The scanner event and the badge remain.
 - **To-Do order (2026-12-07):** Michael decided a saved `sortOrder` is ignored in To-Do. Order is pinned, then `priorityScore`. That overrides decision 7. Escalation is not implemented in that change.
 - **Overdue climb (2026-12-09):** Michael decided an overdue card keeps climbing instead of leveling off at the last knot. Before the due date, and on the due date, the knot tables below are unchanged. After the due date both firm and soft bonuses gain 5 points per calendar day (`OVERDUE_PRIORITY_BONUS_PER_DAY`), and the score still caps at 100.
+- **Echo (2026-12-11):** An echoed effective score does not become the new floor. When a write sends `priorityScore` equal to the current effective score and different from the stored floor, and does not send `priorityBaseScore`, the floor stays and the write still succeeds. `priorityBaseScore` wins when both are sent, including when the client means to set the floor to the current effective score. The API does not return 400 for that echo, so a read-modify-write of other fields still succeeds.
 - **Scope:** A stored priority floor, a computed effective score, and one opt-in webhook when that score crosses 60. Touches the shared card schema and a new priority helper (`packages/shared`), the card read and write paths plus `scanDueCards` (`apps/api`), MCP tool text, and the priority badge and reason lines (`apps/web`). No new Cloud Scheduler job, Firestore index, secret, push template, or migration script. Building waits for explicit go-ahead. This plan does not check off a milestone.
 
 ## Goal
@@ -81,7 +82,7 @@ Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUnti
    - `generatedAt` on the snapshot is the `now` the scores were computed with. Two readers in the same minute get the same number. The clock is the server clock and `HOUSEHOLD_TIMEZONE`, not the browser zone.
 
 5. **Writes still set the floor. A lock is how an override sticks.**
-   - `priorityScore` on `POST /api/cards`, `PATCH /api/cards/:id`, and `PATCH /api/cards/priorities` still writes the stored floor, including `null`. That keeps today's agent callers working.
+   - `priorityScore` on `POST /api/cards`, `PATCH /api/cards/:id`, and `PATCH /api/cards/priorities` still writes the stored floor, including `null`, except when that number is the current effective score and it differs from the stored floor. That echo leaves the floor in place (2026-12-11). Any other number, including `null`, is a new floor. That keeps today's agent callers working when they send an explicit floor.
    - `priorityBaseScore` on those same bodies also writes the floor. When both are present, `priorityBaseScore` wins. This is the field a client should send when it is holding a read model, because the read model's `priorityScore` is the effective score.
    - Omitting both leaves the floor alone.
    - `priorityEscalation` is optional on create, update, and each bulk-priority item. `'locked'` freezes the score. `'auto'` resumes the ramp. Omitting it on a floor write leaves the current mode in place (`'auto'` when the field was absent).
@@ -125,7 +126,7 @@ Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUnti
 - **Overdue climb (replaces the plateau, 2026-12-09).** Past the due date the bonus keeps growing by 5 points per calendar day until the score hits 100. A firm floor of `30` is already `100` on the due date, so it stays `100` while overdue. A soft floor of `30` is `65` on the due date, `70` one day overdue, and `100` at seven days overdue. No second webhook.
 - **Cap.** A firm floor of `80` due tomorrow is `100`, not `150`. Reason uses the applied `+20` and the capped suffix. No webhook, because the floor was already `>= 60`.
 - **`dueFirm` flip.** Turning a soft floor of `30` that is one day overdue into a firm card moves the score from `70` to `100` on the next read. The flag is not cleared by `dueFirm` alone. If the soft card had not yet notified, the next scan emits. If it had, it does not emit again for this due.
-- **Echo.** A client that writes the read-back `priorityScore` (`70`) stores `70` as the new floor. Send `priorityBaseScore` to keep the floor. Decision 5 is the rule. The tool description says this in one sentence.
+- **Echo.** A client that writes the read-back `priorityScore` (`70`) without `priorityBaseScore` does not store `70` as the new floor when `70` is the current effective score. The floor stays. Send `priorityBaseScore` to set the floor, including when the new floor should be that effective number. Decision 5, as updated 2026-12-11, is the rule. The tool description says this in one sentence.
 - **Doing and Blocked.** The badge can read `82` while the column order stays put. To-Do is the column that reorders.
 - **Manual order.** A To-Do card with `sortOrder` set does not bubble when the score crosses `60`. Pin still wins over both.
 - **No floor.** Unscored stays unscored with or without a due. The scanner skips it.
@@ -137,8 +138,8 @@ Worked example: a firm card (`dueFirm: true`) is given floor `30` when `daysUnti
 
 No new tools. REST bodies gain optional fields. Update the description strings in `apps/api/src/mcp/server.ts`.
 
-- `create_card` / `update_card`: `priorityScore` sets the floor (`0–100` or `null`), same as today. Optional `priorityBaseScore` sets the floor and wins when both are sent. Optional `priorityEscalation` is `'auto'` or `'locked'`. The description says the stored number is the floor, the value returned in `priorityScore` includes the ramp, and writing that returned value back raises the floor. Agent creates still do not emit a scoring webhook. The sentence that tells agents to set a score on create stays, and it names the floor.
-- `bulk_update_priorities`: each item gains optional `priorityBaseScore` and `priorityEscalation`. `priorityScore` remains required on the item, as today, and remains the floor. When `priorityBaseScore` is also set, it wins.
+- `create_card` / `update_card`: `priorityScore` sets the floor (`0–100` or `null`), same as today, except an echoed effective score (the read-back number, different from the stored floor, sent without `priorityBaseScore`) leaves the floor in place. Optional `priorityBaseScore` sets the floor and wins when both are sent. Optional `priorityEscalation` is `'auto'` or `'locked'`. The description says the stored number is the floor, time is added on top, how to lock it, and that writing the returned `priorityScore` back does not raise the floor. Agent creates still do not emit a scoring webhook. The sentence that tells agents to set a score on create stays, and it names the floor.
+- `bulk_update_priorities`: each item gains optional `priorityBaseScore` and `priorityEscalation`. `priorityScore` remains required on the item, as today, and remains the floor, with the same echo exception as `update_card`. When `priorityBaseScore` is also set, it wins.
 - `request_card_rescore`: description notes that the lock and the escalation flag clear along with the floor and reason. Human callers still emit `card.rescore_requested`. Agent callers still emit nothing.
 - `get_card`, `list_cards`, `search_cards`, `get_workspace_snapshot`, `list_recurring_cards`: each card gains `priorityBaseScore`, `priorityEscalation`, and `priorityEscalationReason`. `priorityScore` is the effective score. Snapshot To-Do order uses it. `deferredCards` keep defer order.
 - `GET /api/events` and webhook filters accept `card.priority_escalated`.
@@ -204,7 +205,7 @@ Web (`apps/web` tests around the badge and activity copy):
 - The first scan after deploy emits for every card that already qualifies. It does not silently stamp the flag.
 - A manual `sortOrder` is left in place when the score crosses `60`.
 - No Home Screen push for `card.priority_escalated`.
-- A write of the read-back `priorityScore` is a new floor. The API does not reject it as an echo.
+- A write of the read-back `priorityScore` is not a new floor when it equals the current effective score and differs from the stored floor. The API does not reject it. `priorityBaseScore` sets the floor. Decided 2026-12-11.
 - Tool text tells agents the stored number is a floor and that time is added on top. Existing floors are not rewritten. A floor of `30` that was chosen because the due was twelve weeks out still climbs from `30`. It does not jump to a guessed "real" stakes number.
 - Reopening a done card does not clear `priorityEscalatedNotifiedAt`.
 - `followUpAt` and `checkBackAt` do not move the score.
@@ -215,7 +216,7 @@ Web (`apps/web` tests around the badge and activity copy):
 - **Should the first production scan notify cards that are already over the line?** The default is yes, once each. The alternative is a one-time stamp of `priorityEscalatedNotifiedAt` on cards that are already overdue, with no event, so only future crossings notify. Cards that are not yet overdue and already qualify would still emit.
 - **Should a climbed score clear manual To-Do order?** Answered 2026-12-07: Michael decided manual `sortOrder` is ignored in To-Do, which overrides decision 7. A saved drag position does not keep a card in place. The rest of this paragraph is the earlier draft. Today a drag sets `sortOrder`, and that beats `priorityScore`. Leaving it means a card someone placed by hand will not surface when it becomes urgent. Clearing `sortOrder` when the effective score crosses `60` would let it rejoin score order, and would also undo a deliberate placement.
 - **Should assignees get a push when the score crosses `60`?** The default is webhook only. Push at `21` days would be a new notification beside the existing due-soon and overdue pushes. Adding it means a new entry in `PUSH_EVENT_TEMPLATES` and a copy line that does not include the comment or the reason text beyond a short label.
-- **Should the API reject an echoed effective score?** A client that saves the card it just read will store the climbed number as the floor and the card will ratchet. The default keeps `priorityScore` on write as the floor so current agents keep working, documents the hazard, and lets `priorityBaseScore` win when both are sent. The stricter rule is a `400` when `priorityScore` equals the current effective score and differs from the stored floor.
+- **Should the API reject an echoed effective score?** Decided 2026-12-11: do not reject it. Ignore that echoed number so the floor does not ratchet, and let `priorityBaseScore` win when both are sent. A different `priorityScore` is still a new floor, so current agents that send an explicit floor keep working.
 
 ## Out of scope
 
@@ -227,9 +228,10 @@ An effort field, a per-card curve, persisting the effective score, a new Cloud S
 
 **Changes:**
 
-- [ ] Add `priorityEscalation` and `priorityEscalatedNotifiedAt` to `CardSchema` with the defaults in decision 1. Add the response fields to `PublicCard` projection types and `CompactCardSchema`. Add `'card.priority_escalated'` to `EventTypeSchema`. Add optional `priorityBaseScore` and `priorityEscalation` to the create, update, and `BulkPriorityUpdateItemSchema` inputs. Leave `priorityEscalatedNotifiedAt` off those inputs. `UpdateCardInputSchema` is `.strict()`, so a client that sends the flag gets `400`. Create drops keys that are not on `CreateCardInputSchema`.
-- [ ] Add `computeEffectivePriority` and `PRIORITY_ESCALATION_THRESHOLD`.
-- [ ] Lock the shared cases in the Test plan.
+- [x] Add `priorityEscalation` and `priorityEscalatedNotifiedAt` to `CardSchema` with the defaults in decision 1. Add the response fields to `PublicCard` projection types and `CompactCardSchema`. Add optional `priorityBaseScore` and `priorityEscalation` to the create, update, and `BulkPriorityUpdateItemSchema` inputs. Leave `priorityEscalatedNotifiedAt` off those inputs. `UpdateCardInputSchema` is `.strict()`, so a client that sends the flag gets `400`. Create drops keys that are not on `CreateCardInputSchema`.
+- [ ] Add `'card.priority_escalated'` to `EventTypeSchema` with the scanner in Phase 4. This phase does not add the event type.
+- [x] Add `computeEffectivePriority` and `PRIORITY_ESCALATION_THRESHOLD`.
+- [x] Lock the shared cases in the Test plan.
 
 **Validation Gate 1:**
 
@@ -241,8 +243,8 @@ An effort field, a per-card curve, persisting the effective score, a new Cloud S
 
 **Changes:**
 
-- [ ] Project the helper in the public-card mappers used by get, list, search, snapshot, and recurring list. Pass `now` and `HOUSEHOLD_TIMEZONE`. Sort To-Do and `sort=priority` on the projected score.
-- [ ] Cover the read and snapshot order cases, including `card-seed-1` reading `100`.
+- [x] Project the helper in the public-card mappers used by get, list, search, snapshot, and recurring list. Pass `now` and `HOUSEHOLD_TIMEZONE`. Sort To-Do and `sort=priority` on the projected score.
+- [x] Cover the read and snapshot order cases, including `card-seed-1` reading `100`.
 
 **Validation Gate 2:**
 
@@ -254,9 +256,9 @@ An effort field, a per-card curve, persisting the effective score, a new Cloud S
 
 **Changes:**
 
-- [ ] Apply decision 5 in `apps/api/src/handlers/cards.ts`, `apps/api/src/handlers/priorities.ts`, and the checklist due path in `apps/api/src/handlers/checklists.ts`.
-- [ ] Clear the lock and `priorityEscalatedNotifiedAt` in both recurring reset copies (`completeCardHandler` and `planBulkCompletion`).
-- [ ] Cover update, bulk, rescore, and recurrence cases.
+- [x] Apply decision 5 in `apps/api/src/handlers/cards.ts`, `apps/api/src/handlers/priorities.ts`, and the checklist due path in `apps/api/src/handlers/checklists.ts`. An echoed effective score does not raise the floor (2026-12-11).
+- [x] Clear the lock and `priorityEscalatedNotifiedAt` in both recurring reset copies (`completeCardHandler` and `planBulkCompletion`).
+- [x] Cover update, bulk, rescore, and recurrence cases.
 
 **Validation Gate 3:**
 

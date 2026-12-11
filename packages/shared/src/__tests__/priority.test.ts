@@ -7,8 +7,11 @@ import {
   PRIORITY_SCORE_CAP,
   SOFT_PRIORITY_KNOTS,
   computeEffectivePriority,
+  resolveCreatePriorityFloor,
+  resolvePriorityFloorWrite,
   type ComputeEffectivePriorityInput,
   type EffectivePriority,
+  type PriorityFloorWriteInput,
 } from '../index.js';
 
 const NY = 'America/New_York';
@@ -434,5 +437,81 @@ describe('computeEffectivePriority calendar days', () => {
     expect(() => computeEffectivePriority({ ...base, priorityScore: Number.NaN })).toThrow(
       /finite number/,
     );
+  });
+});
+
+describe('priority floor writes', () => {
+  const notifiedAt = '2026-06-01T12:00:00.000Z';
+
+  function write(
+    overrides: Partial<PriorityFloorWriteInput> = {},
+  ): ReturnType<typeof resolvePriorityFloorWrite> {
+    return resolvePriorityFloorWrite({
+      storedFloor: 30,
+      storedMode: 'auto',
+      storedNotifiedAt: notifiedAt,
+      due: dueOnDayOffset(1),
+      dueFirm: true,
+      dueHasTime: false,
+      status: 'todo',
+      archived: false,
+      now: NOW,
+      timeZone: NY,
+      dueChanged: false,
+      ...overrides,
+    });
+  }
+
+  it('lets priorityBaseScore win and keeps the flag when the floor does not change', () => {
+    const same = write({ sentPriorityScore: 100, sentPriorityBaseScore: 30 });
+    expect(same.priorityScore).toBe(30);
+    expect(same.priorityEscalatedNotifiedAt).toBe(notifiedAt);
+
+    const raised = write({ sentPriorityScore: 100, sentPriorityBaseScore: 45 });
+    expect(raised.priorityScore).toBe(45);
+    expect(raised.priorityEscalatedNotifiedAt).toBeNull();
+  });
+
+  it('does not store an echoed effective score as the new floor', () => {
+    const echoed = write({ sentPriorityScore: 100 });
+    expect(echoed.priorityScore).toBe(30);
+    expect(echoed.priorityEscalation).toBe('auto');
+    expect(echoed.priorityEscalatedNotifiedAt).toBe(notifiedAt);
+
+    const explicit = write({ sentPriorityScore: 55 });
+    expect(explicit.priorityScore).toBe(55);
+    expect(explicit.priorityEscalatedNotifiedAt).toBeNull();
+
+    const sameFloor = write({ sentPriorityScore: 30 });
+    expect(sameFloor.priorityScore).toBe(30);
+    expect(sameFloor.priorityEscalatedNotifiedAt).toBe(notifiedAt);
+  });
+
+  it('clears the flag when the mode flips or the due changes, and not when the same mode is sent', () => {
+    const locked = write({ sentPriorityEscalation: 'locked' });
+    expect(locked.priorityScore).toBe(30);
+    expect(locked.priorityEscalation).toBe('locked');
+    expect(locked.priorityEscalatedNotifiedAt).toBeNull();
+
+    const sameMode = write({ sentPriorityScore: 30, sentPriorityEscalation: 'auto' });
+    expect(sameMode.priorityEscalatedNotifiedAt).toBe(notifiedAt);
+
+    const dueMoved = write({ dueChanged: true });
+    expect(dueMoved.priorityScore).toBe(30);
+    expect(dueMoved.priorityEscalatedNotifiedAt).toBeNull();
+  });
+
+  it('stores the base on create and defaults the mode to auto', () => {
+    expect(
+      resolveCreatePriorityFloor({
+        priorityScore: 70,
+        priorityBaseScore: 30,
+        priorityEscalation: 'locked',
+      }),
+    ).toEqual({ priorityScore: 30, priorityEscalation: 'locked' });
+    expect(resolveCreatePriorityFloor({ priorityScore: null })).toEqual({
+      priorityScore: null,
+      priorityEscalation: 'auto',
+    });
   });
 });

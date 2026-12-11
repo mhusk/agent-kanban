@@ -21,6 +21,7 @@ import {
   compareOrderedColumnCards,
   compareSnoozedCards,
   compareTodoCards,
+  computeEffectivePriority,
   computeRecurrenceDeferUntil,
   extractDueCalendarDate,
   isCardDeferred,
@@ -32,7 +33,9 @@ import {
   resolveActionableFromIso,
   resolveChecklistItemMarks,
   resolveCheckBackAtIso,
+  resolveCreatePriorityFloor,
   resolveDefaultLeadDays,
+  resolvePriorityFloorWrite,
   tokenizeQuery,
   type Activity,
   type Card,
@@ -84,6 +87,7 @@ const TRACKED_CARD_DIFF_FIELDS = [
   'visibleToUserIds',
   'priorityScore',
   'priorityReason',
+  'priorityEscalation',
   'due',
   'dueFirm',
   'dueHasTime',
@@ -288,13 +292,68 @@ export function resolveSortOrder(input: {
   return input.existing;
 }
 
+export interface CardReadClock {
+  now: Date;
+  timeZone: string;
+}
+
+function readClock(clock?: CardReadClock): CardReadClock {
+  return {
+    now: clock?.now ?? new Date(),
+    timeZone: clock?.timeZone ?? getConfig().householdTimezone,
+  };
+}
+
+function storedPriorityFloor(card: Card | PublicCard): number | null {
+  if ('priorityBaseScore' in card) {
+    return card.priorityBaseScore;
+  }
+  return card.priorityScore;
+}
+
+function effectivePriorityForCard(card: Card | PublicCard, clock: CardReadClock) {
+  return computeEffectivePriority({
+    priorityScore: storedPriorityFloor(card),
+    due: card.due,
+    dueFirm: card.dueFirm,
+    dueHasTime: card.dueHasTime,
+    priorityEscalation: card.priorityEscalation,
+    status: card.status,
+    archived: card.archived,
+    now: clock.now,
+    timeZone: clock.timeZone,
+  });
+}
+
+/**
+ * To-Do order on the effective score. The stored card keeps the floor.
+ * Pinned cards stay first. `sortOrder` stays out of this comparison.
+ */
+export function compareTodoCardsByEffectivePriority(
+  now: Date,
+  timeZone: string,
+): (left: Card, right: Card) => number {
+  const clock = { now, timeZone };
+  return (left, right) =>
+    compareTodoCards(
+      { ...left, priorityScore: effectivePriorityForCard(left, clock).priorityScore },
+      { ...right, priorityScore: effectivePriorityForCard(right, clock).priorityScore },
+    );
+}
+
 export function listCardComparator(input: {
   statusFilter: readonly CardStatus[] | undefined;
   sort: 'priority' | 'updated' | undefined;
   allDeferred: boolean;
+  now?: Date;
+  timeZone?: string;
 }): (left: Card, right: Card) => number {
+  const byEffectivePriority = compareTodoCardsByEffectivePriority(
+    input.now ?? new Date(),
+    input.timeZone ?? getConfig().householdTimezone,
+  );
   if (input.sort === 'priority') {
-    return compareTodoCards;
+    return byEffectivePriority;
   }
   if (input.sort === 'updated') {
     return compareUpdatedDesc;
@@ -303,7 +362,7 @@ export function listCardComparator(input: {
   if (onlyStatus !== undefined) {
     switch (onlyStatus) {
       case 'todo':
-        return compareTodoCards;
+        return byEffectivePriority;
       case 'doing':
       case 'blocked':
         return compareOrderedColumnCards;
@@ -366,11 +425,20 @@ function parseStoredActivity(id: string, rawData: Record<string, unknown>): Acti
   return parsed.data;
 }
 
-export function toPublicCard(card: Card, visibleNoteIds: ReadonlySet<string>): PublicCard {
+export function toPublicCard(
+  card: Card,
+  visibleNoteIds: ReadonlySet<string>,
+  clock?: CardReadClock,
+): PublicCard {
   const { searchTokens: _searchTokens, ...publicCard } = card;
+  const effective = effectivePriorityForCard(card, readClock(clock));
   return {
     ...publicCard,
     linkedNoteIds: card.linkedNoteIds.filter((id) => visibleNoteIds.has(id)),
+    priorityScore: effective.priorityScore,
+    priorityBaseScore: effective.priorityBaseScore,
+    priorityEscalation: effective.priorityEscalation,
+    priorityEscalationReason: effective.priorityEscalationReason,
   };
 }
 
@@ -378,6 +446,7 @@ export async function presentPublicCards(
   db: Firestore,
   ownerUserId: string,
   cards: readonly Card[],
+  clock?: CardReadClock,
 ): Promise<PublicCard[]> {
   const visible = await visibleEntityIds(
     db,
@@ -385,27 +454,33 @@ export async function presentPublicCards(
     'notes',
     cards.flatMap((card) => card.linkedNoteIds),
   );
-  return cards.map((card) => toPublicCard(card, visible));
+  const resolved = readClock(clock);
+  return cards.map((card) => toPublicCard(card, visible, resolved));
 }
 
 export async function presentPublicCard(
   db: Firestore,
   ownerUserId: string,
   card: Card,
+  clock?: CardReadClock,
 ): Promise<PublicCard> {
-  const [presented] = await presentPublicCards(db, ownerUserId, [card]);
+  const [presented] = await presentPublicCards(db, ownerUserId, [card], clock);
   if (!presented) {
     throw new AppError(500, 'INVALID_CARD_RECORD', 'Card presentation failed');
   }
   return presented;
 }
 
-export function toCompactCard(card: Card | PublicCard): CompactCard {
+export function toCompactCard(card: Card | PublicCard, clock?: CardReadClock): CompactCard {
+  const effective = effectivePriorityForCard(card, readClock(clock));
   return {
     id: card.id,
     title: card.title,
     status: card.status,
-    priorityScore: card.priorityScore,
+    priorityScore: effective.priorityScore,
+    priorityBaseScore: effective.priorityBaseScore,
+    priorityEscalation: effective.priorityEscalation,
+    priorityEscalationReason: effective.priorityEscalationReason,
     due:
       card.due !== null && !card.dueHasTime
         ? extractDueCalendarDate(card.due, false, 'UTC')
@@ -857,6 +932,11 @@ export async function createCardHandler(
         { dueFirm: input.dueFirm },
       );
       const tz = options.householdTimezone ?? getConfig().householdTimezone;
+      const createdPriority = resolveCreatePriorityFloor({
+        priorityScore: input.priorityScore,
+        priorityBaseScore: input.priorityBaseScore,
+        priorityEscalation: input.priorityEscalation,
+      });
       const actionableFrom = resolveActionableFromIso(input.actionableFrom, tz);
       const checkBackAt = resolveCheckBackAtIso(input.checkBackAt, tz);
       const followUpAt = resolveFollowUpAt({
@@ -885,8 +965,10 @@ export async function createCardHandler(
         assignedUserIds,
         awareUserIds,
         visibleToUserIds,
-        priorityScore: input.priorityScore,
+        priorityScore: createdPriority.priorityScore,
         priorityReason: input.priorityReason,
+        priorityEscalation: createdPriority.priorityEscalation,
+        priorityEscalatedNotifiedAt: null,
         due: normalizedDue.due,
         dueFirm: input.dueFirm,
         dueHasTime: normalizedDue.dueHasTime,
@@ -944,7 +1026,7 @@ export async function createCardHandler(
         body: {
           id: card.id,
           cardUrl: buildCardUrl(card.id, options.publicOrigin),
-          card: toPublicCard(card, new Set(linkPlan.nextNoteIds)),
+          card: toPublicCard(card, new Set(linkPlan.nextNoteIds), { now, timeZone: tz }),
         },
       };
     },
@@ -973,6 +1055,8 @@ export async function listCardsHandler(
   const query = parseWithSchema(ListCardsQuerySchema, rawQuery ?? {}, 'Invalid card list filters');
   const db = deps.db ?? getDb();
   const now = (deps.now ?? (() => new Date()))();
+  const timeZone = deps.householdTimezone ?? getConfig().householdTimezone;
+  const clock: CardReadClock = { now, timeZone };
 
   let statusFilter: CardStatus[] | undefined;
   if (query.status !== undefined) {
@@ -1061,14 +1145,16 @@ export async function listCardsHandler(
       statusFilter,
       sort: query.sort,
       allDeferred: cards.length > 0 && cards.every((card) => isCardDeferred(card, now)),
+      now,
+      timeZone,
     }),
   );
 
   const view = query.view ?? deps.defaultView ?? 'full';
   const compact = view === 'compact';
   const projected = compact
-    ? cards.map(toCompactCard)
-    : await presentPublicCards(db, auth.ownerUserId, cards);
+    ? cards.map((card) => toCompactCard(card, clock))
+    : await presentPublicCards(db, auth.ownerUserId, cards, clock);
   const effectiveLimit = query.limit ?? deps.defaultLimit;
   const shouldPaginate =
     effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
@@ -1266,6 +1352,10 @@ export async function searchCardsHandler(
   }
 
   const db = deps.db ?? getDb();
+  const clock: CardReadClock = {
+    now: (deps.now ?? (() => new Date()))(),
+    timeZone: deps.householdTimezone ?? getConfig().householdTimezone,
+  };
   const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
   const scan = await scanByUpdatedAt(db.collection('cards'), {
     ownerUserId: auth.ownerUserId,
@@ -1279,7 +1369,7 @@ export async function searchCardsHandler(
     .filter((card) => matchesSearchQuery(card.searchTokens, query.q));
   cards.sort(compareUpdatedDesc);
 
-  const projected = await presentPublicCards(db, auth.ownerUserId, cards);
+  const projected = await presentPublicCards(db, auth.ownerUserId, cards, clock);
   // REST omits a page budget and still receives every match when the scan fits.
   // MCP passes defaultLimit and maxPageBytes; those apply even then, or one
   // broad search returns every full card and exceeds the tool response cap.
@@ -1490,6 +1580,26 @@ export async function updateCardHandler(
         : existing.links;
 
     const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+    const priorityWrite = resolvePriorityFloorWrite({
+      storedFloor: existing.priorityScore,
+      storedMode: existing.priorityEscalation,
+      storedNotifiedAt: existing.priorityEscalatedNotifiedAt,
+      ...(input.priorityScore !== undefined ? { sentPriorityScore: input.priorityScore } : {}),
+      ...(input.priorityBaseScore !== undefined
+        ? { sentPriorityBaseScore: input.priorityBaseScore }
+        : {}),
+      ...(input.priorityEscalation !== undefined
+        ? { sentPriorityEscalation: input.priorityEscalation }
+        : {}),
+      due: existing.due,
+      dueFirm: existing.dueFirm,
+      dueHasTime: existing.dueHasTime,
+      status: existing.status,
+      archived: existing.archived,
+      now: getNow(),
+      timeZone: tz,
+      dueChanged,
+    });
     const actionableFrom =
       input.actionableFrom !== undefined
         ? resolveActionableFromIso(input.actionableFrom, tz)
@@ -1535,10 +1645,11 @@ export async function updateCardHandler(
       assignedUserIds,
       awareUserIds,
       visibleToUserIds,
-      priorityScore:
-        input.priorityScore !== undefined ? input.priorityScore : existing.priorityScore,
+      priorityScore: priorityWrite.priorityScore,
       priorityReason:
         input.priorityReason !== undefined ? input.priorityReason : existing.priorityReason,
+      priorityEscalation: priorityWrite.priorityEscalation,
+      priorityEscalatedNotifiedAt: priorityWrite.priorityEscalatedNotifiedAt,
       due,
       dueFirm: input.dueFirm !== undefined ? input.dueFirm : existing.dueFirm,
       dueHasTime: normalizedDue.dueHasTime,
@@ -1922,6 +2033,8 @@ export async function completeCardHandler(
       checklists: resetChecklists,
       priorityScore: null,
       priorityReason: null,
+      priorityEscalation: 'auto',
+      priorityEscalatedNotifiedAt: null,
       pinned: false,
       sortOrder: null,
       deferUntil,
@@ -1939,6 +2052,7 @@ export async function completeCardHandler(
       'due',
       'priorityScore',
       'priorityReason',
+      'priorityEscalation',
       'checklists',
       'pinned',
       'sortOrder',
@@ -2302,12 +2416,13 @@ export async function listRecurringCardsHandler(
       (card) => card.linkedNoteIds,
     ),
   );
+  const clock: CardReadClock = { now, timeZone: tz };
   const recurring: RecurringScheduleEntry[] = recurringRaw.map((entry) => ({
     ...entry,
-    card: toPublicCard(entry.card, visibleNoteIds),
+    card: toPublicCard(entry.card, visibleNoteIds, clock),
   }));
-  const deferredCards = deferredRaw.map((card) => toPublicCard(card, visibleNoteIds));
-  const followUpCards = followUpRaw.map((card) => toPublicCard(card, visibleNoteIds));
+  const deferredCards = deferredRaw.map((card) => toPublicCard(card, visibleNoteIds, clock));
+  const followUpCards = followUpRaw.map((card) => toPublicCard(card, visibleNoteIds, clock));
 
   recurring.sort((a, b) => {
     const diff = earliestScheduleInstantMs(a) - earliestScheduleInstantMs(b);
@@ -2369,11 +2484,17 @@ export async function rescoreCardHandler(
       ...existing,
       priorityScore: null,
       priorityReason: null,
+      priorityEscalation: 'auto',
+      priorityEscalatedNotifiedAt: null,
       lastTouchedAt: nowIso,
       updatedAt: nowIso,
     });
 
-    const diff = computeFieldDiff(existing, nextCard, ['priorityScore', 'priorityReason']);
+    const diff = computeFieldDiff(existing, nextCard, [
+      'priorityScore',
+      'priorityReason',
+      'priorityEscalation',
+    ]);
     const activity = buildActivityEntry({
       cardId: nextCard.id,
       visibleToUserIds: nextCard.visibleToUserIds,
