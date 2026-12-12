@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   computeNextDueDate,
   computeRecurrenceDeferUntil,
-  type Card,
+  type PublicCard as Card,
   type Recurrence,
 } from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
@@ -552,6 +552,17 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     expect(untouchedAfter.data.card.updatedAt).toBe(untouched.data.card.updatedAt);
     expect(untouchedAfter.data.card.status).toBe('todo');
 
+    await db.collection('cards').doc(recurringId).update({
+      priorityEscalation: 'locked',
+      priorityEscalatedNotifiedAt: '2026-06-01T12:00:00.000Z',
+    });
+    await db.collection('cards').doc(oneOffId).update({
+      priorityScore: 22,
+      priorityReason: 'Keep this floor',
+      priorityEscalation: 'locked',
+      priorityEscalatedNotifiedAt: '2026-06-01T12:00:00.000Z',
+    });
+
     const idempotencyKey = 'm7-bulk-complete-mixed';
     const completed = await apiRequest<{
       cards: Card[];
@@ -574,6 +585,10 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     const doneCard = completed.data.cards.find((card) => card.id === oneOffId);
     const resetCard = completed.data.cards.find((card) => card.id === recurringId);
     expect(doneCard?.status).toBe('done');
+    expect(doneCard?.priorityScore).toBe(22);
+    expect(doneCard?.priorityBaseScore).toBe(22);
+    expect(doneCard?.priorityEscalation).toBe('locked');
+    expect(doneCard?.priorityEscalatedNotifiedAt).toBe('2026-06-01T12:00:00.000Z');
     expect(doneCard?.pinned).toBe(false);
     expect(doneCard?.deferUntil).toBeNull();
     expect(doneCard?.lastCompletedAt).toBe(doneCard?.updatedAt);
@@ -581,7 +596,10 @@ describe('Hardened bulk updates, visibility-grouped events & recurring-safe comp
     expect(resetCard?.status).toBe('todo');
     expect(resetCard?.pinned).toBe(false);
     expect(resetCard?.priorityScore).toBeNull();
+    expect(resetCard?.priorityBaseScore).toBeNull();
     expect(resetCard?.priorityReason).toBeNull();
+    expect(resetCard?.priorityEscalation).toBe('auto');
+    expect(resetCard?.priorityEscalatedNotifiedAt).toBeNull();
     expect(resetCard?.lastCompletedAt).toBe(resetCard?.updatedAt);
     expect(resetCard?.checklists[0]?.items[0]?.checked).toBe(false);
     const completedAt = resetCard?.lastCompletedAt;

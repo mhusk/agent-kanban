@@ -317,3 +317,112 @@ export function computeEffectivePriority(input: ComputeEffectivePriorityInput): 
       appliedBonus > 0 ? formatReason(input.dueFirm, daysUntil, appliedBonus, capped) : null,
   };
 }
+
+export interface CreatePriorityFloorInput {
+  /** Parsed create body. The schema default is `null` when the client omits it. */
+  priorityScore: number | null;
+  /** Wins over `priorityScore` when the client sends it, including `null`. */
+  priorityBaseScore?: number | null;
+  priorityEscalation?: PriorityEscalationMode;
+}
+
+export interface StoredPriorityFloor {
+  priorityScore: number | null;
+  priorityEscalation: PriorityEscalationMode;
+}
+
+/**
+ * Floor stored on create. There is no previous score to echo.
+ * `priorityBaseScore` wins when both fields are present.
+ */
+export function resolveCreatePriorityFloor(input: CreatePriorityFloorInput): StoredPriorityFloor {
+  return {
+    priorityScore:
+      input.priorityBaseScore !== undefined ? input.priorityBaseScore : input.priorityScore,
+    priorityEscalation: resolveMode(input.priorityEscalation),
+  };
+}
+
+export interface PriorityFloorWriteInput {
+  storedFloor: number | null;
+  /** Omitted on a document that has not stored a mode yet. Reads as `auto`. */
+  storedMode?: PriorityEscalationMode;
+  storedNotifiedAt: string | null;
+  /** Omitted when the client did not send `priorityScore`. */
+  sentPriorityScore?: number | null;
+  /**
+   * Omitted when the client did not send `priorityBaseScore`.
+   * When present, including `null`, this is the floor and `sentPriorityScore` is ignored.
+   */
+  sentPriorityBaseScore?: number | null;
+  sentPriorityEscalation?: PriorityEscalationMode;
+  /** Card state the client read. Echo detection uses this, not the post-write due. */
+  due: string | null;
+  dueFirm: boolean;
+  dueHasTime: boolean;
+  status?: CardStatus;
+  archived?: boolean;
+  now: Date | string;
+  timeZone: string;
+  /** True when `due` or `dueHasTime` changes. A `dueFirm` flip alone does not. */
+  dueChanged: boolean;
+}
+
+export interface PriorityFloorWrite extends StoredPriorityFloor {
+  priorityEscalatedNotifiedAt: string | null;
+}
+
+/**
+ * True when `sentPriorityScore` is the effective score from a read of the stored
+ * card and is not the stored floor. Writing that number back must not raise the floor.
+ */
+function isEchoedEffectiveScore(input: PriorityFloorWriteInput): boolean {
+  if (input.sentPriorityScore === undefined || input.sentPriorityScore === input.storedFloor) {
+    return false;
+  }
+  const effective = computeEffectivePriority({
+    priorityScore: input.storedFloor,
+    due: input.due,
+    dueFirm: input.dueFirm,
+    dueHasTime: input.dueHasTime,
+    priorityEscalation: input.storedMode,
+    status: input.status,
+    archived: input.archived,
+    now: input.now,
+    timeZone: input.timeZone,
+  });
+  return input.sentPriorityScore === effective.priorityScore;
+}
+
+/**
+ * Floor stored on update.
+ *
+ * `priorityBaseScore` wins when it is sent, so a client holding a read model can
+ * set the floor without touching the effective score. A `priorityScore` that
+ * equals the current effective score and differs from the stored floor is an
+ * echo: the floor stays, and the write still succeeds. Any other `priorityScore`
+ * is a new floor. The same floor, the same mode, and an unchanged due leave
+ * `priorityEscalatedNotifiedAt` in place. A different floor, a mode flip, or a
+ * due change clears it.
+ */
+export function resolvePriorityFloorWrite(input: PriorityFloorWriteInput): PriorityFloorWrite {
+  const storedMode = resolveMode(input.storedMode);
+  const nextMode = input.sentPriorityEscalation ?? storedMode;
+
+  let nextFloor = input.storedFloor;
+  if (input.sentPriorityBaseScore !== undefined) {
+    nextFloor = input.sentPriorityBaseScore;
+  } else if (input.sentPriorityScore !== undefined && !isEchoedEffectiveScore(input)) {
+    nextFloor = input.sentPriorityScore;
+  }
+
+  const floorChanged = nextFloor !== input.storedFloor;
+  const modeChanged = nextMode !== storedMode;
+  const clearFlag = floorChanged || modeChanged || input.dueChanged;
+
+  return {
+    priorityScore: nextFloor,
+    priorityEscalation: nextMode,
+    priorityEscalatedNotifiedAt: clearFlag ? null : input.storedNotifiedAt,
+  };
+}

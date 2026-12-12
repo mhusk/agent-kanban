@@ -300,7 +300,7 @@ export function createMcpServer(
     'list_cards',
     {
       description:
-        'List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows (`compact: true`) and paged responses (`returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`); pass `cursor` for next page or call `get_card` for full card detail. Skip a card for focus when actionableFrom is in the future.',
+        'List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows (`compact: true`) and paged responses (`returned`, `limit`, `hasMore`, `nextCursor`, `totalCount`); pass `cursor` for next page or call `get_card` for full card detail. Skip a card for focus when actionableFrom is in the future. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor. To-Do order uses the effective score after pins.',
       inputSchema: {
         status: z.string().optional(),
         tag: z.string().optional(),
@@ -332,7 +332,7 @@ export function createMcpServer(
     'list_recurring_cards',
     {
       description:
-        'List visible non-archived recurring cards with projected occurrences, cadence, and effective lead days, plus currently deferred non-recurring cards. Also returns followUpCards: visible blocked cards with followUpAt set, including cards that are also recurring or snoozed.',
+        'List visible non-archived recurring cards with projected occurrences, cadence, and effective lead days, plus currently deferred non-recurring cards. Also returns followUpCards: visible blocked cards with followUpAt set, including cards that are also recurring or snoozed. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor.',
       inputSchema: {
         horizonDays: z.number().int().min(1).max(366).optional(),
       },
@@ -350,7 +350,7 @@ export function createMcpServer(
     'get_card',
     {
       description:
-        'Fetch a single visible card with full fields (description, checklists, links) by `cardId` (or alias `id`).',
+        'Fetch a single visible card with full fields (description, checklists, links) by `cardId` (or alias `id`). `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor.',
       inputSchema: {
         cardId: EntityIdSchema.optional(),
         id: EntityIdSchema.optional(),
@@ -394,7 +394,7 @@ export function createMcpServer(
     'search_cards',
     {
       description:
-        'Full-text token search across card titles, descriptions, and checklist items (accepts `q` or `query`). Returns matches newest-update first, paged to the response budget (`returned`, `hasMore`, `nextCursor`). Pass `nextCursor` as `cursor` for the next matches. A hit with `textTrimmed: true` shortened long text; call `get_card` for the full card.',
+        'Full-text token search across card titles, descriptions, and checklist items (accepts `q` or `query`). Returns matches newest-update first, paged to the response budget (`returned`, `hasMore`, `nextCursor`). Pass `nextCursor` as `cursor` for the next matches. A hit with `textTrimmed: true` shortened long text; call `get_card` for the full card. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor.',
       inputSchema: {
         q: z.string().trim().min(1).optional(),
         query: z.string().trim().min(1).optional(),
@@ -416,7 +416,7 @@ export function createMcpServer(
     'get_workspace_snapshot',
     {
       description:
-        'Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows (`compact: true`) with `returned`, `limit`, `hasMore`, `nextCursor`, and `totalOpenCount`; pass `cursor` to page remaining open cards or call `get_card` for full card detail. Skip a card for focus when actionableFrom is in the future.',
+        'Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows (`compact: true`) with `returned`, `limit`, `hasMore`, `nextCursor`, and `totalOpenCount`; pass `cursor` to page remaining open cards or call `get_card` for full card detail. Skip a card for focus when actionableFrom is in the future. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor. To-Do order uses the effective score after pins. Deferred cards stay in defer order.',
       inputSchema: {
         view: z.enum(['compact', 'full']).optional(),
         limit: z.number().int().min(1).max(200).optional(),
@@ -496,7 +496,7 @@ export function createMcpServer(
     'smart_query_cards',
     {
       description:
-        'Run a smart query (`overdue_or_due_within_days`, `stale_in_todo_days`, or `upcoming_recurring`) on visible cards.',
+        'Run a smart query (`overdue_or_due_within_days`, `stale_in_todo_days`, or `upcoming_recurring`) on visible cards. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalation: "locked"` keeps the score at the floor.',
       inputSchema: {
         query: SmartQueryTypeSchema,
         days: z.number().int().min(0).max(3650).optional(),
@@ -534,7 +534,7 @@ export function createMcpServer(
     'create_card',
     {
       description:
-        'Create a new card. `assignedUserIds`/`awareUserIds` accept canonical user IDs, handles, or `@handles` (see `list_users`). `due` accepts plain `YYYY-MM-DD` (recommended for date-only dues) or ISO datetime; `waitingOn` accepts a string, `{ person, reason? }`, or `null`; `checkBackAt` and `actionableFrom` accept `YYYY-MM-DD` (resolves to 09:00 local time) or ISO datetime. Null `actionableFrom` means the card is actionable now. Consider setting `priorityScore` (0-100) and `priorityReason` directly when creating as an agent, since agent writes do not trigger the human auto-score webhook. When importing a Trello item, first check `search_cards` and `get_card_by_trello`; duplicate `trelloShortLink` creates fail with `DUPLICATE_TRELLO_CARD` (`details.existingCardId` & `details.cardUrl`; HTTP 409 on REST).',
+        'Create a new card. `assignedUserIds`/`awareUserIds` accept canonical user IDs, handles, or `@handles` (see `list_users`). `due` accepts plain `YYYY-MM-DD` (recommended for date-only dues) or ISO datetime; `waitingOn` accepts a string, `{ person, reason? }`, or `null`; `checkBackAt` and `actionableFrom` accept `YYYY-MM-DD` (resolves to 09:00 local time) or ISO datetime. Null `actionableFrom` means the card is actionable now. `priorityScore` sets the stored floor (0-100 or null). Reads add a time bonus on top and return that effective score as `priorityScore`, with the floor in `priorityBaseScore`. Optional `priorityBaseScore` sets the floor and wins when both are sent. Sending the returned `priorityScore` back, without `priorityBaseScore`, does not raise the floor when it matches the effective score. `priorityEscalation: "locked"` keeps the score at the floor; `"auto"` lets it climb. Consider setting the floor and `priorityReason` directly when creating as an agent, since agent writes do not trigger the human auto-score webhook. When importing a Trello item, first check `search_cards` and `get_card_by_trello`; duplicate `trelloShortLink` creates fail with `DUPLICATE_TRELLO_CARD` (`details.existingCardId` & `details.cardUrl`; HTTP 409 on REST).',
       inputSchema: {
         title: z.string().trim().min(1).max(300),
         description: z.string().max(20000).optional(),
@@ -542,7 +542,24 @@ export function createMcpServer(
         tags: NormalizedTagsSchema.optional(),
         assignedUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
         awareUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
-        priorityScore: z.number().min(0).max(100).nullable().optional(),
+        priorityScore: z
+          .number()
+          .min(0)
+          .max(100)
+          .nullable()
+          .optional()
+          .describe('Stored floor, 0-100 or null. Reads add a time bonus on top.'),
+        priorityBaseScore: z
+          .number()
+          .min(0)
+          .max(100)
+          .nullable()
+          .optional()
+          .describe('Sets the stored floor and wins over priorityScore.'),
+        priorityEscalation: z
+          .enum(['auto', 'locked'])
+          .optional()
+          .describe("'auto' climbs as the due date nears. 'locked' stays at the floor."),
         priorityReason: z.string().trim().min(1).max(500).nullable().optional(),
         due: cardDueSchema().nullable().optional(),
         dueFirm: z.boolean().optional(),
@@ -586,7 +603,7 @@ export function createMcpServer(
     'update_card',
     {
       description:
-        'Update card fields (including `links`, `linkedNoteIds`, `waitingOn` string/`{ person, reason? }`/`null`, `checkBackAt`, `actionableFrom`, and user ID/handle/`@handle` assignments) with optional `ifUpdatedAt` precondition. Unknown fields are strictly rejected (`-32602` on MCP / HTTP 400 `VALIDATION_ERROR` on REST).',
+        'Update card fields (including `links`, `linkedNoteIds`, `waitingOn` string/`{ person, reason? }`/`null`, `checkBackAt`, `actionableFrom`, and user ID/handle/`@handle` assignments) with optional `ifUpdatedAt` precondition. Unknown fields are strictly rejected (`-32602` on MCP / HTTP 400 `VALIDATION_ERROR` on REST). `priorityScore` sets the stored floor. Reads add a time bonus on top and return that effective score as `priorityScore`, with the floor in `priorityBaseScore`. Optional `priorityBaseScore` sets the floor and wins when both are sent. Sending the returned `priorityScore` back, without `priorityBaseScore`, does not raise the floor when it matches the effective score. `priorityEscalation: "locked"` keeps the score at the floor; `"auto"` lets it climb.',
       inputSchema: z
         .object({
           cardId: EntityIdSchema,
@@ -596,7 +613,24 @@ export function createMcpServer(
           tags: NormalizedTagsSchema.optional(),
           assignedUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
           awareUserIds: z.array(EntityIdSchema).describe('User IDs or @handles').optional(),
-          priorityScore: z.number().min(0).max(100).nullable().optional(),
+          priorityScore: z
+            .number()
+            .min(0)
+            .max(100)
+            .nullable()
+            .optional()
+            .describe('Stored floor, 0-100 or null. Reads add a time bonus on top.'),
+          priorityBaseScore: z
+            .number()
+            .min(0)
+            .max(100)
+            .nullable()
+            .optional()
+            .describe('Sets the stored floor and wins over priorityScore.'),
+          priorityEscalation: z
+            .enum(['auto', 'locked'])
+            .optional()
+            .describe("'auto' climbs as the due date nears. 'locked' stays at the floor."),
           priorityReason: z.string().trim().min(1).max(500).nullable().optional(),
           due: cardDueSchema().nullable().optional(),
           dueFirm: z.boolean().optional(),
@@ -674,7 +708,7 @@ export function createMcpServer(
     'request_card_rescore',
     {
       description:
-        'Clear priorityScore and priorityReason and log a rescore request. Human callers emit card.rescore_requested; agent callers do not.',
+        'Clear the stored priority floor, priorityReason, the lock (priorityEscalation), and priorityEscalatedNotifiedAt, and log a rescore request. Human callers emit card.rescore_requested; agent callers do not.',
       inputSchema: {
         cardId: EntityIdSchema,
         ifUpdatedAt: IsoDateTimeSchema.optional(),
@@ -708,7 +742,7 @@ export function createMcpServer(
     'bulk_update_priorities',
     {
       description:
-        'Atomically update priorityScore and priorityReason across multiple visible cards.',
+        'Atomically update the stored priority floor and priorityReason across multiple visible cards. `priorityScore` is the floor. Reads add a time bonus on top. Optional `priorityBaseScore` sets the floor and wins when both are sent. Sending the effective `priorityScore` back does not raise the floor. Optional `priorityEscalation` is `auto` or `locked` (`locked` keeps the score at the floor).',
       inputSchema: {
         updates: z.array(BulkPriorityUpdateItemSchema).min(1).max(200),
         idempotencyKey: z.string().optional(),

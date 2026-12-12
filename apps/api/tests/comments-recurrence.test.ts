@@ -5,7 +5,7 @@ import {
   computeNextDueDate,
   type Activity,
   type AgentConnection,
-  type Card,
+  type PublicCard as Card,
   type Comment,
   type Event,
 } from '@agent-kanban/shared';
@@ -248,6 +248,8 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
     await db.collection('cards').doc(cardId).update({
       dueSoonNotifiedAt: '2026-05-01T12:00:00.000Z',
       overdueNotifiedAt: '2026-05-02T12:00:00.000Z',
+      priorityEscalation: 'locked',
+      priorityEscalatedNotifiedAt: '2026-05-01T12:00:00.000Z',
     });
 
     // Complete the recurring card
@@ -269,7 +271,10 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
     expect(resetCard.id).toBe(cardId);
     expect(resetCard.status).toBe('todo');
     expect(resetCard.priorityScore).toBeNull();
+    expect(resetCard.priorityBaseScore).toBeNull();
     expect(resetCard.priorityReason).toBeNull();
+    expect(resetCard.priorityEscalation).toBe('auto');
+    expect(resetCard.priorityEscalatedNotifiedAt).toBeNull();
     expect(resetCard.dueSoonNotifiedAt).toBeNull();
     expect(resetCard.overdueNotifiedAt).toBeNull();
     expect(resetCard.links).toHaveLength(1);

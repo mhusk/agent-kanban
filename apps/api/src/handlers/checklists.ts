@@ -49,6 +49,7 @@ function nextCardFromChecklists(existing: Card, nextChecklists: Checklist[], now
     dueHasTime: rolled.dueHasTime,
     dueSoonNotifiedAt: dueChanged ? null : existing.dueSoonNotifiedAt,
     overdueNotifiedAt: dueChanged ? null : existing.overdueNotifiedAt,
+    priorityEscalatedNotifiedAt: dueChanged ? null : existing.priorityEscalatedNotifiedAt,
     lastTouchedAt: nowIso,
     updatedAt: nowIso,
     searchTokens: buildSearchTokens({

@@ -202,9 +202,54 @@ describe('Card handler & service unit tests', () => {
   });
 
   it('picks the column comparator for an unscoped list query', () => {
+    const now = new Date('2026-12-11T15:00:00.000Z');
+    const timeZone = 'UTC';
+    const compareTodo = listCardComparator({
+      statusFilter: ['todo'],
+      sort: undefined,
+      allDeferred: false,
+      now,
+      timeZone,
+    });
+    const pinned = makeCard({
+      id: 'pinned-low',
+      pinned: true,
+      sortOrder: 1,
+      priorityScore: 1,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    });
+    const near = makeCard({
+      id: 'near-firm',
+      sortOrder: 5000,
+      priorityScore: 20,
+      due: '2026-12-12',
+      dueFirm: true,
+      dueHasTime: false,
+      createdAt: '2026-05-02T00:00:00.000Z',
+      updatedAt: '2026-05-02T00:00:00.000Z',
+    });
+    const highFloor = makeCard({
+      id: 'high-floor',
+      sortOrder: 1,
+      priorityScore: 40,
+      createdAt: '2026-05-03T00:00:00.000Z',
+      updatedAt: '2026-05-03T00:00:00.000Z',
+    });
+    expect([highFloor, near, pinned].sort(compareTodo).map((card) => card.id)).toEqual([
+      'pinned-low',
+      'near-firm',
+      'high-floor',
+    ]);
     expect(
-      listCardComparator({ statusFilter: ['todo'], sort: undefined, allDeferred: false }),
-    ).toBe(compareTodoCards);
+      listCardComparator({
+        statusFilter: undefined,
+        sort: 'priority',
+        allDeferred: true,
+        now,
+        timeZone,
+      })(near, highFloor),
+    ).toBeLessThan(0);
     expect(
       listCardComparator({ statusFilter: ['doing'], sort: undefined, allDeferred: false }),
     ).toBe(compareOrderedColumnCards);
@@ -214,9 +259,6 @@ describe('Card handler & service unit tests', () => {
     expect(
       listCardComparator({ statusFilter: ['done'], sort: undefined, allDeferred: false }),
     ).toBe(compareUpdatedDesc);
-    expect(
-      listCardComparator({ statusFilter: undefined, sort: 'priority', allDeferred: true }),
-    ).toBe(compareTodoCards);
     expect(
       listCardComparator({ statusFilter: undefined, sort: undefined, allDeferred: true }),
     ).toBe(compareSnoozedCards);
@@ -373,7 +415,7 @@ describe('Card handler & service unit tests', () => {
         description: 'z'.repeat(300),
       }),
     );
-    const compact = cards.map(toCompactCard);
+    const compact = cards.map((card) => toCompactCard(card));
     expect('description' in compact[0]!).toBe(false);
     expect('searchTokens' in compact[0]!).toBe(false);
     expect(compact[0]).toMatchObject({
@@ -406,7 +448,12 @@ describe('Card handler & service unit tests', () => {
     const stored = makeCard({ id: 'card-legacy' });
     const raw = { ...stored } as Record<string, unknown>;
     delete raw.actionableFrom;
-    expect(parseStoredCard('card-legacy', raw).actionableFrom).toBeNull();
+    delete raw.priorityEscalation;
+    delete raw.priorityEscalatedNotifiedAt;
+    const legacy = parseStoredCard('card-legacy', raw);
+    expect(legacy.actionableFrom).toBeNull();
+    expect(legacy.priorityEscalation).toBe('auto');
+    expect(legacy.priorityEscalatedNotifiedAt).toBeNull();
 
     const waiting = makeCard({
       id: 'card-waiting',
@@ -414,5 +461,64 @@ describe('Card handler & service unit tests', () => {
     });
     expect(toCompactCard(waiting).actionableFrom).toBe('2026-12-15T14:00:00.000Z');
     expect(toPublicCard(waiting, new Set()).actionableFrom).toBe('2026-12-15T14:00:00.000Z');
+  });
+
+  it('projects a climbed score, an overdue climb, and a locked floor', () => {
+    const clock = { now: new Date('2026-12-11T15:00:00.000Z'), timeZone: 'UTC' };
+    const firm = makeCard({
+      id: 'card-firm',
+      priorityScore: 30,
+      due: '2026-12-12',
+      dueFirm: true,
+      dueHasTime: false,
+    });
+    const projected = toPublicCard(firm, new Set(), clock);
+    expect(firm.priorityScore).toBe(30);
+    expect(projected.priorityScore).toBe(100);
+    expect(projected.priorityBaseScore).toBe(30);
+    expect(projected.priorityEscalationReason).toBe('Firm due tomorrow (+70)');
+    expect(toCompactCard(firm, clock)).toMatchObject({
+      priorityScore: 100,
+      priorityBaseScore: 30,
+      priorityEscalation: 'auto',
+      priorityEscalationReason: 'Firm due tomorrow (+70)',
+    });
+
+    const oneDay = makeCard({
+      id: 'card-soft-1',
+      priorityScore: 30,
+      due: '2026-12-10',
+      dueFirm: false,
+      dueHasTime: false,
+    });
+    const threeDays = makeCard({
+      id: 'card-soft-3',
+      priorityScore: 30,
+      due: '2026-12-08',
+      dueFirm: false,
+      dueHasTime: false,
+    });
+    expect(toPublicCard(oneDay, new Set(), clock).priorityScore).toBe(70);
+    expect(toPublicCard(oneDay, new Set(), clock).priorityEscalationReason).toBe(
+      'Soft overdue by 1 day (+40)',
+    );
+    expect(toPublicCard(threeDays, new Set(), clock).priorityScore).toBe(80);
+    expect(toPublicCard(threeDays, new Set(), clock).priorityEscalationReason).toBe(
+      'Soft overdue by 3 days (+50)',
+    );
+
+    const locked = makeCard({
+      id: 'card-locked',
+      priorityScore: 30,
+      priorityEscalation: 'locked',
+      due: '2026-12-12',
+      dueFirm: true,
+      dueHasTime: false,
+    });
+    const lockedPub = toPublicCard(locked, new Set(), clock);
+    expect(lockedPub.priorityScore).toBe(30);
+    expect(lockedPub.priorityBaseScore).toBe(30);
+    expect(lockedPub.priorityEscalation).toBe('locked');
+    expect(lockedPub.priorityEscalationReason).toBeNull();
   });
 });

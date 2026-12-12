@@ -3,7 +3,7 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type {
   Activity,
-  Card,
+  PublicCard as Card,
   Checklist,
   ChecklistItem,
   LinkAttachment,
@@ -907,5 +907,43 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
       { method: 'PATCH', token: samToken, body: { declined: true } },
     );
     expect(samPatch.status).toBe(404);
+  });
+
+  it('clears priorityEscalatedNotifiedAt when a checklist sets the card due', async () => {
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Checklist due clears the escalation flag',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        priorityScore: 30,
+      },
+    });
+    expect(created.status).toBe(201);
+    const notifiedAt = '2026-06-01T12:00:00.000Z';
+    await db.collection('cards').doc(created.data.card.id).update({
+      priorityEscalatedNotifiedAt: notifiedAt,
+    });
+
+    const checklist = await apiRequest<{ card: Card }>(
+      `/api/cards/${created.data.card.id}/checklists`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: {
+          title: 'Call',
+          items: [{ text: 'Book the slot', due: '2026-12-20' }],
+        },
+      },
+    );
+    expect(checklist.status).toBe(201);
+    expect(checklist.data.card.due).toBe('2026-12-20');
+    expect(checklist.data.card.priorityBaseScore).toBe(30);
+    expect(checklist.data.card.priorityEscalatedNotifiedAt).toBeNull();
+    expect(
+      (await db.collection('cards').doc(created.data.card.id).get()).data()
+        ?.priorityEscalatedNotifiedAt,
+    ).toBeNull();
   });
 });

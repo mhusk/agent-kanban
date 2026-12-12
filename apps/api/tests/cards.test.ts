@@ -1,7 +1,12 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CardSchema, type Activity, type Card } from '@agent-kanban/shared';
+import {
+  CardSchema,
+  computeEffectivePriority,
+  type Activity,
+  type PublicCard as Card,
+} from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -200,36 +205,42 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
       {
         title: 'Sort unscored due later',
         priorityScore: null,
+        priorityEscalation: 'locked',
         due: '2026-08-10T23:59:59.000Z',
         tags: ['sort-check'],
       },
       {
         title: 'Sort score 80 due later',
         priorityScore: 80,
+        priorityEscalation: 'locked',
         due: '2026-08-05T23:59:59.000Z',
         tags: ['sort-check'],
       },
       {
         title: 'Sort score 95 no due',
         priorityScore: 95,
+        priorityEscalation: 'locked',
         due: null,
         tags: ['sort-check'],
       },
       {
         title: 'Sort score 80 due earlier',
         priorityScore: 80,
+        priorityEscalation: 'locked',
         due: '2026-08-02T23:59:59.000Z',
         tags: ['sort-check'],
       },
       {
         title: 'Sort unscored no due',
         priorityScore: null,
+        priorityEscalation: 'locked',
         due: null,
         tags: ['sort-check'],
       },
       {
         title: 'Sort unscored due earlier',
         priorityScore: null,
+        priorityEscalation: 'locked',
         due: '2026-08-03T23:59:59.000Z',
         tags: ['sort-check'],
       },
@@ -909,5 +920,243 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
     expect(archived.status).toBe(200);
     expect(archived.data.card.archived).toBe(true);
     expect(archived.data.card.followUpAt).toBeNull();
+  });
+
+  it('climbs priority as the due date approaches, keeps climbing while overdue, and does not ratchet an echoed score', async () => {
+    function utcDateOnly(daysFromToday: number): string {
+      const now = new Date();
+      return new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + daysFromToday),
+      )
+        .toISOString()
+        .slice(0, 10);
+    }
+
+    const near = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Firm ramp near due',
+        priorityScore: 30,
+        priorityReason: 'Financial, not soon',
+        due: utcDateOnly(21),
+        dueFirm: true,
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(near.status).toBe(201);
+    expect(near.data.card.priorityScore).toBe(60);
+    expect(near.data.card.priorityBaseScore).toBe(30);
+    expect(near.data.card.priorityEscalation).toBe('auto');
+    expect(near.data.card.priorityEscalationReason).toBe('Firm due in 21 days (+30)');
+
+    const storedNear = await db.collection('cards').doc(near.data.card.id).get();
+    expect(storedNear.data()?.priorityScore).toBe(30);
+    expect(storedNear.data()?.priorityBaseScore).toBeUndefined();
+
+    const far = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Firm ramp far due',
+        priorityScore: 30,
+        due: utcDateOnly(86),
+        dueFirm: true,
+      },
+    });
+    expect(far.status).toBe(201);
+    expect(far.data.card.priorityScore).toBe(30);
+    expect(far.data.card.priorityBaseScore).toBe(30);
+    expect(far.data.card.priorityEscalationReason).toBeNull();
+
+    const higherFloor = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Higher floor with no due',
+        priorityScore: 40,
+        sortOrder: 1,
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(higherFloor.status).toBe(201);
+
+    const pinned = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Pinned low floor',
+        priorityScore: 1,
+        pinned: true,
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(pinned.status).toBe(201);
+
+    const listed = await apiRequest<{ cards: Card[] }>('/api/cards?status=todo', {
+      token: alexToken,
+    });
+    const titles = listed.data.cards.map((card) => card.title);
+    expect(titles.indexOf('Pinned low floor')).toBeLessThan(titles.indexOf('Firm ramp near due'));
+    expect(titles.indexOf('Firm ramp near due')).toBeLessThan(
+      titles.indexOf('Higher floor with no due'),
+    );
+    expect(titles.indexOf('Higher floor with no due')).toBeLessThan(
+      titles.indexOf('Firm ramp far due'),
+    );
+
+    const search = await apiRequest<{ cards: Card[] }>(
+      '/api/cards/search?q=Firm%20ramp%20near%20due',
+      { token: alexToken },
+    );
+    const searchHit = search.data.cards.find((card) => card.id === near.data.card.id);
+    expect(searchHit?.priorityScore).toBe(60);
+    expect(searchHit?.priorityBaseScore).toBe(30);
+    expect(searchHit?.priorityEscalationReason).toBe('Firm due in 21 days (+30)');
+
+    const snapshot = await apiRequest<{ cards: Card[]; timezone: string }>(
+      '/api/workspace/snapshot?view=full',
+      { token: alexToken },
+    );
+    expect(snapshot.data.timezone).toBe('UTC');
+    const snapHit = snapshot.data.cards.find((card) => card.id === near.data.card.id);
+    expect(snapHit?.priorityScore).toBe(60);
+    expect(snapHit?.priorityBaseScore).toBe(30);
+
+    const tomorrow = await apiRequest<{ card: Card }>(`/api/cards/${near.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { due: utcDateOnly(1) },
+    });
+    expect(tomorrow.status).toBe(200);
+    expect(tomorrow.data.card.priorityBaseScore).toBe(30);
+    expect(tomorrow.data.card.priorityScore).toBe(100);
+    expect(tomorrow.data.card.priorityEscalationReason).toBe('Firm due tomorrow (+70)');
+
+    const echoed = await apiRequest<{ card: Card }>(`/api/cards/${near.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { priorityScore: tomorrow.data.card.priorityScore, title: 'Firm ramp near due' },
+    });
+    expect(echoed.status).toBe(200);
+    expect(echoed.data.card.priorityBaseScore).toBe(30);
+    expect(echoed.data.card.priorityScore).toBe(100);
+    expect((await db.collection('cards').doc(near.data.card.id).get()).data()?.priorityScore).toBe(
+      30,
+    );
+
+    const baseWins = await apiRequest<{ card: Card }>(`/api/cards/${near.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { priorityScore: 100, priorityBaseScore: 45 },
+    });
+    expect(baseWins.status).toBe(200);
+    expect(baseWins.data.card.priorityBaseScore).toBe(45);
+    expect((await db.collection('cards').doc(near.data.card.id).get()).data()?.priorityScore).toBe(
+      45,
+    );
+
+    const locked = await apiRequest<{ card: Card }>(`/api/cards/${near.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { priorityEscalation: 'locked', priorityBaseScore: 30 },
+    });
+    expect(locked.status).toBe(200);
+    expect(locked.data.card.priorityScore).toBe(30);
+    expect(locked.data.card.priorityBaseScore).toBe(30);
+    expect(locked.data.card.priorityEscalation).toBe('locked');
+    expect(locked.data.card.priorityEscalationReason).toBeNull();
+
+    const unlocked = await apiRequest<{ card: Card }>(`/api/cards/${near.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { priorityEscalation: 'auto' },
+    });
+    expect(unlocked.data.card.priorityScore).toBe(100);
+    expect(unlocked.data.card.priorityBaseScore).toBe(30);
+
+    const overdueSoon = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Soft overdue one day',
+        priorityScore: 30,
+        due: utcDateOnly(-1),
+        dueFirm: false,
+      },
+    });
+    const overdueLater = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Soft overdue three days',
+        priorityScore: 30,
+        due: utcDateOnly(-3),
+        dueFirm: false,
+      },
+    });
+    expect(overdueSoon.data.card.priorityScore).toBe(70);
+    expect(overdueSoon.data.card.priorityEscalationReason).toBe('Soft overdue by 1 day (+40)');
+    expect(overdueLater.data.card.priorityScore).toBe(80);
+    expect(overdueLater.data.card.priorityEscalationReason).toBe('Soft overdue by 3 days (+50)');
+    expect(overdueLater.data.card.priorityScore ?? 0).toBeGreaterThan(
+      overdueSoon.data.card.priorityScore ?? 0,
+    );
+
+    const rejectedFlag = await apiRequest<ApiErrorBody>(`/api/cards/${near.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { priorityEscalatedNotifiedAt: '2026-06-01T12:00:00.000Z' },
+    });
+    expect(rejectedFlag.status).toBe(400);
+
+    const notifiedAt = '2026-06-01T12:00:00.000Z';
+    await db.collection('cards').doc(far.data.card.id).update({
+      priorityEscalatedNotifiedAt: notifiedAt,
+    });
+    const sameFloor = await apiRequest<{ card: Card }>(`/api/cards/${far.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { priorityScore: 30 },
+    });
+    expect(sameFloor.data.card.priorityBaseScore).toBe(30);
+    expect(sameFloor.data.card.priorityEscalatedNotifiedAt).toBe(notifiedAt);
+    const changedFloor = await apiRequest<{ card: Card }>(`/api/cards/${far.data.card.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { priorityScore: 31 },
+    });
+    expect(changedFloor.data.card.priorityBaseScore).toBe(31);
+    expect(changedFloor.data.card.priorityEscalatedNotifiedAt).toBeNull();
+
+    const rescored = await apiRequest<{ card: Card }>(`/api/cards/${locked.data.card.id}/rescore`, {
+      method: 'POST',
+      token: alexToken,
+      body: {},
+    });
+    expect(rescored.status).toBe(200);
+    expect(rescored.data.card.priorityScore).toBeNull();
+    expect(rescored.data.card.priorityBaseScore).toBeNull();
+    expect(rescored.data.card.priorityEscalation).toBe('auto');
+    expect(rescored.data.card.priorityEscalatedNotifiedAt).toBeNull();
+    expect(
+      (await db.collection('cards').doc(near.data.card.id).get()).data()?.priorityScore,
+    ).toBeNull();
+
+    const seed = await apiRequest<{ card: Card }>('/api/cards/card-seed-1', { token: alexToken });
+    expect(seed.data.card.priorityBaseScore).toBe(90);
+    expect(seed.data.card.priorityScore).toBe(
+      computeEffectivePriority({
+        priorityScore: 90,
+        due: seed.data.card.due,
+        dueFirm: seed.data.card.dueFirm,
+        dueHasTime: seed.data.card.dueHasTime,
+        status: seed.data.card.status,
+        archived: seed.data.card.archived,
+        now: new Date(),
+        timeZone: 'UTC',
+      }).priorityScore,
+    );
+    expect(seed.data.card.priorityScore).toBe(100);
   });
 });

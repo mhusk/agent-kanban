@@ -1,7 +1,14 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Activity, AgentConnection, Card, Comment, User } from '@agent-kanban/shared';
+import {
+  computeEffectivePriority,
+  type Activity,
+  type AgentConnection,
+  type PublicCard as Card,
+  type Comment,
+  type User,
+} from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';
@@ -185,6 +192,8 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     expect(snapshot.data.cards.some((c) => c.status === 'done')).toBe(false);
 
     const seed1Snap = snapshot.data.cards.find((c) => c.id === 'card-seed-1');
+    expect(seed1Snap?.priorityBaseScore).toBe(90);
+    expect(seed1Snap?.priorityScore).toBe(100);
     expect(seed1Snap?.checklistCounts).toEqual({ checked: 1, total: 2 });
     expect(seed1Snap?.isDueSoon).toBe(true);
     expect(seed1Snap?.latestComment?.text).toBe('Waiting on callback @sam');
@@ -226,7 +235,12 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     });
     expect(todoList.status).toBe(200);
     const todoIds = todoList.data.cards.map((c) => c.id);
-    expect(todoIds.indexOf('card-seed-2')).toBeLessThan(todoIds.indexOf('card-seed-1'));
+    const seed1 = todoList.data.cards.find((card) => card.id === 'card-seed-1');
+    const seed2 = todoList.data.cards.find((card) => card.id === 'card-seed-2');
+    expect(seed1?.priorityBaseScore).toBe(40);
+    expect(seed2?.priorityBaseScore).toBe(99);
+    expect(seed1?.priorityScore).toBe(100);
+    expect(todoIds.indexOf('card-seed-1')).toBeLessThan(todoIds.indexOf('card-seed-2'));
 
     // Replaying Idempotency-Key returns X-Idempotent-Replay: true and creates zero extra activity
     const actBeforeReplay = await apiRequest<{ activity: Activity[] }>(
@@ -246,7 +260,20 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     });
     expect(replayPrio.status).toBe(200);
     expect(replayPrio.headers.get('x-idempotent-replay')).toBe('true');
-    expect(replayPrio.data.cards[0]!.priorityScore).toBe(99);
+    expect(replayPrio.data.cards[0]!.priorityBaseScore).toBe(99);
+    expect(replayPrio.data.cards[0]!.priorityScore).toBe(
+      computeEffectivePriority({
+        priorityScore: 99,
+        due: replayPrio.data.cards[0]!.due,
+        dueFirm: replayPrio.data.cards[0]!.dueFirm,
+        dueHasTime: replayPrio.data.cards[0]!.dueHasTime,
+        priorityEscalation: replayPrio.data.cards[0]!.priorityEscalation,
+        status: replayPrio.data.cards[0]!.status,
+        archived: replayPrio.data.cards[0]!.archived,
+        now: new Date(),
+        timeZone: 'UTC',
+      }).priorityScore,
+    );
 
     const actAfterReplay = await apiRequest<{ activity: Activity[] }>(
       '/api/cards/card-seed-2/activity',
@@ -274,7 +301,20 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     const verifyUnchanged = await apiRequest<{ card: Card }>('/api/cards/card-seed-2', {
       token: samToken,
     });
-    expect(verifyUnchanged.data.card.priorityScore).toBe(99);
+    expect(verifyUnchanged.data.card.priorityBaseScore).toBe(99);
+    expect(verifyUnchanged.data.card.priorityScore).toBe(
+      computeEffectivePriority({
+        priorityScore: 99,
+        due: verifyUnchanged.data.card.due,
+        dueFirm: verifyUnchanged.data.card.dueFirm,
+        dueHasTime: verifyUnchanged.data.card.dueHasTime,
+        priorityEscalation: verifyUnchanged.data.card.priorityEscalation,
+        status: verifyUnchanged.data.card.status,
+        archived: verifyUnchanged.data.card.archived,
+        now: new Date(),
+        timeZone: 'UTC',
+      }).priorityScore,
+    );
 
     // 4. Bulk card update (status, addTags/removeTags, due) + atomic rejection
     const bulkFail = await apiRequest<ApiErrorBody>('/api/cards/bulk', {

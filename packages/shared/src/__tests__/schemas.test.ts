@@ -160,7 +160,10 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
   };
 
   it('accepts valid card, statuses, checklists, links, and recurrences', () => {
-    expect(CardSchema.parse(validCard).title).toBe('Replace HVAC air filter');
+    const parsed = CardSchema.parse(validCard);
+    expect(parsed.title).toBe('Replace HVAC air filter');
+    expect(parsed.priorityEscalation).toBe('auto');
+    expect(parsed.priorityEscalatedNotifiedAt).toBeNull();
 
     for (const status of ['todo', 'doing', 'blocked', 'done']) {
       expect(CardStatusSchema.parse(status)).toBe(status);
@@ -233,6 +236,8 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     expect(created.title).toBe('Book dental cleaning');
     expect(created.status).toBe('todo');
     expect(created.priorityScore).toBeNull();
+    expect(created.priorityBaseScore).toBeUndefined();
+    expect(created.priorityEscalation).toBeUndefined();
     expect(created.due).toBeNull();
     expect(created.dueFirm).toBe(false);
     expect(created.dueHasTime).toBe(false);
@@ -252,6 +257,32 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
       }).links,
     ).toEqual([{ url: 'https://example.test/doc', label: 'Ref' }]);
     expect(UpdateCardInputSchema.safeParse({ prioriyScore: 50 }).success).toBe(false);
+    expect(
+      UpdateCardInputSchema.safeParse({
+        priorityEscalatedNotifiedAt: '2026-06-01T12:00:00.000Z',
+      }).success,
+    ).toBe(false);
+    expect(
+      UpdateCardInputSchema.parse({
+        priorityScore: 80,
+        priorityBaseScore: 30,
+        priorityEscalation: 'locked',
+      }),
+    ).toMatchObject({
+      priorityScore: 80,
+      priorityBaseScore: 30,
+      priorityEscalation: 'locked',
+    });
+    const createdWithBase = CreateCardInputSchema.parse({
+      title: 'Floor from the read model',
+      priorityScore: 80,
+      priorityBaseScore: 30,
+      priorityEscalation: 'locked',
+      priorityEscalatedNotifiedAt: '2026-06-01T12:00:00.000Z',
+    });
+    expect(createdWithBase.priorityBaseScore).toBe(30);
+    expect(createdWithBase.priorityEscalation).toBe('locked');
+    expect('priorityEscalatedNotifiedAt' in createdWithBase).toBe(false);
 
     expect(SearchCardsQuerySchema.parse({ q: 'hvac' })).toEqual({ q: 'hvac', archived: 'false' });
     expect(SearchCardsQuerySchema.parse({ q: 'hvac', cursor: 'next-page' })).toEqual({
@@ -395,6 +426,22 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
       note: 'Morning reprioritization pass',
     });
     expect(bulkPriority.updates).toHaveLength(2);
+    expect(
+      BulkPriorityUpdateSchema.parse({
+        updates: [
+          {
+            cardId: 'card_01',
+            priorityScore: 70,
+            priorityBaseScore: 30,
+            priorityEscalation: 'locked',
+          },
+        ],
+      }).updates[0],
+    ).toMatchObject({
+      priorityScore: 70,
+      priorityBaseScore: 30,
+      priorityEscalation: 'locked',
+    });
 
     expect(BulkPriorityUpdateSchema.safeParse({ updates: [] }).success).toBe(false);
     expect(
