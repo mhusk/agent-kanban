@@ -7,10 +7,14 @@ import {
   type RecurrenceUnit,
   type User,
 } from '@agent-kanban/shared';
-import { Check, RefreshCw, X } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AttachmentSection } from '../components/AttachmentSection.js';
 import { ChecklistItemDue } from '../components/ChecklistItemDue.js';
+import {
+  ChecklistItemMarks,
+  type ChecklistItemMarkState,
+} from '../components/ChecklistItemMarks.js';
 import { MentionTextarea } from '../components/MentionTextarea.js';
 import { Select } from '../components/Select.js';
 import { TagPicker } from '../components/TagPicker.js';
@@ -392,9 +396,9 @@ export function CardDetailPage({ user }: { user: User }) {
   // Sub-forms
   const [newChecklistTitle, setNewChecklistTitle] = useState('');
   const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
-  const [pendingItemMarks, setPendingItemMarks] = useState<
-    Record<string, { checked: boolean; declined: boolean }>
-  >({});
+  const [pendingItemMarks, setPendingItemMarks] = useState<Record<string, ChecklistItemMarkState>>(
+    {},
+  );
   const [newLinkUrl, setNewLinkUrl] = useState('');
   const [newLinkLabel, setNewLinkLabel] = useState('');
   const [commentText, setCommentText] = useState('');
@@ -1561,48 +1565,13 @@ export function CardDetailPage({ user }: { user: User }) {
                       className="group/item flex items-center justify-between gap-2"
                     >
                       <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2">
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            aria-pressed={isChecked}
-                            aria-label={`Yes for ${item.text}`}
-                            onClick={() => {
-                              applyMarks(
-                                isChecked
-                                  ? { checked: false, declined: false }
-                                  : { checked: true, declined: false },
-                              );
-                            }}
-                            className={[
-                              'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border',
-                              isChecked
-                                ? 'border-emerald-700 bg-emerald-600 text-white'
-                                : 'border-slate-300 bg-white text-emerald-700 hover:bg-emerald-50',
-                            ].join(' ')}
-                          >
-                            <Check className="h-5 w-5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-pressed={isDeclined}
-                            aria-label={`No for ${item.text}`}
-                            onClick={() => {
-                              applyMarks(
-                                isDeclined
-                                  ? { checked: false, declined: false }
-                                  : { checked: false, declined: true },
-                              );
-                            }}
-                            className={[
-                              'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border',
-                              isDeclined
-                                ? 'border-rose-700 bg-rose-600 text-white'
-                                : 'border-slate-300 bg-white text-rose-700 hover:bg-rose-50',
-                            ].join(' ')}
-                          >
-                            <X className="h-5 w-5" aria-hidden="true" />
-                          </button>
-                        </div>
+                        <ChecklistItemMarks
+                          itemText={item.text}
+                          checked={isChecked}
+                          declined={isDeclined}
+                          size="comfortable"
+                          onChange={applyMarks}
+                        />
                         <span className="min-w-0 flex-1 text-sm break-words text-slate-800">
                           {item.text}
                         </span>
