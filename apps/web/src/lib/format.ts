@@ -157,12 +157,26 @@ export function formatChecklistTally(counts: {
   declined: number;
   total: number;
 }): string {
-  const base = `${counts.checked}/${counts.total}`;
-  if (counts.declined === 0) {
-    return base;
+  if (counts.total === 0 || (counts.checked === 0 && counts.declined === 0)) {
+    return `${counts.checked}/${counts.total}`;
   }
-  const waiting = counts.total - counts.checked - counts.declined;
-  return `${base} · ${counts.declined} no · ${waiting} waiting`;
+  const open = counts.total - counts.checked - counts.declined;
+  return `${counts.checked} yes · ${counts.declined} no · ${open} open`;
+}
+
+export function formatChecklistChip(counts: { checked: number; declined: number; total: number }): {
+  checkedLabel: string;
+  declinedLabel: string | null;
+  ariaLabel: string;
+} {
+  return {
+    checkedLabel: `☑ ${counts.checked}/${counts.total}`,
+    declinedLabel: counts.declined > 0 ? `✕ ${counts.declined}` : null,
+    ariaLabel:
+      counts.declined > 0
+        ? `Checklist progress ${counts.checked} yes and ${counts.declined} no of ${counts.total}`
+        : `Checklist progress ${counts.checked} of ${counts.total}`,
+  };
 }
 
 export function formatActorLabel(

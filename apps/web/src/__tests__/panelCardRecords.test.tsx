@@ -10,6 +10,7 @@ import {
   type EditableLinkedNote,
   type SaveLinkedNoteInput,
 } from '../components/LinkedNotesList.js';
+import { ChecklistItemMarks } from '../components/ChecklistItemMarks.js';
 import { PanelCardRecords } from '../components/PanelCardRecords.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -77,7 +78,7 @@ function renderRecords(input: {
         notes={input.notes}
         onSaveNote={input.onSaveNote}
         itemDrafts={{}}
-        pendingItemChecks={{}}
+        pendingItemMarks={{}}
         onToggleItem={() => undefined}
         onItemDueChange={() => undefined}
         onDeleteItem={() => undefined}
@@ -87,6 +88,18 @@ function renderRecords(input: {
     );
   });
   return container;
+}
+
+function collapsedText(element: Element | null | undefined): string {
+  return (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function marksButton(view: ParentNode, label: string): HTMLButtonElement {
+  const button = view.querySelector(`button[aria-label="${label}"]`);
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error(`Missing checklist button ${label}`);
+  }
+  return button;
 }
 
 function notesList(view: ParentNode): HTMLElement | null {
@@ -117,7 +130,8 @@ describe('desktop panel card records', () => {
 
   it('shows a checklist and still omits empty link and attachment sections', () => {
     const view = renderRecords({ checklists: [checklist] });
-    expect(view.querySelector('#panel-checklists-heading')?.textContent).toBe('Checklists');
+    expect(view.querySelector('#panel-checklists-heading')?.textContent).toBe('Checklists (0/1)');
+    expect(collapsedText(view.querySelector('h3'))).toBe('Steps (0/1)');
     expect(view.textContent).toContain('Steps');
     expect(view.textContent).toContain('Install new filter');
     const setDue = view.querySelector('[data-due-affordance="icon"]');
@@ -129,6 +143,173 @@ describe('desktop panel card records', () => {
     expect(view.querySelector('a')).toBeNull();
     expect(view.textContent).not.toContain('invoice.pdf');
     expect(notesList(view)?.childElementCount).toBe(0);
+  });
+
+  it('shows yes, no, and open items and clears the active mark', () => {
+    const mixed: Checklist = {
+      ...checklist,
+      items: [
+        { id: 'item_yes', text: 'Buy a filter', checked: true, declined: false, due: null },
+        { id: 'item_no', text: 'Skip the gasket', checked: false, declined: true, due: null },
+        { id: 'item_open', text: 'Rinse the housing', checked: false, declined: false, due: null },
+      ],
+    };
+    const toggles: Array<{ itemId: string; checked: boolean; declined: boolean }> = [];
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <PanelCardRecords
+          links={[]}
+          attachments={[]}
+          checklists={[mixed]}
+          itemDrafts={{}}
+          pendingItemMarks={{
+            item_open: { checked: false, declined: false },
+          }}
+          onToggleItem={(input) => {
+            toggles.push({
+              itemId: input.itemId,
+              checked: input.checked,
+              declined: input.declined,
+            });
+          }}
+          onItemDueChange={() => undefined}
+          onDeleteItem={() => undefined}
+          onDraftChange={() => undefined}
+          onAddItem={() => undefined}
+        />,
+      );
+    });
+
+    expect(container.querySelector('#panel-checklists-heading')?.textContent).toBe(
+      'Checklists (1 yes · 1 no · 1 open)',
+    );
+    expect(collapsedText(container.querySelector('h3'))).toBe('Steps (1 yes · 1 no · 1 open)');
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+
+    const yes = marksButton(container, 'Yes for Buy a filter');
+    const yesNo = marksButton(container, 'No for Buy a filter');
+    const no = marksButton(container, 'No for Skip the gasket');
+    const noYes = marksButton(container, 'Yes for Skip the gasket');
+    const openYes = marksButton(container, 'Yes for Rinse the housing');
+    const openNo = marksButton(container, 'No for Rinse the housing');
+
+    expect(yes.getAttribute('aria-pressed')).toBe('true');
+    expect(yes.className).toContain('bg-emerald-600');
+    expect(yes.className).toContain('h-8');
+    expect(yes.className).toContain('w-8');
+    expect(yesNo.getAttribute('aria-pressed')).toBe('false');
+    expect(no.getAttribute('aria-pressed')).toBe('true');
+    expect(no.className).toContain('bg-rose-600');
+    expect(noYes.getAttribute('aria-pressed')).toBe('false');
+    expect(openYes.getAttribute('aria-pressed')).toBe('false');
+    expect(openNo.getAttribute('aria-pressed')).toBe('false');
+
+    const itemText = (label: string) => {
+      const button = marksButton(container!, label);
+      const span = button.parentElement?.parentElement?.querySelector('span');
+      return span;
+    };
+    expect(itemText('Yes for Buy a filter')?.className).toContain('line-through');
+    expect(itemText('No for Skip the gasket')?.className).not.toContain('line-through');
+    expect(itemText('Yes for Rinse the housing')?.className).not.toContain('line-through');
+
+    act(() => {
+      yes.click();
+      no.click();
+      openNo.click();
+      noYes.click();
+    });
+    expect(toggles).toEqual([
+      { itemId: 'item_yes', checked: false, declined: false },
+      { itemId: 'item_no', checked: false, declined: false },
+      { itemId: 'item_open', checked: false, declined: true },
+      { itemId: 'item_no', checked: true, declined: false },
+    ]);
+  });
+
+  it('lets a pending no replace a stored yes in the tally and the pressed control', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <PanelCardRecords
+          links={[]}
+          attachments={[]}
+          checklists={[
+            {
+              ...checklist,
+              items: [
+                {
+                  id: 'item_01',
+                  text: 'Install new filter',
+                  checked: true,
+                  declined: false,
+                  due: null,
+                },
+              ],
+            },
+          ]}
+          itemDrafts={{}}
+          pendingItemMarks={{ item_01: { checked: false, declined: true } }}
+          onToggleItem={() => undefined}
+          onItemDueChange={() => undefined}
+          onDeleteItem={() => undefined}
+          onDraftChange={() => undefined}
+          onAddItem={() => undefined}
+        />,
+      );
+    });
+    if (!container) {
+      throw new Error('Checklist records did not render');
+    }
+    const view = container;
+    expect(view.querySelector('#panel-checklists-heading')?.textContent).toBe(
+      'Checklists (0 yes · 1 no · 0 open)',
+    );
+    expect(marksButton(view, 'Yes for Install new filter').getAttribute('aria-pressed')).toBe(
+      'false',
+    );
+    expect(marksButton(view, 'No for Install new filter').getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(marksButton(view, 'No for Install new filter').className).toContain('bg-rose-600');
+  });
+
+  it('uses the same yes and no controls at the card page size', () => {
+    const changes: Array<{ checked: boolean; declined: boolean }> = [];
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <ChecklistItemMarks
+          itemText="Buy a filter"
+          checked={false}
+          declined
+          size="comfortable"
+          onChange={(marks) => changes.push(marks)}
+        />,
+      );
+    });
+    const yes = marksButton(container, 'Yes for Buy a filter');
+    const no = marksButton(container, 'No for Buy a filter');
+    expect(yes.className).toContain('h-11');
+    expect(yes.className).toContain('w-11');
+    expect(yes.getAttribute('aria-pressed')).toBe('false');
+    expect(no.getAttribute('aria-pressed')).toBe('true');
+    expect(no.className).toContain('bg-rose-600');
+    act(() => {
+      no.click();
+      yes.click();
+    });
+    expect(changes).toEqual([
+      { checked: false, declined: false },
+      { checked: true, declined: false },
+    ]);
   });
 
   it('shows an item due date and reports changes and clears', () => {
@@ -155,7 +336,7 @@ describe('desktop panel card records', () => {
           attachments={[]}
           checklists={[dated]}
           itemDrafts={{}}
-          pendingItemChecks={{}}
+          pendingItemMarks={{}}
           onToggleItem={() => undefined}
           onItemDueChange={(input) => updates.push(input.due)}
           onDeleteItem={() => undefined}
