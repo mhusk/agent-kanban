@@ -1,8 +1,10 @@
 import type { Attachment, Checklist, LinkAttachment } from '@agent-kanban/shared';
 import { FileText } from 'lucide-react';
 import { cardLinkKind } from '../lib/cardLink.js';
+import { formatChecklistTally, getChecklistProgress } from '../lib/format.js';
 import { CardLinkMark, cardLinkKindLabel } from './CardLinkMark.js';
 import { ChecklistItemDue } from './ChecklistItemDue.js';
+import { ChecklistItemMarks, type ChecklistItemMarkState } from './ChecklistItemMarks.js';
 import {
   LinkedNotesList,
   type EditableLinkedNote,
@@ -14,7 +16,7 @@ export function PanelCardRecords({
   attachments,
   checklists,
   itemDrafts,
-  pendingItemChecks,
+  pendingItemMarks,
   onToggleItem,
   onItemDueChange,
   onDeleteItem,
@@ -29,8 +31,13 @@ export function PanelCardRecords({
   attachments: readonly Attachment[];
   checklists: readonly Checklist[];
   itemDrafts: Readonly<Record<string, string>>;
-  pendingItemChecks: Readonly<Record<string, boolean>>;
-  onToggleItem: (input: { checklistId: string; itemId: string; checked: boolean }) => void;
+  pendingItemMarks: Readonly<Record<string, ChecklistItemMarkState>>;
+  onToggleItem: (input: {
+    checklistId: string;
+    itemId: string;
+    checked: boolean;
+    declined: boolean;
+  }) => void;
   onItemDueChange: (input: { checklistId: string; itemId: string; due: string | null }) => void;
   onDeleteItem: (input: { checklistId: string; itemId: string }) => void;
   onDraftChange: (checklistId: string, value: string) => void;
@@ -40,6 +47,28 @@ export function PanelCardRecords({
   notesLoadError?: boolean;
   onSaveNote?: (input: SaveLinkedNoteInput) => Promise<void>;
 }) {
+  const checklistViews = checklists.map((checklist) => {
+    const items = checklist.items.map((item) => {
+      const pending = pendingItemMarks[item.id];
+      return pending === undefined ? item : { ...item, ...pending };
+    });
+    return {
+      checklist,
+      items,
+      tally: formatChecklistTally({
+        checked: items.filter((item) => item.checked).length,
+        declined: items.filter((item) => item.declined).length,
+        total: items.length,
+      }),
+    };
+  });
+  const sectionProgress = getChecklistProgress({
+    checklists: checklistViews.map((view) => ({
+      ...view.checklist,
+      items: view.items,
+    })),
+  });
+
   return (
     <>
       {links.length > 0 || attachments.length > 0 ? (
@@ -79,40 +108,51 @@ export function PanelCardRecords({
         loadError={notesLoadError}
         onSaveNote={onSaveNote}
       />
-      {checklists.length > 0 ? (
+      {checklistViews.length > 0 ? (
         <section aria-labelledby="panel-checklists-heading" className="mt-4 space-y-3">
           <h2 id="panel-checklists-heading" className="text-xs font-semibold text-slate-500">
-            Checklists
+            {sectionProgress.total > 0
+              ? `Checklists (${formatChecklistTally(sectionProgress)})`
+              : 'Checklists'}
           </h2>
-          {checklists.map((checklist) => {
+          {checklistViews.map(({ checklist, items, tally }) => {
             const draft = itemDrafts[checklist.id] ?? '';
             return (
               <div key={checklist.id}>
-                <h3 className="text-sm font-semibold text-slate-900">{checklist.title}</h3>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {checklist.title}{' '}
+                  <span className="text-xs font-normal text-slate-500 tabular-nums">({tally})</span>
+                </h3>
                 <ul className="mt-1">
-                  {checklist.items.map((item) => {
-                    const checked = pendingItemChecks[item.id] ?? item.checked;
+                  {items.map((item) => {
+                    const checked = item.checked;
+                    const declined = item.declined;
                     return (
                       <li key={item.id} className="group/item flex items-center gap-2">
-                        <label className="flex min-w-0 flex-1 items-center gap-2 py-1 text-sm">
-                          <input
-                            type="checkbox"
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-sm">
+                          <ChecklistItemMarks
+                            itemText={item.text}
                             checked={checked}
-                            onChange={(event) => {
+                            declined={declined}
+                            size="compact"
+                            onChange={(marks) => {
                               onToggleItem({
                                 checklistId: checklist.id,
                                 itemId: item.id,
-                                checked: event.target.checked,
+                                checked: marks.checked,
+                                declined: marks.declined,
                               });
                             }}
-                            className="h-3.5 w-3.5 rounded border-slate-300"
                           />
                           <span
-                            className={checked ? 'text-slate-400 line-through' : 'text-slate-800'}
+                            className={[
+                              'min-w-0 flex-1 break-words',
+                              checked ? 'text-slate-400 line-through' : 'text-slate-800',
+                            ].join(' ')}
                           >
                             {item.text}
                           </span>
-                        </label>
+                        </div>
                         <ChecklistItemDue
                           itemText={item.text}
                           due={item.due}

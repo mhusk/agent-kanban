@@ -4,7 +4,12 @@ import { Check, MessageSquare, Pin } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import type { ListSelection } from '../hooks/useCardSelection.js';
 import { useCardCursor } from '../hooks/useListKeyboardNav.js';
-import { formatDueMeta, getChecklistProgress, getUserInitials } from '../lib/format.js';
+import {
+  formatChecklistChip,
+  formatDueMeta,
+  getChecklistProgress,
+  getUserInitials,
+} from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
 
 export interface CardRowSelection {
@@ -119,6 +124,7 @@ export function CardRow({
   const location = useLocation();
   const dueMeta = formatDueMeta(card);
   const checklistProgress = getChecklistProgress(card);
+  const checklistChip = checklistProgress.total > 0 ? formatChecklistChip(checklistProgress) : null;
   const cursor = useCardCursor(card.id);
   const Root = element;
 
@@ -205,12 +211,15 @@ export function CardRow({
                   </span>
                 ) : null}
 
-                {checklistProgress.total > 0 ? (
+                {checklistChip ? (
                   <span
-                    aria-label={`Checklist progress ${checklistProgress.checked} of ${checklistProgress.total}`}
-                    className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700 tabular-nums"
+                    aria-label={checklistChip.ariaLabel}
+                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700 tabular-nums"
                   >
-                    ☑ {checklistProgress.checked}/{checklistProgress.total}
+                    {checklistChip.checkedLabel}
+                    {checklistChip.declinedLabel ? (
+                      <span className="text-rose-700">{checklistChip.declinedLabel}</span>
+                    ) : null}
                   </span>
                 ) : null}
 

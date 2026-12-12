@@ -47,6 +47,7 @@ import { cardLinkUrl, renamedCardLinks } from '../lib/cardLink.js';
 import { compressAttachmentFile } from '../lib/imageCompression.js';
 import { isEditableTarget } from '../lib/shortcuts.js';
 import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
+import type { ChecklistItemMarkState } from './ChecklistItemMarks.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
@@ -153,7 +154,9 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
   const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
-  const [pendingItemChecks, setPendingItemChecks] = useState<Record<string, boolean>>({});
+  const [pendingItemMarks, setPendingItemMarks] = useState<Record<string, ChecklistItemMarkState>>(
+    {},
+  );
   const postLock = useRef(false);
   const saveChain = useRef(Promise.resolve());
   const platform = fieldSavePlatform();
@@ -419,18 +422,20 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       checklistId,
       itemId,
       checked,
+      declined,
     }: {
       checklistId: string;
       itemId: string;
       checked: boolean;
-    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { checked }),
-    onMutate: async ({ checklistId, itemId, checked }) => {
+      declined: boolean;
+    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { checked, declined }),
+    onMutate: async ({ checklistId, itemId, checked, declined }) => {
       await queryClient.cancelQueries({ queryKey: ['card', cardId] });
       const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
       if (previousCard) {
         queryClient.setQueryData<Card>(
           ['card', cardId],
-          patchChecklistItem(previousCard, checklistId, itemId, { checked }),
+          patchChecklistItem(previousCard, checklistId, itemId, { checked, declined }),
         );
       }
       return { previousCard };
@@ -439,7 +444,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       if (context?.previousCard) {
         queryClient.setQueryData(['card', cardId], context.previousCard);
       }
-      setPendingItemChecks((prev) => {
+      setPendingItemMarks((prev) => {
         const next = { ...prev };
         delete next[variables.itemId];
         return next;
@@ -448,7 +453,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
     },
     onSuccess: (result, variables) => {
       queryClient.setQueryData(['card', cardId], result.card);
-      setPendingItemChecks((prev) => {
+      setPendingItemMarks((prev) => {
         const next = { ...prev };
         delete next[variables.itemId];
         return next;
@@ -797,11 +802,11 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
           onSaveNote={saveLinkedNote}
           checklists={card.checklists}
           itemDrafts={itemDrafts}
-          pendingItemChecks={pendingItemChecks}
+          pendingItemMarks={pendingItemMarks}
           onToggleItem={(input) => {
-            setPendingItemChecks((prev) => ({
+            setPendingItemMarks((prev) => ({
               ...prev,
-              [input.itemId]: input.checked,
+              [input.itemId]: { checked: input.checked, declined: input.declined },
             }));
             toggleItemMutation.mutate(input);
           }}

@@ -3,6 +3,7 @@ import type { User } from '@agent-kanban/shared';
 import {
   formatActivitySummary,
   formatActorLabel,
+  formatChecklistChip,
   formatChecklistItemDue,
   formatChecklistTally,
 } from '../lib/format.js';
@@ -31,21 +32,48 @@ const USERS: User[] = [
 const USERS_BY_ID = new Map(USERS.map((u) => [u.id, u]));
 
 describe('formatChecklistTally', () => {
-  it('stays yes/total until an item is no', () => {
-    expect(formatChecklistTally({ checked: 3, declined: 0, total: 6 })).toBe('3/6');
-    expect(formatChecklistTally({ checked: 1, declined: 0, total: 3 })).toBe('1/3');
+  it('stays short when the list is empty or nothing is answered', () => {
+    expect(formatChecklistTally({ checked: 0, declined: 0, total: 0 })).toBe('0/0');
+    expect(formatChecklistTally({ checked: 0, declined: 0, total: 8 })).toBe('0/8');
+    expect(formatChecklistTally({ checked: 0, declined: 0, total: 3 })).toBe('0/3');
   });
 
-  it('adds the no count and the waiting count, including zero waiting', () => {
+  it('counts yes, no, and open once any item is answered', () => {
+    expect(formatChecklistTally({ checked: 4, declined: 0, total: 12 })).toBe(
+      '4 yes · 0 no · 8 open',
+    );
     expect(formatChecklistTally({ checked: 3, declined: 2, total: 6 })).toBe(
-      '3/6 · 2 no · 1 waiting',
+      '3 yes · 2 no · 1 open',
     );
     expect(formatChecklistTally({ checked: 3, declined: 3, total: 6 })).toBe(
-      '3/6 · 3 no · 0 waiting',
+      '3 yes · 3 no · 0 open',
+    );
+    expect(formatChecklistTally({ checked: 0, declined: 1, total: 3 })).toBe(
+      '0 yes · 1 no · 2 open',
     );
     expect(formatChecklistTally({ checked: 1, declined: 1, total: 3 })).toBe(
-      '1/3 · 1 no · 1 waiting',
+      '1 yes · 1 no · 1 open',
     );
+  });
+});
+
+describe('formatChecklistChip', () => {
+  it('keeps the checked ratio and adds the no count only when it is positive', () => {
+    expect(formatChecklistChip({ checked: 4, declined: 0, total: 12 })).toEqual({
+      checkedLabel: '☑ 4/12',
+      declinedLabel: null,
+      ariaLabel: 'Checklist progress 4 of 12',
+    });
+    expect(formatChecklistChip({ checked: 4, declined: 2, total: 12 })).toEqual({
+      checkedLabel: '☑ 4/12',
+      declinedLabel: '✕ 2',
+      ariaLabel: 'Checklist progress 4 yes and 2 no of 12',
+    });
+    expect(formatChecklistChip({ checked: 0, declined: 1, total: 3 })).toEqual({
+      checkedLabel: '☑ 0/3',
+      declinedLabel: '✕ 1',
+      ariaLabel: 'Checklist progress 0 yes and 1 no of 3',
+    });
   });
 });
 
