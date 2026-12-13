@@ -51,6 +51,14 @@ import { scanByUpdatedAt } from '../lib/boundedScan.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import {
+  fitToByteBudget,
+  jsonUtf8Bytes,
+  maxItemBytes,
+  responseEnvelopeOverhead,
+  takeByteLimitedPage,
+  WORST_CASE_PAGE_CURSOR,
+} from '../lib/responseBudget.js';
+import {
   buildActivityEntry,
   computeFieldDiff,
   writeActivityInTransaction,
@@ -765,6 +773,8 @@ const ListCardsQuerySchema = z.object({
 
 const ListRecurringCardsQuerySchema = z.object({
   horizonDays: z.coerce.number().int().min(1).max(366).optional().default(60),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+  cursor: z.string().trim().min(1).optional(),
 });
 
 const optionalNonEmptyString = z
@@ -810,7 +820,7 @@ const TrelloLookupQuerySchema = z
   }));
 
 const ActivityPaginationQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).optional().default(50),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
   cursor: z
     .string()
     .trim()
@@ -1197,20 +1207,13 @@ export interface SearchCardsHandlerDeps extends HandlerDeps {
 
 export type CardSearchHit = PublicCard & { textTrimmed?: true };
 
-/** Longer than any real page cursor, so the reserved envelope stays above the bytes a cursor can add. */
-export const WORST_CASE_PAGE_CURSOR = 'x'.repeat(512);
-
-export function jsonUtf8Bytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), 'utf8');
-}
-
-/** Bytes in `payload` outside the JSON array stored at `arrayKey`. */
-export function responseEnvelopeOverhead(
-  payload: Record<string, unknown>,
-  arrayKey: string,
-): number {
-  return jsonUtf8Bytes(payload) - jsonUtf8Bytes(payload[arrayKey]);
-}
+export {
+  fitToByteBudget,
+  jsonUtf8Bytes,
+  maxItemBytes,
+  responseEnvelopeOverhead,
+  WORST_CASE_PAGE_CURSOR,
+};
 
 export const CARD_SEARCH_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
   {
@@ -1223,10 +1226,6 @@ export const CARD_SEARCH_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
 );
 
 const SEARCH_HIT_EXCERPT_CHARS = 200;
-
-function maxSearchHitBytes(maxPageBytes: number, overheadBytes: number): number {
-  return Math.max(1, maxPageBytes - overheadBytes - 2);
-}
 
 function cardSearchSourceText(card: PublicCard): string {
   const parts: string[] = [];
@@ -1332,6 +1331,9 @@ export function fitCardSearchHit(
     }
     hit = { ...hit, description, title, priorityReason };
   }
+  if (jsonUtf8Bytes(hit) > maxItemBytes) {
+    return fitToByteBudget(hit, maxItemBytes);
+  }
   return hit;
 }
 
@@ -1381,14 +1383,14 @@ export async function searchCardsHandler(
     return { cards: projected };
   }
 
-  const maxItemBytes =
+  const itemByteBudget =
     deps.maxPageBytes !== undefined
-      ? maxSearchHitBytes(deps.maxPageBytes, CARD_SEARCH_PAGE_OVERHEAD_BYTES)
+      ? maxItemBytes(deps.maxPageBytes, CARD_SEARCH_PAGE_OVERHEAD_BYTES)
       : undefined;
   const hits =
-    maxItemBytes === undefined
+    itemByteBudget === undefined
       ? projected
-      : projected.map((card) => fitCardSearchHit(card, query.q, maxItemBytes));
+      : projected.map((card) => fitCardSearchHit(card, query.q, itemByteBudget));
   const page = pageBoundedScan(hits, {
     limit: deps.defaultLimit,
     cursor: query.cursor,
@@ -2103,12 +2105,83 @@ export async function completeCardHandler(
   };
 }
 
+const REST_ACTIVITY_PAGE_LIMIT = 50;
+
+export interface ActivityPageDeps extends HandlerDeps {
+  defaultLimit?: number;
+  maxPageBytes?: number;
+}
+
+export interface ActivityPage {
+  activity: Array<Activity & { textTrimmed?: true }>;
+  returned: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+const ACTIVITY_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
+  {
+    activity: [],
+    returned: 100,
+    hasMore: false,
+    nextCursor: WORST_CASE_PAGE_CURSOR,
+  },
+  'activity',
+);
+
+function activityResponseBytes(entries: readonly Activity[]): number {
+  const last = entries[entries.length - 1];
+  return jsonUtf8Bytes({
+    activity: entries,
+    returned: entries.length,
+    hasMore: false,
+    nextCursor: last?.id ?? null,
+  });
+}
+
+async function readActivityPage(
+  activityQuery: Query,
+  limit: number,
+  maxPageBytes: number | undefined,
+): Promise<ActivityPage> {
+  const snap = await activityQuery.limit(limit + 1).get();
+  const hasExtra = snap.docs.length > limit;
+  const window = snap.docs.slice(0, limit).map((doc) => parseStoredActivity(doc.id, doc.data()));
+
+  if (maxPageBytes === undefined) {
+    const lastEntry = window[window.length - 1];
+    return {
+      activity: window,
+      returned: window.length,
+      hasMore: hasExtra,
+      nextCursor: hasExtra && lastEntry ? lastEntry.id : null,
+    };
+  }
+
+  const fitted = window.map((entry) =>
+    fitToByteBudget(entry, maxItemBytes(maxPageBytes, ACTIVITY_PAGE_OVERHEAD_BYTES)),
+  );
+  const taken = takeByteLimitedPage(fitted, {
+    limit,
+    maxBytes: maxPageBytes,
+    byteLength: activityResponseBytes,
+  });
+  const hasMore = taken.hasMore || hasExtra;
+  const lastEntry = taken.items[taken.items.length - 1];
+  return {
+    activity: taken.items,
+    returned: taken.items.length,
+    hasMore,
+    nextCursor: hasMore && lastEntry ? lastEntry.id : null,
+  };
+}
+
 export async function listCardActivityHandler(
   auth: AuthContext,
   rawCardId: unknown,
   rawQuery: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ activity: Activity[]; nextCursor: string | null }> {
+  deps: ActivityPageDeps = {},
+): Promise<ActivityPage> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const query = parseWithSchema(
     ActivityPaginationQuerySchema,
@@ -2116,6 +2189,7 @@ export async function listCardActivityHandler(
     'Invalid activity pagination parameters',
   );
   const db = deps.db ?? getDb();
+  const limit = query.limit ?? deps.defaultLimit ?? REST_ACTIVITY_PAGE_LIMIT;
 
   const cardSnap = await db.collection('cards').doc(cardId).get();
   assertCardVisible(
@@ -2140,29 +2214,21 @@ export async function listCardActivityHandler(
     activityQuery = activityQuery.startAfter(cursorSnap);
   }
 
-  const snap = await activityQuery.limit(query.limit + 1).get();
-  const hasMore = snap.docs.length > query.limit;
-  const pageDocs = hasMore ? snap.docs.slice(0, query.limit) : snap.docs;
-  const activity = pageDocs.map((doc) => parseStoredActivity(doc.id, doc.data()));
-  const lastEntry = activity[activity.length - 1];
-
-  return {
-    activity,
-    nextCursor: hasMore && lastEntry ? lastEntry.id : null,
-  };
+  return readActivityPage(activityQuery, limit, deps.maxPageBytes);
 }
 
 export async function listGlobalActivityHandler(
   auth: AuthContext,
   rawQuery: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ activity: Activity[]; nextCursor: string | null }> {
+  deps: ActivityPageDeps = {},
+): Promise<ActivityPage> {
   const query = parseWithSchema(
     ActivityPaginationQuerySchema,
     rawQuery ?? {},
     'Invalid activity pagination parameters',
   );
   const db = deps.db ?? getDb();
+  const limit = query.limit ?? deps.defaultLimit ?? REST_ACTIVITY_PAGE_LIMIT;
 
   let activityQuery = db
     .collection('activity')
@@ -2181,16 +2247,7 @@ export async function listGlobalActivityHandler(
     activityQuery = activityQuery.startAfter(cursorSnap);
   }
 
-  const snap = await activityQuery.limit(query.limit + 1).get();
-  const hasMore = snap.docs.length > query.limit;
-  const pageDocs = hasMore ? snap.docs.slice(0, query.limit) : snap.docs;
-  const activity = pageDocs.map((doc) => parseStoredActivity(doc.id, doc.data()));
-  const lastEntry = activity[activity.length - 1];
-
-  return {
-    activity,
-    nextCursor: hasMore && lastEntry ? lastEntry.id : null,
-  };
+  return readActivityPage(activityQuery, limit, deps.maxPageBytes);
 }
 
 const MAX_SCHEDULE_OCCURRENCES = 400;
@@ -2340,19 +2397,95 @@ export interface RecurringScheduleEntry {
   effectiveLeadDays: number;
 }
 
+type ScheduleEntry = RecurringScheduleEntry & { textTrimmed?: true };
+type ScheduleCard = PublicCard & { textTrimmed?: true };
+
 export interface RecurringScheduleResult {
   generatedAt: string;
   timezone: string;
   horizonDays: number;
-  recurring: RecurringScheduleEntry[];
-  deferredCards: PublicCard[];
-  followUpCards: PublicCard[];
+  recurring: ScheduleEntry[];
+  deferredCards: ScheduleCard[];
+  followUpCards: ScheduleCard[];
+  returned?: number;
+  hasMore?: boolean;
+  nextCursor?: string | null;
+}
+
+interface ScheduleRow {
+  id: string;
+  bucket: 'recurring' | 'deferred' | 'followUp';
+  entry?: ScheduleEntry;
+  card?: ScheduleCard;
+}
+
+const RECURRING_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
+  {
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    timezone: 'x'.repeat(100),
+    horizonDays: 366,
+    recurring: [],
+    deferredCards: [],
+    followUpCards: [],
+    returned: 50,
+    hasMore: true,
+    nextCursor: WORST_CASE_PAGE_CURSOR,
+  },
+  'recurring',
+);
+
+function scheduleCursorStart(rows: readonly ScheduleRow[], cursor: string | undefined): number {
+  if (cursor === undefined) {
+    return 0;
+  }
+  const decoded = decodeCardPageCursor(cursor);
+  const idIndex = rows.findIndex((row) => row.id === decoded.lastId);
+  return idIndex !== -1 ? idIndex + 1 : Math.min(decoded.offset + 1, rows.length);
+}
+
+function splitScheduleRows(rows: readonly ScheduleRow[]): {
+  recurring: ScheduleEntry[];
+  deferredCards: ScheduleCard[];
+  followUpCards: ScheduleCard[];
+} {
+  const recurring: ScheduleEntry[] = [];
+  const deferredCards: ScheduleCard[] = [];
+  const followUpCards: ScheduleCard[] = [];
+  for (const row of rows) {
+    switch (row.bucket) {
+      case 'recurring':
+        if (row.entry !== undefined) {
+          recurring.push(row.entry);
+        }
+        break;
+      case 'deferred':
+        if (row.card !== undefined) {
+          deferredCards.push(row.card);
+        }
+        break;
+      case 'followUp':
+        if (row.card !== undefined) {
+          followUpCards.push(row.card);
+        }
+        break;
+      default: {
+        const unsupported: never = row.bucket;
+        throw new Error(`Unsupported schedule row: ${String(unsupported)}`);
+      }
+    }
+  }
+  return { recurring, deferredCards, followUpCards };
+}
+
+export interface ListRecurringCardsDeps extends CompleteCardHandlerDeps {
+  defaultLimit?: number;
+  maxPageBytes?: number;
 }
 
 export async function listRecurringCardsHandler(
   auth: AuthContext,
   rawQuery: unknown,
-  deps: CompleteCardHandlerDeps = {},
+  deps: ListRecurringCardsDeps = {},
 ): Promise<RecurringScheduleResult> {
   const query = parseWithSchema(
     ListRecurringCardsQuerySchema,
@@ -2443,13 +2576,89 @@ export async function listRecurringCardsHandler(
     return a.id.localeCompare(b.id);
   });
 
+  const generatedAt = now.toISOString();
+  const limit = query.limit ?? deps.defaultLimit;
+  const shouldPage =
+    limit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
+  if (!shouldPage) {
+    return {
+      generatedAt,
+      timezone: tz,
+      horizonDays: query.horizonDays,
+      recurring,
+      deferredCards,
+      followUpCards,
+    };
+  }
+
+  const maxPageBytes = deps.maxPageBytes;
+  const itemBudget =
+    maxPageBytes !== undefined
+      ? maxItemBytes(maxPageBytes, RECURRING_PAGE_OVERHEAD_BYTES)
+      : undefined;
+  const rows: ScheduleRow[] = [
+    ...recurring.map((entry) => ({
+      id: `r:${entry.card.id}`,
+      bucket: 'recurring' as const,
+      entry: itemBudget !== undefined ? fitToByteBudget(entry, itemBudget) : entry,
+    })),
+    ...deferredCards.map((card) => ({
+      id: `d:${card.id}`,
+      bucket: 'deferred' as const,
+      card: itemBudget !== undefined ? fitToByteBudget(card, itemBudget) : card,
+    })),
+    ...followUpCards.map((card) => ({
+      id: `f:${card.id}`,
+      bucket: 'followUp' as const,
+      card: itemBudget !== undefined ? fitToByteBudget(card, itemBudget) : card,
+    })),
+  ];
+  const startIndex = scheduleCursorStart(rows, query.cursor);
+  const remaining = rows.slice(startIndex);
+  const pageLimit = limit ?? remaining.length;
+  const taken =
+    maxPageBytes !== undefined
+      ? takeByteLimitedPage(remaining, {
+          limit: pageLimit,
+          maxBytes: maxPageBytes,
+          byteLength: (prefix) => {
+            const split = splitScheduleRows(prefix);
+            const last = prefix[prefix.length - 1];
+            return jsonUtf8Bytes({
+              generatedAt,
+              timezone: tz,
+              horizonDays: query.horizonDays,
+              recurring: split.recurring,
+              deferredCards: split.deferredCards,
+              followUpCards: split.followUpCards,
+              returned: prefix.length,
+              hasMore: true,
+              nextCursor:
+                last !== undefined
+                  ? encodeCardPageCursor(last.id, startIndex + prefix.length - 1)
+                  : WORST_CASE_PAGE_CURSOR,
+            });
+          },
+        })
+      : {
+          items: remaining.slice(0, pageLimit),
+          hasMore: remaining.length > pageLimit,
+        };
+  const split = splitScheduleRows(taken.items);
+  const lastRow = taken.items[taken.items.length - 1];
   return {
-    generatedAt: now.toISOString(),
+    generatedAt,
     timezone: tz,
     horizonDays: query.horizonDays,
-    recurring,
-    deferredCards,
-    followUpCards,
+    recurring: split.recurring,
+    deferredCards: split.deferredCards,
+    followUpCards: split.followUpCards,
+    returned: taken.items.length,
+    hasMore: taken.hasMore,
+    nextCursor:
+      taken.hasMore && lastRow
+        ? encodeCardPageCursor(lastRow.id, startIndex + taken.items.length - 1)
+        : null,
   };
 }
 

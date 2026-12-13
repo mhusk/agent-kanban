@@ -32,6 +32,7 @@ import {
   decodeScanCursor,
   dedupeStrings,
   jsonUtf8Bytes,
+  maxItemBytes,
   nextMonotonicIso,
   pageBoundedScan,
   parseDateFilterMs,
@@ -102,12 +103,8 @@ const NOTE_SEARCH_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
   'notes',
 );
 
-function maxSearchHitBytes(maxPageBytes: number, overheadBytes: number): number {
-  return Math.max(1, maxPageBytes - overheadBytes - 2);
-}
-
-function fitNoteSearchHit(note: CompactHouseholdNote, maxItemBytes: number): NoteSearchHit {
-  if (jsonUtf8Bytes(note) <= maxItemBytes) {
+function fitNoteSearchHit(note: CompactHouseholdNote, itemByteBudget: number): NoteSearchHit {
+  if (jsonUtf8Bytes(note) <= itemByteBudget) {
     return note;
   }
 
@@ -122,11 +119,11 @@ function fitNoteSearchHit(note: CompactHouseholdNote, maxItemBytes: number): Not
     textTrimmed: true,
   });
   let hit = build();
-  while (jsonUtf8Bytes(hit) > maxItemBytes && tags.length > 0) {
+  while (jsonUtf8Bytes(hit) > itemByteBudget && tags.length > 0) {
     tags = tags.slice(0, Math.floor(tags.length / 2));
     hit = build();
   }
-  while (jsonUtf8Bytes(hit) > maxItemBytes && (title.length > 1 || excerpt.length > 0)) {
+  while (jsonUtf8Bytes(hit) > itemByteBudget && (title.length > 1 || excerpt.length > 0)) {
     if (excerpt.length > 0) {
       excerpt = excerpt.slice(0, Math.floor(excerpt.length / 2));
     } else {
@@ -430,8 +427,8 @@ export async function searchNotesHandler(
   const projected = notes.map((note) => toCompactNote(note, visible.notes, visible.cards, query.q));
   const effectiveLimit = query.limit ?? deps.defaultLimit ?? 25;
   const maxPageBytes = deps.maxPageBytes ?? 15_000;
-  const maxItemBytes = maxSearchHitBytes(maxPageBytes, NOTE_SEARCH_PAGE_OVERHEAD_BYTES);
-  const hits = projected.map((note) => fitNoteSearchHit(note, maxItemBytes));
+  const itemByteBudget = maxItemBytes(maxPageBytes, NOTE_SEARCH_PAGE_OVERHEAD_BYTES);
+  const hits = projected.map((note) => fitNoteSearchHit(note, itemByteBudget));
   const page = pageBoundedScan(hits, {
     limit: effectiveLimit,
     cursor: query.cursor,

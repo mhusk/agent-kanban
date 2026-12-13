@@ -351,21 +351,48 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     });
     const recurringCard = parseToolText<{ card: Card }>(recurring).card;
 
-    const schedule = await alexClient.callTool({
-      name: 'list_recurring_cards',
-      arguments: { horizonDays: 90 },
-    });
-    const scheduleBody = parseToolText<{
-      horizonDays: number;
-      recurring: Array<{ card: Card; cadence: string; effectiveLeadDays: number }>;
-      deferredCards: Card[];
-    }>(schedule);
-    expect(scheduleBody.horizonDays).toBe(90);
-    const listed = scheduleBody.recurring.find((entry) => entry.card.id === recurringCard.id);
+    const recurringRows: Array<{ card: Card; cadence: string; effectiveLeadDays: number }> = [];
+    const deferredCards: Card[] = [];
+    let scheduleCursor: string | undefined;
+    for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
+      const schedule = await alexClient.callTool({
+        name: 'list_recurring_cards',
+        arguments: {
+          horizonDays: 90,
+          ...(scheduleCursor !== undefined ? { cursor: scheduleCursor } : {}),
+        },
+      });
+      const scheduleBody = parseToolText<{
+        horizonDays: number;
+        returned: number;
+        hasMore: boolean;
+        nextCursor: string | null;
+        recurring: Array<{ card: Card; cadence: string; effectiveLeadDays: number }>;
+        deferredCards: Card[];
+        followUpCards: Card[];
+      }>(schedule);
+      expect(scheduleBody.horizonDays).toBe(90);
+      expect(scheduleBody.returned).toBe(
+        scheduleBody.recurring.length +
+          scheduleBody.deferredCards.length +
+          scheduleBody.followUpCards.length,
+      );
+      expect(Buffer.byteLength(JSON.stringify(scheduleBody), 'utf8')).toBeLessThanOrEqual(
+        DEFAULT_MCP_MAX_RESPONSE_BYTES,
+      );
+      recurringRows.push(...scheduleBody.recurring);
+      deferredCards.push(...scheduleBody.deferredCards);
+      if (scheduleBody.hasMore !== true) {
+        expect(scheduleBody.nextCursor).toBeNull();
+        break;
+      }
+      scheduleCursor = scheduleBody.nextCursor ?? undefined;
+    }
+    const listed = recurringRows.find((entry) => entry.card.id === recurringCard.id);
     expect(listed?.cadence).toBe('every 7 days');
     expect(listed?.effectiveLeadDays).toBe(1);
-    expect(scheduleBody.deferredCards.some((item) => item.id === card.id)).toBe(true);
-    expect(scheduleBody.recurring.some((entry) => entry.card.id === card.id)).toBe(false);
+    expect(deferredCards.some((item) => item.id === card.id)).toBe(true);
+    expect(recurringRows.some((entry) => entry.card.id === card.id)).toBe(false);
 
     const rescore = await alexClient.callTool({
       name: 'request_card_rescore',
