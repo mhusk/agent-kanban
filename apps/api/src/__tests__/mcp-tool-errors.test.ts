@@ -1,9 +1,14 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { write } from 'firebase-functions/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listUsersHandler } from '../handlers/users.js';
 import { AppError } from '../lib/errors.js';
 import { createMcpServer } from '../mcp/server.js';
-import { listUsersHandler } from '../handlers/users.js';
+
+vi.mock('firebase-functions/logger', () => ({
+  write: vi.fn(),
+}));
 
 vi.mock('../handlers/users.js', () => ({
   listUsersHandler: vi.fn(),
@@ -41,11 +46,14 @@ function parseToolError(result: unknown): {
   return { isError: res.isError, text, error: parsed.error };
 }
 
-async function connectClient(requestId?: string): Promise<{
+async function connectClient(
+  requestId?: string,
+  headerAgentName?: string,
+): Promise<{
   client: Client;
   close: () => Promise<void>;
 }> {
-  const server = createMcpServer(auth, { requestId });
+  const server = createMcpServer(auth, { requestId, headerAgentName });
   const client = new Client({ name: 'mcp-tool-errors', version: '0.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -61,15 +69,14 @@ async function connectClient(requestId?: string): Promise<{
 
 describe('MCP tool errors', () => {
   const listUsers = vi.mocked(listUsersHandler);
-  let consoleError: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     listUsers.mockReset();
-    consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(write).mockClear();
   });
 
   afterEach(() => {
-    consoleError.mockRestore();
+    vi.mocked(write).mockClear();
   });
 
   it('keeps AppError codes and messages and does not log them as internal failures', async () => {
@@ -109,7 +116,7 @@ describe('MCP tool errors', () => {
         code: 'INTERNAL_ERROR',
         message: 'Unable to build the analytics window',
       });
-      expect(consoleError).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
     } finally {
       await session.close();
     }
@@ -126,7 +133,7 @@ describe('MCP tool errors', () => {
     (failure as Error & { code: number }).code = 9;
     listUsers.mockRejectedValue(failure);
 
-    const session = await connectClient(REQUEST_ID);
+    const session = await connectClient(REQUEST_ID, 'Chief of Staff');
     try {
       const result = parseToolError(
         await session.client.callTool({ name: 'list_users', arguments: {} }),
@@ -143,24 +150,34 @@ describe('MCP tool errors', () => {
       expect(result.text).not.toContain(apiKey);
       expect(result.text).not.toContain(bearer);
 
-      expect(consoleError).toHaveBeenCalledTimes(1);
-      expect(consoleError).toHaveBeenCalledWith(
-        `[${REQUEST_ID}] Unhandled MCP tool error:`,
-        expect.objectContaining({
-          name: 'FirebaseError',
-          code: 9,
-        }),
+      expect(write).toHaveBeenCalledTimes(1);
+      const logged = vi.mocked(write).mock.calls[0]?.[0] as {
+        message: string;
+        errorMessage?: string;
+        stack?: string;
+      };
+      expect(logged).toMatchObject({
+        severity: 'ERROR',
+        tool: 'list_users',
+        method: 'POST',
+        route: '/mcp',
+        requestId: REQUEST_ID,
+        agentName: 'Chief of Staff',
+        errorName: 'FirebaseError',
+        errorCode: 9,
+      });
+      expect(logged.message).toContain(
+        `[${REQUEST_ID}] Unhandled MCP tool error (tool list_users)`,
       );
-      const logged = consoleError.mock.calls[0]?.[1] as { message: string; stack: string };
       expect(logged.message).toContain('FAILED_PRECONDITION');
-      expect(logged.message).toContain('[redacted-email]');
-      expect(logged.message).toContain('[redacted-token]');
-      expect(logged.message).toContain('Bearer [redacted]');
-      expect(logged.message).not.toContain(email);
-      expect(logged.message).not.toContain(apiKey);
+      expect(logged.errorMessage).toContain('[redacted-email]');
+      expect(logged.errorMessage).toContain('[redacted-token]');
+      expect(logged.errorMessage).toContain('Bearer [redacted]');
+      expect(logged.errorMessage).not.toContain(email);
+      expect(logged.errorMessage).not.toContain(apiKey);
       expect(logged.stack).not.toContain(email);
       expect(logged.stack).not.toContain(apiKey);
-      expect(JSON.stringify(consoleError.mock.calls)).not.toContain('list_users');
+      expect(JSON.stringify(logged)).not.toContain(bearer);
     } finally {
       await session.close();
     }
@@ -181,11 +198,13 @@ describe('MCP tool errors', () => {
         details: { requestId: REQUEST_ID },
       });
       expect(result.text).not.toContain(privateNote);
-      expect(consoleError).toHaveBeenCalledWith(`[${REQUEST_ID}] Unhandled MCP tool error:`, {
-        name: 'NonError',
-        thrownType: 'object',
+      expect(vi.mocked(write).mock.calls[0]?.[0]).toMatchObject({
+        severity: 'ERROR',
+        tool: 'list_users',
+        errorName: 'NonError',
+        errorMessage: 'thrown object',
       });
-      expect(JSON.stringify(consoleError.mock.calls)).not.toContain(privateNote);
+      expect(JSON.stringify(vi.mocked(write).mock.calls)).not.toContain(privateNote);
     } finally {
       await session.close();
     }
@@ -206,11 +225,16 @@ describe('MCP tool errors', () => {
       });
       expect(result.text).not.toContain(email);
       expect(result.text).not.toContain('not a safe id');
-      expect(consoleError).toHaveBeenCalledWith('[unknown] Unhandled MCP tool error:', {
-        name: 'NonError',
-        thrownType: 'string',
-        message: 'caller [redacted-email] exploded',
+      const logged = vi.mocked(write).mock.calls[0]?.[0] as { message: string };
+      expect(logged).toMatchObject({
+        severity: 'ERROR',
+        tool: 'list_users',
+        errorName: 'NonError',
+        errorMessage: 'caller [redacted-email] exploded',
       });
+      expect(logged.message.startsWith('Unhandled MCP tool error')).toBe(true);
+      expect(JSON.stringify(logged)).not.toContain('not a safe id');
+      expect(JSON.stringify(logged)).not.toContain(email);
     } finally {
       await session.close();
     }
@@ -229,12 +253,14 @@ describe('MCP tool errors', () => {
         message: SAFE_MESSAGE,
       });
       expect(result.text).not.toContain('FAILED_PRECONDITION');
-      expect(consoleError).toHaveBeenCalledWith(
-        '[unknown] Unhandled MCP tool error:',
-        expect.objectContaining({
-          message: '9 FAILED_PRECONDITION: missing index',
-        }),
-      );
+      const logged = vi.mocked(write).mock.calls[0]?.[0] as {
+        message: string;
+        errorMessage?: string;
+        requestId?: string;
+      };
+      expect(logged.errorMessage).toBe('9 FAILED_PRECONDITION: missing index');
+      expect(logged.message).toContain('Unhandled MCP tool error (tool list_users)');
+      expect(logged.requestId).toBeUndefined();
     } finally {
       await session.close();
     }

@@ -1,6 +1,7 @@
 import { isUiClientSurface, type ActorType } from '@agent-kanban/shared';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { write } from 'firebase-functions/logger';
+import { logCaughtError } from './errorLog.js';
 import type { McpObservation } from '../types/express.js';
 
 export const REQUEST_LOG_MESSAGE = 'request';
@@ -448,8 +449,16 @@ export function createRequestLogMiddleware(
             mcpDurationMs: observation ? elapsedMs(observation.startedNs, finishedNs) : undefined,
           }),
         );
-      } catch {
-        console.error('Failed to write request log');
+      } catch (error) {
+        logCaughtError('Failed to write request log', error, {
+          requestId: typeof req.requestId === 'string' ? req.requestId : undefined,
+          method: req.method,
+          route: resolveRequestRoute({
+            path: typeof req.path === 'string' ? req.path : '',
+            baseUrl: req.baseUrl,
+            routePath: req.route?.path,
+          }),
+        });
       }
     });
 

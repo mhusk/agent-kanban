@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   APP_NAME,
@@ -75,6 +76,7 @@ import {
 import { weeklyAnalyticsHandler } from '../handlers/analytics.js';
 import { listTagsHandler } from '../handlers/tags.js';
 import { listUsersHandler } from '../handlers/users.js';
+import { logCaughtError } from '../lib/errorLog.js';
 import { AppError } from '../lib/errors.js';
 import { MCP_PAGE_BYTE_BUDGET } from '../lib/responseBudget.js';
 import type { AuthContext } from '../types/express.js';
@@ -91,6 +93,7 @@ export interface CreateMcpServerOptions {
 const MAX_AGENT_NAME_LENGTH = 120;
 export const DEFAULT_MCP_MAX_RESPONSE_BYTES = 18_000;
 const MCP_DEFAULT_PAGE_LIMIT = 25;
+const activeToolName = new AsyncLocalStorage<string>();
 
 /**
  * Stamps `actorType: 'agent'` on every `/mcp` invocation (including OAuth 2.1 JWT
@@ -148,19 +151,9 @@ export function okToolResult(
 }
 
 const SAFE_REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
-const MAX_LOGGED_ERROR_TEXT = 2_000;
-const MAX_LOGGED_ERROR_STACK = 4_000;
 
 const UNEXPECTED_TOOL_ERROR_MESSAGE =
   'The server hit an unexpected error while running this tool. Retrying once is reasonable; if the same call fails again, stop retrying and report the server-side problem.';
-
-interface UnexpectedToolErrorLog {
-  name: string;
-  thrownType?: string;
-  code?: string | number;
-  message?: string;
-  stack?: string;
-}
 
 function safeRequestId(requestId: string | undefined): string | undefined {
   if (requestId !== undefined && SAFE_REQUEST_ID_PATTERN.test(requestId)) {
@@ -169,64 +162,18 @@ function safeRequestId(requestId: string | undefined): string | undefined {
   return undefined;
 }
 
-function redactForLog(value: string): string {
-  return value
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
-    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
-    .replace(/\bak_[A-Za-z0-9]{8}_[A-Za-z0-9_-]{20,}\b/g, '[redacted-token]')
-    .replace(/\bsk_(?:live|test|staging)_[A-Za-z0-9_-]+\b/g, '[redacted-token]')
-    .replace(/\bwhsec_[A-Za-z0-9+/=_-]{8,}\b/g, '[redacted-token]')
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[redacted-jwt]');
-}
-
-function clip(value: string, maxLength: number): string {
-  if (value.length <= maxLength) {
-    return value;
-  }
-  return `${value.slice(0, maxLength)}…`;
-}
-
-function readErrorCode(error: Error): string | number | undefined {
-  if (!('code' in error)) {
-    return undefined;
-  }
-  const code = (error as { code?: unknown }).code;
-  if (typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 999) {
-    return code;
-  }
-  if (typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(code)) {
-    return code;
-  }
-  return undefined;
-}
-
-function describeUnexpectedToolError(error: unknown): UnexpectedToolErrorLog {
-  if (error instanceof Error) {
-    const code = readErrorCode(error);
-    return {
-      name: clip(redactForLog(error.name), 80),
-      ...(code !== undefined ? { code } : {}),
-      message: clip(redactForLog(error.message), MAX_LOGGED_ERROR_TEXT),
-      ...(typeof error.stack === 'string'
-        ? { stack: clip(redactForLog(error.stack), MAX_LOGGED_ERROR_STACK) }
-        : {}),
-    };
-  }
-
-  const thrownType = error === null ? 'null' : typeof error;
-  if (typeof error === 'string') {
-    return {
-      name: 'NonError',
-      thrownType,
-      message: clip(redactForLog(error), MAX_LOGGED_ERROR_TEXT),
-    };
-  }
-  return { name: 'NonError', thrownType };
-}
-
-function logUnexpectedToolError(error: unknown, requestId: string | undefined): void {
-  const id = safeRequestId(requestId) ?? 'unknown';
-  console.error(`[${id}] Unhandled MCP tool error:`, describeUnexpectedToolError(error));
+function logUnexpectedToolError(
+  error: unknown,
+  requestId: string | undefined,
+  agentName: string | undefined,
+): void {
+  logCaughtError('Unhandled MCP tool error', error, {
+    requestId,
+    tool: activeToolName.getStore(),
+    method: 'POST',
+    route: '/mcp',
+    agentName,
+  });
 }
 
 function unexpectedToolErrorMessage(requestId: string | undefined): string {
@@ -236,7 +183,7 @@ function unexpectedToolErrorMessage(requestId: string | undefined): string {
   return `${UNEXPECTED_TOOL_ERROR_MESSAGE} Include request id ${requestId}.`;
 }
 
-function errorToolResult(error: unknown, requestId?: string) {
+function errorToolResult(error: unknown, requestId?: string, agentName?: string) {
   if (error instanceof AppError) {
     return {
       isError: true,
@@ -255,7 +202,7 @@ function errorToolResult(error: unknown, requestId?: string) {
     };
   }
 
-  logUnexpectedToolError(error, requestId);
+  logUnexpectedToolError(error, requestId, agentName);
   const id = safeRequestId(requestId);
   return {
     isError: true,
@@ -274,11 +221,16 @@ function errorToolResult(error: unknown, requestId?: string) {
   };
 }
 
-async function runTool(fn: () => Promise<unknown>, maxResponseBytes?: number, requestId?: string) {
+async function runTool(
+  fn: () => Promise<unknown>,
+  maxResponseBytes: number | undefined,
+  requestId: string | undefined,
+  agentName: string | undefined,
+) {
   try {
     return okToolResult(await fn(), maxResponseBytes);
   } catch (error) {
-    return errorToolResult(error, requestId);
+    return errorToolResult(error, requestId, agentName);
   }
 }
 
@@ -293,12 +245,24 @@ export function createMcpServer(
 
   const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MCP_MAX_RESPONSE_BYTES;
   const requestId = options.requestId;
-  const invokeTool = (fn: () => Promise<unknown>) => runTool(fn, maxResponseBytes, requestId);
+  const headerAgentName = options.headerAgentName;
+  const invokeTool = (fn: () => Promise<unknown>) =>
+    runTool(fn, maxResponseBytes, requestId, headerAgentName);
+  const registerToolOnServer = server.registerTool.bind(server);
+  const registerTool: McpServer['registerTool'] = (name, config, cb) => {
+    // The SDK callback is generic. Keep the registered name on the async context
+    // so the error log can name the tool without threading it through every handler.
+    const tracked = ((...callArgs: unknown[]) =>
+      activeToolName.run(name, () =>
+        (cb as (...args: unknown[]) => ReturnType<typeof cb>)(...callArgs),
+      )) as unknown as typeof cb;
+    return registerToolOnServer(name, config, tracked);
+  };
   const agentAuth = (argAgentName?: string) =>
     toMcpAgentAuth(baseAuth, options.headerAgentName, argAgentName);
 
   // 1. list_cards
-  server.registerTool(
+  registerTool(
     'list_cards',
     {
       description:
@@ -330,7 +294,7 @@ export function createMcpServer(
       ),
   );
 
-  server.registerTool(
+  registerTool(
     'list_recurring_cards',
     {
       description:
@@ -352,7 +316,7 @@ export function createMcpServer(
   );
 
   // 2. get_card
-  server.registerTool(
+  registerTool(
     'get_card',
     {
       description:
@@ -380,7 +344,7 @@ export function createMcpServer(
   );
 
   // 3. get_card_by_trello
-  server.registerTool(
+  registerTool(
     'get_card_by_trello',
     {
       description:
@@ -396,7 +360,7 @@ export function createMcpServer(
   );
 
   // 4. search_cards
-  server.registerTool(
+  registerTool(
     'search_cards',
     {
       description:
@@ -418,7 +382,7 @@ export function createMcpServer(
   );
 
   // 5. get_workspace_snapshot
-  server.registerTool(
+  registerTool(
     'get_workspace_snapshot',
     {
       description:
@@ -441,7 +405,7 @@ export function createMcpServer(
       ),
   );
 
-  server.registerTool(
+  registerTool(
     'list_tags',
     {
       description:
@@ -453,7 +417,7 @@ export function createMcpServer(
     async (args) => invokeTool(() => listTagsHandler(agentAuth(), args)),
   );
 
-  server.registerTool(
+  registerTool(
     'get_weekly_analytics',
     {
       description:
@@ -477,7 +441,7 @@ export function createMcpServer(
       ),
   );
 
-  server.registerTool(
+  registerTool(
     'list_users',
     {
       description:
@@ -498,7 +462,7 @@ export function createMcpServer(
   );
 
   // 6. smart_query_cards
-  server.registerTool(
+  registerTool(
     'smart_query_cards',
     {
       description:
@@ -517,7 +481,7 @@ export function createMcpServer(
   );
 
   // 7. get_activity
-  server.registerTool(
+  registerTool(
     'get_activity',
     {
       description:
@@ -541,7 +505,7 @@ export function createMcpServer(
   );
 
   // 8. create_card
-  server.registerTool(
+  registerTool(
     'create_card',
     {
       description:
@@ -610,7 +574,7 @@ export function createMcpServer(
   );
 
   // 9. update_card
-  server.registerTool(
+  registerTool(
     'update_card',
     {
       description:
@@ -678,7 +642,7 @@ export function createMcpServer(
   );
 
   // 10. change_card_status
-  server.registerTool(
+  registerTool(
     'change_card_status',
     {
       description: 'Change a card status between todo, doing, blocked, and done.',
@@ -695,7 +659,7 @@ export function createMcpServer(
   );
 
   // 11. complete_card
-  server.registerTool(
+  registerTool(
     'complete_card',
     {
       description:
@@ -715,7 +679,7 @@ export function createMcpServer(
       ),
   );
 
-  server.registerTool(
+  registerTool(
     'request_card_rescore',
     {
       description:
@@ -732,7 +696,7 @@ export function createMcpServer(
   );
 
   // 12. archive_card
-  server.registerTool(
+  registerTool(
     'archive_card',
     {
       description: 'Archive or unarchive a card.',
@@ -749,7 +713,7 @@ export function createMcpServer(
   );
 
   // 13. bulk_update_priorities
-  server.registerTool(
+  registerTool(
     'bulk_update_priorities',
     {
       description:
@@ -771,7 +735,7 @@ export function createMcpServer(
   );
 
   // 14. bulk_update_cards
-  server.registerTool(
+  registerTool(
     'bulk_update_cards',
     {
       description:
@@ -790,7 +754,7 @@ export function createMcpServer(
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'bulk_complete_cards',
     {
       description:
@@ -813,7 +777,7 @@ export function createMcpServer(
   );
 
   // 15. add_comment
-  server.registerTool(
+  registerTool(
     'add_comment',
     {
       description:
@@ -830,7 +794,7 @@ export function createMcpServer(
   );
 
   // 16. manage_checklist
-  server.registerTool(
+  registerTool(
     'manage_checklist',
     {
       description:
@@ -901,7 +865,7 @@ export function createMcpServer(
   );
 
   // 17. toggle_checklist_item
-  server.registerTool(
+  registerTool(
     'toggle_checklist_item',
     {
       description:
@@ -932,7 +896,7 @@ export function createMcpServer(
   );
 
   // 18. manage_link
-  server.registerTool(
+  registerTool(
     'manage_link',
     {
       description: 'Add or remove an HTTP/HTTPS link attachment on a card.',
@@ -958,7 +922,7 @@ export function createMcpServer(
   );
 
   // 19. list_events
-  server.registerTool(
+  registerTool(
     'list_events',
     {
       description:
@@ -980,7 +944,7 @@ export function createMcpServer(
   );
 
   // 20. manage_subscriptions
-  server.registerTool(
+  registerTool(
     'manage_subscriptions',
     {
       description:
@@ -1013,7 +977,7 @@ export function createMcpServer(
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'list_notes',
     {
       description:
@@ -1039,7 +1003,7 @@ export function createMcpServer(
       ),
   );
 
-  server.registerTool(
+  registerTool(
     'get_note',
     {
       description:
@@ -1059,7 +1023,7 @@ export function createMcpServer(
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'search_notes',
     {
       description:
@@ -1081,7 +1045,7 @@ export function createMcpServer(
       ),
   );
 
-  server.registerTool(
+  registerTool(
     'create_note',
     {
       description:
@@ -1105,7 +1069,7 @@ export function createMcpServer(
       }),
   );
 
-  server.registerTool(
+  registerTool(
     'update_note',
     {
       description:
@@ -1128,7 +1092,7 @@ export function createMcpServer(
       invokeTool(() => updateNoteHandler(agentAuth(agentName), noteId, body)),
   );
 
-  server.registerTool(
+  registerTool(
     'archive_note',
     {
       description:
@@ -1144,7 +1108,7 @@ export function createMcpServer(
       invokeTool(() => archiveNoteHandler(agentAuth(agentName), noteId, body)),
   );
 
-  server.registerTool(
+  registerTool(
     'export_notes',
     {
       description:

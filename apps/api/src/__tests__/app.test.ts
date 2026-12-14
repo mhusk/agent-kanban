@@ -1,15 +1,19 @@
 import type { NextFunction, Request, Response } from 'express';
+import { write } from 'firebase-functions/logger';
 import { describe, expect, it, vi } from 'vitest';
 import { z, ZodError } from 'zod';
 import {
   AppError,
   errorHandler,
-  formatProductionUnhandledError,
   parseWithSchema,
   requestIdMiddleware,
   validateRequest,
 } from '../app.js';
 import { assertEmulatorAuthAllowed, readConfig } from '../config.js';
+
+vi.mock('firebase-functions/logger', () => ({
+  write: vi.fn(),
+}));
 
 function createMockResponse() {
   const headers = new Map<string, string>();
@@ -39,6 +43,25 @@ function createMockResponse() {
     getJson: () => jsonBody,
     getHeader: (name: string) => headers.get(name.toLowerCase()),
   };
+}
+
+function loggingRequest(agentName = 'Chief of Staff'): Request {
+  return {
+    requestId: 'test-req-1',
+    method: 'PATCH',
+    path: '/api/cards/card-1',
+    baseUrl: '/api',
+    route: { path: '/cards/:id' },
+    header(name: string) {
+      if (name.toLowerCase() === 'x-agent-name') {
+        return agentName;
+      }
+      if (name.toLowerCase() === 'authorization') {
+        return `Bearer ${'h'.repeat(24)}`;
+      }
+      return undefined;
+    },
+  } as unknown as Request;
 }
 
 describe('API config & emulator auth guard', () => {
@@ -163,7 +186,8 @@ describe('Express middleware, Zod validation helper & structured error handler',
   });
 
   it('formats AppError, ZodError, body-parser errors, and unexpected errors consistently', () => {
-    const req = { requestId: 'test-req-1' } as unknown as Request;
+    vi.mocked(write).mockClear();
+    const req = loggingRequest();
     const next = vi.fn() as unknown as NextFunction;
 
     const m1 = createMockResponse();
@@ -199,8 +223,8 @@ describe('Express middleware, Zod validation helper & structured error handler',
     errorHandler(parseFailed, req, m4.res, next);
     expect(m4.getStatus()).toBe(400);
     expect((m4.getJson() as { error: { code: string } }).error.code).toBe('INVALID_JSON');
+    expect(write).not.toHaveBeenCalled();
 
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const m5 = createMockResponse();
     errorHandler(new Error('Sensitive internal failure'), req, m5.res, next);
     expect(m5.getStatus()).toBe(500);
@@ -210,22 +234,30 @@ describe('Express middleware, Zod validation helper & structured error handler',
         message: 'Internal server error',
       },
     });
-    consoleErrorSpy.mockRestore();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(write).mock.calls[0]?.[0]).toMatchObject({
+      severity: 'ERROR',
+      method: 'PATCH',
+      route: '/api/cards/:id',
+      agentName: 'Chief of Staff',
+      errorMessage: 'Sensitive internal failure',
+    });
   });
 
-  it('logs only the error name and a clipped message in production', () => {
+  it('logs a structured redacted error in production and in the emulator', () => {
     const prevNodeEnv = process.env.NODE_ENV;
     const prevEmulator = process.env.FUNCTIONS_EMULATOR;
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const req = { requestId: 'test-req-1' } as unknown as Request;
+    vi.mocked(write).mockClear();
+    const req = loggingRequest();
     const next = vi.fn() as unknown as NextFunction;
 
     const tail = 'TAIL_MARKER';
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signaturevalue';
+    const authToken = 'h'.repeat(24);
     const failure = new Error(
-      `Bearer header.payload.sig alex@example.test ${jwt} ${'a'.repeat(500)}${tail}`,
+      `Bearer header.payload.sig alex@example.test ${jwt} ${'a'.repeat(2_000)}${tail}`,
     );
-    failure.stack = 'Error: secret-stack-line\n    at shouldNotAppear';
+    failure.stack = `Error: Bearer ${authToken} alex@example.test\n    at handler (cards.ts:10:5)`;
 
     try {
       process.env.NODE_ENV = 'production';
@@ -234,34 +266,52 @@ describe('Express middleware, Zod validation helper & structured error handler',
       const mock = createMockResponse();
       errorHandler(failure, req, mock.res, next);
       expect(mock.getStatus()).toBe(500);
-      expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
-      expect(consoleErrorSpy.mock.calls[0]).toHaveLength(1);
-      const line = consoleErrorSpy.mock.calls[0]?.[0];
-      expect(line).toBe(formatProductionUnhandledError('test-req-1', failure));
-      expect(typeof line).toBe('string');
-      expect(line).toContain('[test-req-1] Unhandled API error: Error:');
-      expect(line).not.toContain('secret-stack-line');
-      expect(line).not.toContain('shouldNotAppear');
-      expect(line).not.toContain('alex@example.test');
-      expect(line).toContain('[redacted-email]');
-      expect(line).toContain('Bearer [redacted]');
-      expect(line).not.toContain(jwt);
-      expect(line).toContain('[redacted-jwt]');
-      expect(line).not.toContain(tail);
-      expect(String(line).endsWith('…')).toBe(true);
+      expect(write).toHaveBeenCalledTimes(1);
+      const entry = vi.mocked(write).mock.calls[0]?.[0] as {
+        message: string;
+        stack?: string;
+        errorMessage?: string;
+      };
+      expect(entry).toMatchObject({
+        severity: 'ERROR',
+        requestId: 'test-req-1',
+        method: 'PATCH',
+        route: '/api/cards/:id',
+        agentName: 'Chief of Staff',
+        errorName: 'Error',
+      });
+      expect(entry.message).toContain('[test-req-1] Unhandled API error (PATCH /api/cards/:id)');
+      expect(entry.message).toContain('[redacted-email]');
+      expect(entry.message).toContain('Bearer [redacted]');
+      expect(entry.message).toContain('[redacted-jwt]');
+      expect(entry.stack).toContain('at handler');
+      const serialized = JSON.stringify(entry);
+      expect(serialized).not.toContain('alex@example.test');
+      expect(serialized).not.toContain(jwt);
+      expect(serialized).not.toContain(authToken);
+      expect(serialized).not.toContain(tail);
+      expect(serialized).not.toContain('Authorization');
+      expect(entry.errorMessage?.endsWith('…')).toBe(true);
 
-      consoleErrorSpy.mockClear();
-      const objectFailure = { body: 'request-payload-secret' };
+      vi.mocked(write).mockClear();
+      const objectFailure = { body: 'request-payload-secret', title: 'Buy oat milk tonight' };
       errorHandler(objectFailure, req, createMockResponse().res, next);
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        '[test-req-1] Unhandled API error: NonError (object)',
-      );
-      expect(JSON.stringify(consoleErrorSpy.mock.calls)).not.toContain('request-payload-secret');
+      const objectEntry = vi.mocked(write).mock.calls[0]?.[0];
+      expect(objectEntry).toMatchObject({
+        severity: 'ERROR',
+        errorName: 'NonError',
+        errorMessage: 'thrown object',
+      });
+      expect(JSON.stringify(objectEntry)).not.toContain('request-payload-secret');
+      expect(JSON.stringify(objectEntry)).not.toContain('Buy oat milk tonight');
 
-      consoleErrorSpy.mockClear();
+      vi.mocked(write).mockClear();
       process.env.FUNCTIONS_EMULATOR = 'true';
       errorHandler(failure, req, createMockResponse().res, next);
-      expect(consoleErrorSpy).toHaveBeenCalledWith('[test-req-1] Unhandled API error:', failure);
+      const emulatorEntry = vi.mocked(write).mock.calls[0]?.[0];
+      expect(emulatorEntry).toMatchObject({ severity: 'ERROR', errorName: 'Error' });
+      expect(JSON.stringify(emulatorEntry)).not.toContain(authToken);
+      expect(JSON.stringify(emulatorEntry)).not.toContain('alex@example.test');
     } finally {
       if (prevNodeEnv === undefined) {
         delete process.env.NODE_ENV;
@@ -273,7 +323,6 @@ describe('Express middleware, Zod validation helper & structured error handler',
       } else {
         process.env.FUNCTIONS_EMULATOR = prevEmulator;
       }
-      consoleErrorSpy.mockRestore();
     }
   });
 });

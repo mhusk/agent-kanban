@@ -5,6 +5,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { EventSchema, type Event } from '@agent-kanban/shared';
 import { createApp } from './app.js';
 import { getConfig } from './config.js';
+import { logCaughtError, safeLogId } from './lib/errorLog.js';
 import { runDailyMaintenance } from './jobs/dailyMaintenance.js';
 import { runDueScanner } from './jobs/dueScanner.js';
 import {
@@ -48,7 +49,8 @@ export async function processCreatedEvent(
   try {
     await runPush(event);
   } catch (error) {
-    console.error(`Push dispatch failed for event "${event.id}":`, error);
+    const eventId = safeLogId(event.id) ?? 'unknown';
+    logCaughtError(`Push dispatch failed for event ${eventId}`, error);
   }
 }
 
@@ -69,7 +71,8 @@ export const onEventCreated = onDocumentCreated(
       id: snapEvent.params.eventId,
     });
     if (!parsed.success) {
-      console.error(`Invalid event doc "${snapEvent.params.eventId}":`, parsed.error.flatten());
+      const eventId = safeLogId(snapEvent.params.eventId) ?? 'unknown';
+      logCaughtError(`Invalid event document ${eventId}`, parsed.error);
       return;
     }
     await processCreatedEvent(parsed.data);
