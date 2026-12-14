@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ActivitySchema,
   CardSchema,
   EventSchema,
   HouseholdNoteSchema,
+  type Activity,
   type Card,
   type Event,
   type EventType,
@@ -10,7 +12,11 @@ import {
 } from '@agent-kanban/shared';
 import type { Firestore } from 'firebase-admin/firestore';
 import { listEventsHandler } from '../handlers/events.js';
-import { searchCardsHandler } from '../handlers/cards.js';
+import {
+  listCardActivityHandler,
+  listRecurringCardsHandler,
+  searchCardsHandler,
+} from '../handlers/cards.js';
 import { exportNotesHandler, listNotesHandler, searchNotesHandler } from '../handlers/notes.js';
 import { DEFAULT_MCP_MAX_RESPONSE_BYTES, okToolResult } from '../mcp/server.js';
 import type { AuthContext } from '../types/express.js';
@@ -52,6 +58,7 @@ class FakeQuery {
   constructor(
     private readonly docs: readonly StoredDoc[],
     private readonly limits: number[],
+    private readonly unbounded: boolean,
   ) {}
 
   where(field: string, op: Filter['op'], value: unknown): this {
@@ -84,17 +91,21 @@ class FakeQuery {
     docs: Array<{ id: string; data: () => Record<string, unknown> }>;
     size: number;
   }> {
-    if (this.limitN === undefined) {
+    if (this.limitN === undefined && !this.unbounded) {
       throw new Error('unbounded query');
     }
-    this.limits.push(this.limitN);
+    if (this.limitN !== undefined) {
+      this.limits.push(this.limitN);
+    }
     let rows = this.docs.filter((doc) => this.filters.every((filter) => matches(doc, filter)));
     rows = [...rows].sort((left, right) => compareDocs(left, right, this.orders));
     if (this.cursor !== undefined) {
       const cursor = this.cursor;
       rows = rows.filter((doc) => compareDocs(doc, cursor, this.orders) > 0);
     }
-    rows = rows.slice(0, this.limitN);
+    if (this.limitN !== undefined) {
+      rows = rows.slice(0, this.limitN);
+    }
     return {
       size: rows.length,
       docs: rows.map((doc) => ({
@@ -144,17 +155,21 @@ function compareDocs(left: StoredDoc, right: StoredDoc, orders: readonly Order[]
   return lastDir === 'asc' ? idAscending : -idAscending;
 }
 
-function createFakeDb(seed: Record<string, StoredDoc[]>): { db: Firestore; limits: number[] } {
+function createFakeDb(
+  seed: Record<string, StoredDoc[]>,
+  options?: { unbounded?: boolean },
+): { db: Firestore; limits: number[] } {
   const limits: number[] = [];
+  const unbounded = options?.unbounded === true;
   const db = {
     collection(name: string) {
       const docs = seed[name] ?? [];
       return {
         where(field: string, op: Filter['op'], value: unknown) {
-          return new FakeQuery(docs, limits).where(field, op, value);
+          return new FakeQuery(docs, limits, unbounded).where(field, op, value);
         },
         orderBy(field: string, dir: 'asc' | 'desc') {
-          return new FakeQuery(docs, limits).orderBy(field, dir);
+          return new FakeQuery(docs, limits, unbounded).orderBy(field, dir);
         },
         doc(id: string) {
           return {
@@ -182,6 +197,7 @@ function makeEvent(
   type: EventType,
   createdAt: string,
   visibleToUserIds: string[] = ['user-alex'],
+  payload: Record<string, unknown> = {},
 ): Event {
   return EventSchema.parse({
     id,
@@ -190,9 +206,23 @@ function makeEvent(
     visibleToUserIds,
     actor: { actorType: 'human', actorId: 'user-alex' },
     note: null,
-    payload: {},
+    payload,
     createdAt,
     deliveries: {},
+  });
+}
+
+function makeActivity(overrides: Partial<Activity> & { id: string }): Activity {
+  return ActivitySchema.parse({
+    cardId: 'card-1',
+    visibleToUserIds: ['user-alex'],
+    actorType: 'human',
+    actorId: 'user-alex',
+    action: 'card.updated',
+    diff: {},
+    note: null,
+    createdAt: '2026-06-01T00:00:00.000Z',
+    ...overrides,
   });
 }
 
@@ -718,5 +748,294 @@ describe('bounded Firestore reads', () => {
     expect(ids).toEqual(expected.map((note) => note.id));
     expect(trimmedTags).toBeGreaterThanOrEqual(0);
     expect(firstPageBytes).toBeLessThanOrEqual(15_000 + 800);
+  });
+
+  it('keeps a card search page under the MCP cap when a hit has an unbounded URL', async () => {
+    const longUrl = `https://example.test/?q=${'u'.repeat(30_000)}`;
+    const { db } = createFakeDb({
+      cards: store([
+        makeCard({
+          id: 'card-url',
+          title: 'Hose link',
+          description: 'hose',
+          trelloUrl: longUrl,
+          updatedAt: '2026-06-02T00:00:00.000Z',
+          searchTokens: ['hose'],
+        }),
+        makeCard({
+          id: 'card-short',
+          title: 'Hose short',
+          description: 'hose',
+          updatedAt: '2026-06-01T00:00:00.000Z',
+          searchTokens: ['hose'],
+        }),
+      ]),
+    });
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let trimmedUrl = false;
+    for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
+      const page = await searchCardsHandler(
+        alex,
+        { q: 'hose', ...(cursor !== undefined ? { cursor } : {}) },
+        { db, defaultLimit: 25, maxPageBytes: 15_000 },
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+      expect(okToolResult(page).isError).not.toBe(true);
+      const urlHit = page.cards.find((card) => card.id === 'card-url');
+      if (urlHit !== undefined) {
+        trimmedUrl = true;
+        expect(urlHit.textTrimmed).toBe(true);
+        expect(urlHit.trelloUrl?.length ?? 0).toBeLessThan(longUrl.length);
+      }
+      ids.push(...page.cards.map((card) => card.id));
+      if (page.hasMore !== true) {
+        break;
+      }
+      cursor = page.nextCursor ?? undefined;
+    }
+    expect(trimmedUrl).toBe(true);
+    expect(ids).toEqual(['card-url', 'card-short']);
+  });
+
+  it('pages get_activity inside the MCP cap and trims a long diff', async () => {
+    const card = makeCard({ id: 'card-1', title: 'Garden hose' });
+    const activity = [
+      makeActivity({
+        id: 'act-huge',
+        createdAt: '2026-08-01T00:00:00.000Z',
+        diff: { description: { from: '', to: 'x'.repeat(20_000) } },
+      }),
+      ...Array.from({ length: 30 }, (_, index) =>
+        makeActivity({
+          id: `act-${String(index).padStart(2, '0')}`,
+          createdAt: new Date(Date.UTC(2026, 5, 1, 0, index, 0)).toISOString(),
+          note: `note ${index}`,
+        }),
+      ),
+    ];
+    const { db } = createFakeDb({ cards: store([card]), activity: store(activity) });
+    const rest = await listCardActivityHandler(alex, 'card-1', {}, { db });
+    expect(JSON.stringify(rest.activity[0]?.diff)).toContain('x'.repeat(20_000));
+    expect(Buffer.byteLength(JSON.stringify(rest), 'utf8')).toBeGreaterThan(
+      DEFAULT_MCP_MAX_RESPONSE_BYTES,
+    );
+
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let sawTrimmed = false;
+    for (let pageNumber = 0; pageNumber < 40; pageNumber += 1) {
+      const page = await listCardActivityHandler(
+        alex,
+        'card-1',
+        {
+          limit: 100,
+          ...(cursor !== undefined ? { cursor } : {}),
+        },
+        { db, defaultLimit: 25, maxPageBytes: 15_000 },
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+      expect(okToolResult(page).isError).not.toBe(true);
+      expect(page.returned).toBe(page.activity.length);
+      expect(page.activity.length).toBeGreaterThan(0);
+      const huge = page.activity.find((entry) => entry.id === 'act-huge');
+      if (huge !== undefined) {
+        sawTrimmed = true;
+        expect(huge.textTrimmed).toBe(true);
+        expect(JSON.stringify(huge.diff).length).toBeLessThan(20_000);
+      }
+      ids.push(...page.activity.map((entry) => entry.id));
+      if (page.hasMore !== true) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      cursor = page.nextCursor ?? undefined;
+      if (pageNumber === 39) {
+        throw new Error('activity paging did not finish');
+      }
+    }
+
+    const expected = [...activity].sort(
+      (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt),
+    );
+    expect(ids).toEqual(expected.map((entry) => entry.id));
+    expect(sawTrimmed).toBe(true);
+  });
+
+  it('pages list_events inside the MCP cap, accepts cursor, and keeps the poll watermark', async () => {
+    const events = [
+      makeEvent('evt-huge', 'card.updated', '2026-06-01T00:00:00.000Z', ['user-alex'], {
+        diff: { description: { from: '', to: 'y'.repeat(20_000) } },
+      }),
+      ...Array.from({ length: 30 }, (_, index) =>
+        makeEvent(
+          `evt-${String(index).padStart(2, '0')}`,
+          'card.updated',
+          new Date(Date.UTC(2026, 6, 1, 0, index, 0)).toISOString(),
+        ),
+      ),
+    ];
+    const { db } = createFakeDb({ events: store(events) });
+    const mcpDeps = { db, defaultLimit: 25, maxPageBytes: 15_000 };
+    await expect(
+      listEventsHandler(alex, { since: 'evt-00', cursor: 'evt-01' }, mcpDeps),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let sawTrimmed = false;
+    for (let pageNumber = 0; pageNumber < 40; pageNumber += 1) {
+      const page = await listEventsHandler(
+        alex,
+        cursor !== undefined ? { cursor, limit: 100 } : { limit: 100 },
+        mcpDeps,
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+      expect(okToolResult(page).isError).not.toBe(true);
+      expect(page.returned).toBe(page.events.length);
+      const huge = page.events.find((event) => event.id === 'evt-huge');
+      if (huge !== undefined) {
+        sawTrimmed = true;
+        expect(huge.textTrimmed).toBe(true);
+        expect(JSON.stringify(huge.payload).length).toBeLessThan(20_000);
+      }
+      ids.push(...page.events.map((event) => event.id));
+      if (page.hasMore !== true) {
+        expect(page.nextCursor).toBe(page.events[page.events.length - 1]?.id ?? null);
+        break;
+      }
+      cursor = page.nextCursor ?? undefined;
+      if (pageNumber === 39) {
+        throw new Error('event paging did not finish');
+      }
+    }
+
+    expect(ids).toEqual(events.map((event) => event.id));
+    expect(sawTrimmed).toBe(true);
+
+    const first = await listEventsHandler(alex, { limit: 1 }, mcpDeps);
+    const byCursor = await listEventsHandler(alex, { cursor: first.nextCursor, limit: 1 }, mcpDeps);
+    const bySince = await listEventsHandler(alex, { since: first.nextCursor, limit: 1 }, mcpDeps);
+    expect(byCursor.events.map((event) => event.id)).toEqual(['evt-00']);
+    expect(bySince.events.map((event) => event.id)).toEqual(
+      byCursor.events.map((event) => event.id),
+    );
+  });
+
+  it('pages list_recurring_cards inside the MCP cap and leaves the full REST schedule unpaged', async () => {
+    const now = new Date('2026-06-01T00:00:00.000Z');
+    const recurrence = {
+      type: 'interval_after_completion' as const,
+      every: 7,
+      unit: 'days' as const,
+      timezone: 'UTC',
+    };
+    const cards = [
+      ...Array.from({ length: 12 }, (_, index) =>
+        makeCard({
+          id: `card-r-${String(index).padStart(2, '0')}`,
+          title: `Recurring ${index}`,
+          description: `detail ${'r'.repeat(12_000)}`,
+          recurrence,
+          due: new Date(Date.UTC(2026, 6, 1 + index)).toISOString(),
+          dueHasTime: true,
+        }),
+      ),
+      makeCard({
+        id: 'card-r-huge',
+        title: 'Huge recurring',
+        description: 'h'.repeat(20_000),
+        trelloUrl: `https://example.test/?q=${'u'.repeat(20_000)}`,
+        recurrence,
+        due: '2026-08-01T00:00:00.000Z',
+        dueHasTime: true,
+      }),
+      makeCard({
+        id: 'card-deferred',
+        title: 'Snoozed',
+        description: 'later',
+        deferUntil: '2027-01-01T00:00:00.000Z',
+      }),
+      makeCard({
+        id: 'card-follow',
+        title: 'Blocked follow-up',
+        description: 'waiting',
+        status: 'blocked',
+        followUpAt: '2026-07-01T00:00:00.000Z',
+      }),
+      makeCard({
+        id: 'card-hidden',
+        title: 'Hidden recurring',
+        description: 'secret',
+        recurrence,
+        visibleToUserIds: ['user-sam'],
+        assignedUserIds: ['user-sam'],
+      }),
+    ];
+    const { db } = createFakeDb({ cards: store(cards) }, { unbounded: true });
+    const deps = {
+      db,
+      householdTimezone: 'UTC',
+      now: () => now,
+    };
+    const rest = await listRecurringCardsHandler(alex, { horizonDays: 60 }, deps);
+    expect(rest.hasMore).toBeUndefined();
+    expect(rest.recurring.some((entry) => entry.card.id === 'card-hidden')).toBe(false);
+    expect(Buffer.byteLength(JSON.stringify(rest), 'utf8')).toBeGreaterThan(
+      DEFAULT_MCP_MAX_RESPONSE_BYTES,
+    );
+
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let sawTrimmed = false;
+    for (let pageNumber = 0; pageNumber < 40; pageNumber += 1) {
+      const page = await listRecurringCardsHandler(
+        alex,
+        { horizonDays: 60, limit: 50, ...(cursor !== undefined ? { cursor } : {}) },
+        { ...deps, defaultLimit: 25, maxPageBytes: 15_000 },
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+      expect(okToolResult(page).isError).not.toBe(true);
+      const rowCount =
+        page.recurring.length + page.deferredCards.length + page.followUpCards.length;
+      expect(page.returned).toBe(rowCount);
+      expect(rowCount).toBeGreaterThan(0);
+      const huge = page.recurring.find((entry) => entry.card.id === 'card-r-huge');
+      if (huge !== undefined) {
+        sawTrimmed = true;
+        expect(huge.textTrimmed).toBe(true);
+        expect(huge.card.description.length).toBeLessThan(20_000);
+      }
+      const deferred = page.deferredCards.find((card) => card.id === 'card-deferred');
+      if (deferred !== undefined) {
+        expect(deferred.textTrimmed).toBeUndefined();
+      }
+      ids.push(
+        ...page.recurring.map((entry) => entry.card.id),
+        ...page.deferredCards.map((card) => card.id),
+        ...page.followUpCards.map((card) => card.id),
+      );
+      if (page.hasMore !== true) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      cursor = page.nextCursor ?? undefined;
+      if (pageNumber === 39) {
+        throw new Error('recurring paging did not finish');
+      }
+    }
+
+    expect(ids).toEqual([
+      ...Array.from({ length: 12 }, (_, index) => `card-r-${String(index).padStart(2, '0')}`),
+      'card-r-huge',
+      'card-deferred',
+      'card-follow',
+    ]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(sawTrimmed).toBe(true);
   });
 });

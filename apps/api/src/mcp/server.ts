@@ -76,6 +76,7 @@ import { weeklyAnalyticsHandler } from '../handlers/analytics.js';
 import { listTagsHandler } from '../handlers/tags.js';
 import { listUsersHandler } from '../handlers/users.js';
 import { AppError } from '../lib/errors.js';
+import { MCP_PAGE_BYTE_BUDGET } from '../lib/responseBudget.js';
 import type { AuthContext } from '../types/express.js';
 
 export interface CreateMcpServerOptions {
@@ -89,6 +90,7 @@ export interface CreateMcpServerOptions {
 
 const MAX_AGENT_NAME_LENGTH = 120;
 export const DEFAULT_MCP_MAX_RESPONSE_BYTES = 18_000;
+const MCP_DEFAULT_PAGE_LIMIT = 25;
 
 /**
  * Stamps `actorType: 'agent'` on every `/mcp` invocation (including OAuth 2.1 JWT
@@ -332,15 +334,19 @@ export function createMcpServer(
     'list_recurring_cards',
     {
       description:
-        'List visible non-archived recurring cards with projected occurrences, cadence, and effective lead days, plus currently deferred non-recurring cards. Also returns followUpCards: visible blocked cards with followUpAt set, including cards that are also recurring or snoozed. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor.',
+        'List visible non-archived recurring cards with projected occurrences, cadence, and effective lead days, plus currently deferred non-recurring cards. Also returns followUpCards: visible blocked cards with followUpAt set, including cards that are also recurring or snoozed. Pages rows across those three lists (`returned`, `hasMore`, `nextCursor`). Pass `cursor` for the next page. A row or card with `textTrimmed: true` shortened long text; call `get_card` for the full card. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor.',
       inputSchema: {
         horizonDays: z.number().int().min(1).max(366).optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+        cursor: z.string().trim().min(1).optional(),
       },
     },
     async (args) =>
       invokeTool(() =>
         listRecurringCardsHandler(agentAuth(), args, {
           householdTimezone: options.householdTimezone,
+          defaultLimit: MCP_DEFAULT_PAGE_LIMIT,
+          maxPageBytes: MCP_PAGE_BYTE_BUDGET,
         }),
       ),
   );
@@ -514,19 +520,24 @@ export function createMcpServer(
   server.registerTool(
     'get_activity',
     {
-      description: 'List paginated activity log entries for a specific card or globally.',
+      description:
+        'List activity for one card (`cardId`) or the whole household. Pages to the response budget (`returned`, `hasMore`, `nextCursor`). Pass `nextCursor` as `cursor` for the next page. An entry with `textTrimmed: true` shortened long text.',
       inputSchema: {
         cardId: EntityIdSchema.optional(),
         limit: z.number().int().min(1).max(100).optional(),
-        cursor: z.string().optional(),
+        cursor: z.string().trim().min(1).optional(),
       },
     },
     async ({ cardId, ...pagination }) =>
-      invokeTool(() =>
-        cardId
-          ? listCardActivityHandler(agentAuth(), cardId, pagination)
-          : listGlobalActivityHandler(agentAuth(), pagination),
-      ),
+      invokeTool(() => {
+        const pageDeps = {
+          defaultLimit: MCP_DEFAULT_PAGE_LIMIT,
+          maxPageBytes: MCP_PAGE_BYTE_BUDGET,
+        };
+        return cardId
+          ? listCardActivityHandler(agentAuth(), cardId, pagination, pageDeps)
+          : listGlobalActivityHandler(agentAuth(), pagination, pageDeps);
+      }),
   );
 
   // 8. create_card
@@ -950,14 +961,22 @@ export function createMcpServer(
   server.registerTool(
     'list_events',
     {
-      description: 'Poll visible domain events incrementally using `since` cursor.',
+      description:
+        'Poll visible domain events. Pass `since` or `cursor` (the previous `nextCursor`) to continue. Pages to the response budget (`returned`, `hasMore`, `nextCursor`). An event with `textTrimmed: true` shortened a long payload or note. When `hasMore` is false, `nextCursor` stays on the last event so the next poll does not replay older events.',
       inputSchema: {
-        since: z.string().optional(),
+        since: z.string().trim().min(1).optional(),
+        cursor: z.string().trim().min(1).optional(),
         limit: z.number().int().min(1).max(100).optional(),
         type: EventTypeSchema.optional(),
       },
     },
-    async (args) => invokeTool(() => listEventsHandler(agentAuth(), args)),
+    async (args) =>
+      invokeTool(() =>
+        listEventsHandler(agentAuth(), args, {
+          defaultLimit: MCP_DEFAULT_PAGE_LIMIT,
+          maxPageBytes: MCP_PAGE_BYTE_BUDGET,
+        }),
+      ),
   );
 
   // 20. manage_subscriptions
