@@ -1,9 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
-import { generateVAPIDKeys } from 'web-push';
 import type { Event, EventType } from '@agent-kanban/shared';
+import { write } from 'firebase-functions/logger';
+import { generateVAPIDKeys } from 'web-push';
+import { describe, expect, it, vi } from 'vitest';
 import { isPushConfigured, readConfig } from '../config.js';
 import { processCreatedEvent } from '../index.js';
+
+vi.mock('firebase-functions/logger', () => ({
+  write: vi.fn(),
+}));
 import {
   buildPushPlanForEvent,
   buildServerDeclarativePushPayload,
@@ -304,7 +309,7 @@ describe('Push recipient selection & declarative payload builder', () => {
     const event = makeEvent({ type: 'card.due_soon' });
     const dispatchWebhooks = vi.fn().mockResolvedValue(undefined);
     const dispatchPush = vi.fn().mockRejectedValue(new Error('Simulated APNs failure'));
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(write).mockClear();
 
     await expect(
       processCreatedEvent(event, { dispatchWebhooks, dispatchPush }),
@@ -313,6 +318,14 @@ describe('Push recipient selection & declarative payload builder', () => {
     expect(dispatchWebhooks).toHaveBeenCalledTimes(1);
     expect(dispatchWebhooks).toHaveBeenCalledWith(event);
     expect(dispatchPush).toHaveBeenCalledTimes(1);
-    errorSpy.mockRestore();
+    expect(vi.mocked(write).mock.calls[0]?.[0]).toMatchObject({
+      severity: 'ERROR',
+      errorName: 'Error',
+      errorMessage: 'Simulated APNs failure',
+    });
+    expect(JSON.stringify(vi.mocked(write).mock.calls[0]?.[0])).toContain(
+      'Push dispatch failed for event evt-1',
+    );
+    expect(JSON.stringify(vi.mocked(write).mock.calls)).not.toContain('Pay electric bill');
   });
 });

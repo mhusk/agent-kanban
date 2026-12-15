@@ -12,6 +12,7 @@ import {
   type PushSubscriptionRecord,
 } from '@agent-kanban/shared';
 import { getConfig, isPushConfigured, type AppConfig } from '../config.js';
+import { logCaughtError, safeLogId } from '../lib/errorLog.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import type { AuthContext } from '../types/express.js';
@@ -676,7 +677,8 @@ export async function dispatchEventPush(
       failed += result.failed;
       removed += result.removed;
     } catch (error) {
-      logger.error(`Failed sending push to recipient "${recipientId}":`, error);
+      const recipient = safeLogId(recipientId) ?? 'unknown';
+      logCaughtError(`Failed sending push to recipient ${recipient}`, error);
     }
   }
 

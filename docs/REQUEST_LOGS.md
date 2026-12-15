@@ -54,9 +54,21 @@ User-Agent is not parsed. iPads, installed home-screen PWAs, and a desktop “re
 
 `mcpOutcome` is `ok` when the tool result is not an error. AppError and `RESPONSE_TOO_LARGE` codes are copied from the tool’s JSON envelope (`NOT_FOUND`, `VALIDATION_ERROR`, …). A tool error without that envelope (SDK input validation) is `TOOL_ERROR`. JSON-RPC protocol errors use names such as `INVALID_PARAMS`. HTTP failures before a body is available use `UNAUTHORIZED`, `FORBIDDEN`, or `HTTP_<status>`. A 2xx body that cannot be read is `UNKNOWN`.
 
-An unexpected tool failure (not an `AppError`) still finishes as HTTP 200 with `mcpOutcome` `INTERNAL_ERROR`. The agent-facing text does not include the raw error. A separate console error, prefixed with the same request id (`[requestId] Unhandled MCP tool error:`), records the error name, a short code when the thrown value has one, and the message and stack with emails and token-shaped strings redacted. Tool arguments and non-Error object payloads are not written on that line.
+An unexpected tool failure (not an `AppError`) still finishes as HTTP 200 with `mcpOutcome` `INTERNAL_ERROR`. The agent-facing text does not include the raw error. A separate structured log is written with `firebase-functions/logger` `write()`. Its `message` starts with `[requestId] Unhandled MCP tool error (tool <name>)` and continues with the error name and message. Fields are `tool`, `method`, `route` (`POST /mcp`), `requestId`, `agentName` (the `X-Agent-Name` header when it is present), `errorName`, `errorMessage`, `errorCode`, and `stack`. Emails, `Authorization` headers, bearer tokens, API keys, and JWT-shaped strings are redacted. Tool arguments, request bodies, card content, and non-Error object payloads are not written.
 
-An unexpected Express error (not an `AppError`, validation error, or body-parser error) still responds with HTTP 500 `INTERNAL_ERROR` and the message `Internal server error`. When `NODE_ENV` is `production` and the Functions emulator is not running, the console line is `[requestId] Unhandled API error:` plus the error name and a clipped message (emails and token-shaped strings redacted). Outside that mode the same prefix is logged with the error object.
+An unexpected Express error (not an `AppError` with status under 500, a validation error, or a body-parser error) still responds with HTTP 500 `INTERNAL_ERROR` and the message `Internal server error`. The same structured logger records `Unhandled API error` with `method`, `route`, `requestId`, `agentName`, `errorName`, `errorMessage`, `errorCode`, and `stack`, redacted the same way. A known `AppError` whose status is 500 is logged at `ERROR` because it is a server failure; its `details` object is not copied into the log. Expected client failures (`VALIDATION_ERROR`, `NOT_FOUND`, `RESPONSE_TOO_LARGE`, other 4xx `AppError`s, Zod validation, and body-parser limits) are not logged at `ERROR`. A stored event document that fails schema checks is logged at `WARNING` with issue paths only.
+
+```
+severity="ERROR"
+jsonPayload.message:"Unhandled MCP tool error"
+jsonPayload.tool="list_cards"
+```
+
+```
+jsonPayload.message:"Unhandled API error"
+jsonPayload.route="/api/cards/:id"
+jsonPayload.requestId="REQUEST_ID"
+```
 
 ## Example queries
 

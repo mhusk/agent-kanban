@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { getConfig, type AppConfig } from '../config.js';
 import { EMULATOR_JWT_ISSUER } from '../lib/emulatorAuth.js';
+import { logCaughtError } from '../lib/errorLog.js';
 import { AppError } from '../lib/errors.js';
 import { resolvePublicOrigin } from '../lib/origin.js';
 import { captureResponseText, readMcpRequest } from '../lib/requestLog.js';
@@ -85,9 +86,17 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
       await server.connect(transport);
       await transport.handleRequest(req as unknown as IncomingMessage, res, req.body);
     })().catch((error: unknown) => {
-      if (!res.headersSent) {
-        next(error);
+      if (res.headersSent) {
+        logCaughtError('Unhandled MCP request error', error, {
+          requestId: req.requestId,
+          method: req.method,
+          route: '/mcp',
+          tool: mcpRequest.tool,
+          agentName: req.header('x-agent-name'),
+        });
+        return;
       }
+      next(error);
     });
   });
 

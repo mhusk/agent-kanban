@@ -500,6 +500,7 @@ describe('request log middleware', () => {
       res.status(200).json({ ok: true });
     });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(write).mockClear();
     const failingServer = http.createServer(failing);
     await new Promise<void>((resolve) => {
       failingServer.listen(0, '127.0.0.1', resolve);
@@ -509,6 +510,15 @@ describe('request log middleware', () => {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/health`);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ ok: true });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(vi.mocked(write).mock.calls[0]?.[0]).toMatchObject({
+        severity: 'ERROR',
+        requestId: 'req-fail',
+        method: 'GET',
+        route: '/api/health',
+        errorName: 'Error',
+        errorMessage: 'log sink failed',
+      });
     } finally {
       errorSpy.mockRestore();
       await new Promise<void>((resolve, reject) => {
