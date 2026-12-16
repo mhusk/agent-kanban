@@ -162,6 +162,12 @@ describe('shipment validation', () => {
 
     const shipment = ShipmentSchema.parse(storedShipment('PKG-1'));
     expect(shipment.trackingNumber).toBe('PKG-1');
+    expect(shipment.trackerId).toBeNull();
+    expect(shipment.trackingState).toBe('pending');
+    expect(shipment.statusLabel).toBeNull();
+    expect(shipment.statusMilestone).toBeNull();
+    expect(shipment.lastSyncedAt).toBeNull();
+    expect(shipment.handledKeys).toEqual([]);
 
     const duplicate = CardSchema.safeParse({
       ...storedCard,

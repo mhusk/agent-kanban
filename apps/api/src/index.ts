@@ -5,9 +5,13 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { EventSchema, type Event } from '@agent-kanban/shared';
 import { createApp } from './app.js';
 import { getConfig } from './config.js';
+import { handleShip24Webhook } from './handlers/ship24Webhook.js';
 import { logCaughtError, safeLogId } from './lib/errorLog.js';
+import { getDb } from './lib/firebase.js';
+import { readBoundSecret, ship24ApiKey, ship24WebhookSecret } from './lib/ship24Secrets.js';
 import { runDailyMaintenance } from './jobs/dailyMaintenance.js';
 import { runDueScanner } from './jobs/dueScanner.js';
+import { applyShip24Snapshot, runShip24Poll } from './services/ship24Sync.js';
 import {
   dispatchEventWebhooks,
   processDueWebhookRetries,
@@ -31,9 +35,34 @@ export const api = onRequest(
     // Two instances cover the web UI and agents, including an overlapping cold start.
     // No minimum is set, so the function still scales to zero.
     maxInstances: 2,
-    secrets: [webhookEncryptionKey, vapidPrivateKey],
+    secrets: [webhookEncryptionKey, vapidPrivateKey, ship24ApiKey],
   },
   app,
+);
+
+export const ship24Webhook = onRequest(
+  {
+    region: 'us-central1',
+    memory: '256MiB',
+    maxInstances: 2,
+    invoker: 'public',
+    secrets: [ship24WebhookSecret],
+  },
+  async (req, res) => {
+    await handleShip24Webhook(
+      {
+        header: (name) => req.get(name),
+        body: req.body,
+      },
+      res,
+      {
+        readSecret: () => readBoundSecret(ship24WebhookSecret),
+        apply: async (snapshot) => {
+          await applyShip24Snapshot(getDb(), snapshot);
+        },
+      },
+    );
+  },
 );
 
 export async function processCreatedEvent(
@@ -99,6 +128,20 @@ export const scanDueCards = onSchedule(
   },
   async () => {
     await runDueScanner(new Date());
+  },
+);
+
+export const pollShip24 = onSchedule(
+  {
+    schedule: '15 9 * * *',
+    timeZone: 'UTC',
+    region: 'us-central1',
+    memory: '256MiB',
+    timeoutSeconds: 180,
+    secrets: [ship24ApiKey],
+  },
+  async () => {
+    await runShip24Poll(new Date());
   },
 );
 

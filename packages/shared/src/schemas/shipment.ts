@@ -30,6 +30,43 @@ export type ShipmentStatus = z.infer<typeof ShipmentStatusSchema>;
 export const ShipmentOnDeliveredSchema = z.enum(['note', 'complete']);
 export type ShipmentOnDelivered = z.infer<typeof ShipmentOnDeliveredSchema>;
 
+export const ShipmentTrackingStateSchema = z.enum(['pending', 'tracked', 'untracked', 'error']);
+export type ShipmentTrackingState = z.infer<typeof ShipmentTrackingStateSchema>;
+
+/** Ship24 `statusMilestone` values. Stored beside the coarser `status` field. */
+export const Ship24MilestoneSchema = z.enum([
+  'pending',
+  'info_received',
+  'in_transit',
+  'out_for_delivery',
+  'failed_attempt',
+  'available_for_pickup',
+  'delivered',
+  'exception',
+]);
+export type Ship24Milestone = z.infer<typeof Ship24MilestoneSchema>;
+
+export const MAX_SHIPMENT_HANDLED_KEYS = 32;
+export const MAX_TRACKING_ERROR_LENGTH = 200;
+export const MAX_SHIPMENT_EVENT_LOCATION_LENGTH = 160;
+export const MAX_SHIPMENT_EVENT_TIME_LENGTH = 40;
+
+export const ShipmentEventObjectSchema = z.object({
+  description: z.string().trim().min(1).max(MAX_SHIPMENT_EVENT_LENGTH),
+  location: z.string().trim().min(1).max(MAX_SHIPMENT_EVENT_LOCATION_LENGTH).nullable(),
+  time: z.string().trim().min(1).max(MAX_SHIPMENT_EVENT_TIME_LENGTH).nullable(),
+});
+export type ShipmentEventObject = z.infer<typeof ShipmentEventObjectSchema>;
+
+/**
+ * Agent writes still store a short string. Provider sync stores description, location, and time.
+ * Older documents keep the string.
+ */
+export const ShipmentLastEventSchema = z
+  .union([z.string().trim().min(1).max(MAX_SHIPMENT_EVENT_LENGTH), ShipmentEventObjectSchema])
+  .nullable();
+export type ShipmentLastEvent = z.infer<typeof ShipmentLastEventSchema>;
+
 export const TrackingNumberSchema = z
   .string()
   .trim()
@@ -50,9 +87,19 @@ export const ShipmentSchema = z.object({
   followEta: z.boolean(),
   onDelivered: ShipmentOnDeliveredSchema,
   status: ShipmentStatusSchema,
+  statusLabel: z.string().trim().min(1).max(80).nullable().default(null),
+  statusMilestone: Ship24MilestoneSchema.nullable().default(null),
   estimatedDelivery: IsoDateOnlySchema.nullable(),
-  lastEvent: z.string().trim().min(1).max(MAX_SHIPMENT_EVENT_LENGTH).nullable(),
+  lastEvent: ShipmentLastEventSchema,
   lastCheckedAt: IsoDateTimeSchema.nullable(),
+  lastSyncedAt: IsoDateTimeSchema.nullable().default(null),
+  trackerId: z.string().trim().min(1).max(100).nullable().default(null),
+  trackingState: ShipmentTrackingStateSchema.default('pending'),
+  trackingError: z.string().trim().min(1).max(MAX_TRACKING_ERROR_LENGTH).nullable().default(null),
+  handledKeys: z
+    .array(z.string().trim().min(1).max(180))
+    .max(MAX_SHIPMENT_HANDLED_KEYS)
+    .default([]),
   addedAt: IsoDateTimeSchema,
   addedBy: z.string().trim().min(1).max(120).nullable(),
 });
