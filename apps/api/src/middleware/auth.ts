@@ -4,9 +4,31 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 import { UserSchema, type User } from '@agent-kanban/shared';
 import { assertEmulatorAuthAllowed, getConfig, type AppConfig } from '../config.js';
 import { constantTimeEqualHex, hashApiKey, isApiKeyToken } from '../lib/apiKeys.js';
+import { isMcpOauthAccessToken, type McpOauthIdentity } from '../lib/mcpOauth.js';
 import { verifyEmulatorToken } from '../lib/emulatorAuth.js';
 import { AppError } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { resolveMcpOauthAccessIdentity } from '../services/mcpOauthAccess.js';
+import {
+  createFirestoreMcpOauthStore,
+  lazyMcpOauthStore,
+  type McpOauthStore,
+} from '../services/mcpOauthStore.js';
+
+const defaultMcpOauthStore = lazyMcpOauthStore(() => createFirestoreMcpOauthStore(getDb()));
+
+function readRequestMcpOauthStore(req: Request): McpOauthStore | null {
+  const candidate: unknown = req.app.locals.mcpOauthStore;
+  if (
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    'readAccessToken' in candidate &&
+    'readGrant' in candidate
+  ) {
+    return candidate as McpOauthStore;
+  }
+  return null;
+}
 import type { AuthContext } from '../types/express.js';
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -73,6 +95,12 @@ function requireWorkosAuthConfig(config: AppConfig): {
   };
 }
 
+/**
+ * WorkOS web-app access tokens must carry this application's client_id.
+ * The Gemini confidential client does not widen the comparison: its tokens are
+ * opaque `mcoat_` bearers checked in `createAuthMiddleware`, after a login whose
+ * WorkOS JWT already passed this check.
+ */
 function assertWorkosClientId(payload: JWTPayload, clientId: string): void {
   const tokenClientId = payload.client_id;
   if (typeof tokenClientId !== 'string' || tokenClientId !== clientId) {
@@ -218,6 +246,12 @@ export async function resolveAllowlistedUser(
 export interface AuthMiddlewareOptions {
   getConfigFn?: () => AppConfig;
   getDbFn?: () => Firestore;
+  mcpOauthStore?: McpOauthStore;
+  resolveMcpOauthIdentityFn?: (
+    token: string,
+    config: AppConfig,
+  ) => Promise<McpOauthIdentity | null>;
+  resolveAllowlistedUserFn?: (identity: VerifiedJwtIdentity, db: Firestore) => Promise<User>;
 }
 
 const MAX_AGENT_NAME_LENGTH = 120;
@@ -287,6 +321,7 @@ export async function authenticateApiKey(
 export function createAuthMiddleware(options: AuthMiddlewareOptions = {}): RequestHandler {
   const getConfigFn = options.getConfigFn ?? getConfig;
   const getDbFn = options.getDbFn ?? getDb;
+  const resolveAllowlistedUserFn = options.resolveAllowlistedUserFn ?? resolveAllowlistedUser;
 
   // Enforce hard safety guard immediately when wiring middleware.
   assertEmulatorAuthAllowed(getConfigFn());
@@ -303,8 +338,19 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions = {}): Reque
           return;
         }
 
-        const identity = await verifyJwt(token, config);
-        const user = await resolveAllowlistedUser(identity, getDbFn());
+        const identity = isMcpOauthAccessToken(token)
+          ? options.resolveMcpOauthIdentityFn
+            ? await options.resolveMcpOauthIdentityFn(token, config)
+            : await resolveMcpOauthAccessIdentity(
+                token,
+                config,
+                options.mcpOauthStore ?? readRequestMcpOauthStore(req) ?? defaultMcpOauthStore,
+              )
+          : await verifyJwt(token, config);
+        if (!identity) {
+          throw new AppError(401, 'INVALID_TOKEN', 'Invalid or expired authentication token');
+        }
+        const user = await resolveAllowlistedUserFn(identity, getDbFn());
 
         req.auth = {
           userId: user.id,

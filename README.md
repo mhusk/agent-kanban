@@ -124,7 +124,8 @@ Detailed step-by-step cloud provisioning and WorkOS AuthKit gotchas live in [`do
 
 - **Endpoint:** `https://<your-domain>/mcp` (Stateless Streamable HTTP)
 - **Discovery Metadata:** `https://<your-domain>/.well-known/oauth-protected-resource` (RFC 9728)
-- **Authentication:** WorkOS OAuth 2.1 Bearer JWT or personal API key (`Authorization: Bearer <token>`), plus optional `X-Agent-Name` header for activity attribution.
+- **Authentication:** WorkOS OAuth 2.1 Bearer JWT, the Gemini confidential-client access token, or a personal API key (`Authorization: Bearer <token>`), plus optional `X-Agent-Name` header for activity attribution.
+  - **Gemini custom connector:** Pre-registered client id and client secret. Setup is [`docs/features/gemini-mcp-connector.md`](docs/features/gemini-mcp-connector.md). Dynamic client registration is not offered.
   - **Static API key setup (e.g., Grok `Connect Apps → Add MCP Server`):** Point to `https://<your-domain>/mcp` and set custom HTTP headers `Authorization: Bearer <API_KEY>` (and optional `X-Agent-Name: Chief of Staff`) so clients don't attempt OAuth Dynamic Client Registration against WorkOS.
 
 #### After changing MCP tools

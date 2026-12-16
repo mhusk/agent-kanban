@@ -88,7 +88,7 @@ This guide captures the manual provisioning steps and real-world gotchas for dep
 ### Application, Redirects & CORS
 1. Under **Applications**, either use your environment's Default application or click **Create application** to give `agent-kanban` isolated redirects and sessions while sharing the same user pool.
 2. Under **Applications → `<app>` → Redirects**, configure:
-   - **Redirect URIs:** `https://<FIREBASE_PROJECT_ID>.web.app/callback` *(and optionally `http://localhost:5173/callback` for local Vite testing)*
+   - **Redirect URIs:** `https://<FIREBASE_PROJECT_ID>.web.app/callback` *(and optionally `http://localhost:5173/callback` for local Vite testing)*. For the Gemini connector, also add `https://<FIREBASE_PROJECT_ID>.web.app/oauth/callback`. See [`docs/features/gemini-mcp-connector.md`](features/gemini-mcp-connector.md).
    - **Sign-out URIs:** `https://<FIREBASE_PROJECT_ID>.web.app`
 3. Under **Applications → `<app>` → Sessions → Cross-Origin Resource Sharing (CORS)**, add `https://<FIREBASE_PROJECT_ID>.web.app` so `@workos-inc/authkit-react` can perform browser token exchange and session refresh.
 4. **No WorkOS API key is required:** The PWA uses PKCE (client ID only) and the API verifies JWTs statelessly via JWKS. Leaving **API keys** empty on the application is intentional.
@@ -144,7 +144,9 @@ Moves session storage from `localStorage` to an HttpOnly cookie, so an XSS bug c
 6. **Deploy and verify:** push to `main`, sign in, reload, and confirm you stay signed in and `/api/me` returns `200`. Existing users sign in once more after the switch.
 
 ### Gotcha 5: MCP OAuth Discovery vs. Static API Keys
-`GET /.well-known/oauth-protected-resource` points `authorization_servers` to `WORKOS_ISSUER` (`https://api.workos.com/user_management/<DEFAULT_APP_CLIENT_ID>`), which does not serve `/.well-known/oauth-authorization-server` metadata or a Dynamic Client Registration endpoint (`registration_endpoint`). MCP clients that cannot register dynamically via WorkOS OAuth (or don't have pre-registered OAuth client credentials) should authenticate using a personal API key created in **Settings → Agent Connections** passed as custom HTTP headers (`Authorization: Bearer <API_KEY>` and optional `X-Agent-Name: Chief of Staff`).
+With the Gemini client unset, `GET /.well-known/oauth-protected-resource` points `authorization_servers` to `WORKOS_ISSUER` (`https://api.workos.com/user_management/<DEFAULT_APP_CLIENT_ID>`), which does not serve `/.well-known/oauth-authorization-server` metadata or a Dynamic Client Registration endpoint (`registration_endpoint`). MCP clients that cannot register dynamically via WorkOS OAuth (or don't have pre-registered OAuth client credentials) should authenticate using a personal API key created in **Settings → Agent Connections** passed as custom HTTP headers (`Authorization: Bearer <API_KEY>` and optional `X-Agent-Name: Chief of Staff`).
+
+When `MCP_OAUTH_CLIENT_ID`, `MCP_OAUTH_CLIENT_SECRET`, and `MCP_OAUTH_REDIRECT_URIS` are all set, discovery points `authorization_servers` at this app’s origin and `GET /.well-known/oauth-authorization-server` describes `/oauth/authorize` and `/oauth/token`. There is still no `registration_endpoint`. Gemini uses the pre-registered client id and secret from those environment variables. The API still checks WorkOS web-app tokens with `iss` against `WORKOS_ISSUER` and `client_id` against `WORKOS_CLIENT_ID` exactly. Gemini’s own access tokens are separate bearers issued only after that check succeeds at login. API keys keep working. Setup steps: [`docs/features/gemini-mcp-connector.md`](features/gemini-mcp-connector.md).
 
 ---
 
@@ -171,6 +173,9 @@ Moves session storage from `localStorage` to an HttpOnly cookie, so an XSS bug c
 | `VAPID_PUBLIC_KEY` *(optional — required for Home Screen push)* | URL-safe base64 VAPID public key matching `VAPID_PRIVATE_KEY` |
 | `VAPID_SUBJECT` *(optional — required for Home Screen push)* | Non-localhost `mailto:` or `https:` contact URI (e.g., `mailto:push@example.test`) |
 | `PUBLIC_APP_ORIGIN` *(optional — required for Home Screen push)* | Absolute HTTPS origin with no trailing slash matching the installed Home Screen app URL (e.g., `https://<FIREBASE_PROJECT_ID>.web.app`) |
+| `MCP_OAUTH_CLIENT_ID` *(optional — required for the Gemini connector, together with the next two)* | Client id you generate for Gemini. Not a WorkOS client id and not a WorkOS API key. |
+| `MCP_OAUTH_CLIENT_SECRET` *(optional — required with the client id)* | Client secret you generate (`openssl rand -base64 32`). Store it here or in Secret Manager, then copy it into this GitHub Actions secret. The API reads the environment variable. |
+| `MCP_OAUTH_REDIRECT_URIS` *(optional — required with the client id)* | Comma-separated exact Gemini redirect URIs. |
 
 **Session persistence (choose one, otherwise sign-in is lost on every reload in production):**
 - *Recommended:* custom WorkOS auth domain + `VITE_WORKOS_API_HOSTNAME` secret (needs a domain you own for both the app and `auth.` subdomain).

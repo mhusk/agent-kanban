@@ -6,6 +6,7 @@ import {
   buildErrorLogEntry,
   isExpectedClientError,
   logCaughtError,
+  redactLogText,
   safeLogId,
 } from '../lib/errorLog.js';
 
@@ -18,6 +19,17 @@ function sampleApiKey(): string {
 }
 
 describe('error log helper', () => {
+  it('redacts confidential MCP OAuth bearer tokens', () => {
+    const access = `mcoat_${'a'.repeat(32)}`;
+    const refresh = `mcort_${'b'.repeat(32)}`;
+    const code = `mcoc_${'c'.repeat(32)}`;
+    const redacted = redactLogText(`tokens ${access} ${refresh} ${code}`);
+    expect(redacted).not.toContain(access);
+    expect(redacted).not.toContain(refresh);
+    expect(redacted).not.toContain(code);
+    expect(redacted).toContain('[redacted-token]');
+  });
+
   beforeEach(() => {
     vi.mocked(write).mockReset();
   });
