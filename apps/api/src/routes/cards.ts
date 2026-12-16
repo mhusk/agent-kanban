@@ -34,6 +34,7 @@ import {
   updateChecklistHandler,
   updateChecklistItemHandler,
 } from '../handlers/checklists.js';
+import { addCardShipmentHandler, removeCardShipmentHandler } from '../handlers/shipments.js';
 import { createCardCommentHandler, listCardCommentsHandler } from '../handlers/comments.js';
 import {
   bulkCompleteCardsHandler,
@@ -500,6 +501,43 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
           const auth = requireReqAuth(req);
           const result = await addCardLinkHandler(auth, req.params.id, req.body);
           res.status(201).json(result);
+        } catch (error) {
+          next(error);
+        }
+      })();
+    },
+  );
+
+  router.post(
+    '/cards/:id/shipments',
+    requireAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      void (async () => {
+        try {
+          const auth = requireReqAuth(req);
+          const result = await addCardShipmentHandler(auth, req.params.id, req.body);
+          res.status(201).json(result);
+        } catch (error) {
+          next(error);
+        }
+      })();
+    },
+  );
+
+  router.delete(
+    '/cards/:id/shipments/:trackingNumber',
+    requireAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      void (async () => {
+        try {
+          const auth = requireReqAuth(req);
+          const result = await removeCardShipmentHandler(
+            auth,
+            req.params.id,
+            req.params.trackingNumber,
+            req.body,
+          );
+          res.status(200).json(result);
         } catch (error) {
           next(error);
         }

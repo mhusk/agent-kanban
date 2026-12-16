@@ -19,9 +19,13 @@ import {
   SHARED_VERSION,
   SmartQueryTypeSchema,
   SubscriptionFiltersSchema,
+  ShipmentCarrierSchema,
+  ShipmentOnDeliveredSchema,
+  ShipmentStatusSchema,
   UpdateLinkAttachmentInputSchema,
   WaitingOnInputSchema,
   WebhookAuthTypeSchema,
+  calendarDateSchema,
 } from '@agent-kanban/shared';
 import { z } from 'zod';
 import {
@@ -49,6 +53,7 @@ import {
   updateChecklistHandler,
   updateChecklistItemHandler,
 } from '../handlers/checklists.js';
+import { addCardShipmentHandler, removeCardShipmentHandler } from '../handlers/shipments.js';
 import { createCardCommentHandler } from '../handlers/comments.js';
 import { listEventsHandler } from '../handlers/events.js';
 import {
@@ -918,6 +923,70 @@ export function createMcpServer(
           return addCardLinkHandler(auth, cardId, rest);
         }
         return deleteCardLinkHandler(auth, cardId, linkId, rest);
+      }),
+  );
+
+  registerTool(
+    'manage_card_shipment',
+    {
+      description:
+        'Add or remove a package on a card. Use this when a shipping or tracking email arrives for a purchase that already has a card. `action` is `add` or `remove`. `trackingNumber` is stored trimmed and uppercased, deduped per card, with at most 10 packages. Amazon TBA numbers are not supported. Omit `carrier` to detect USPS, UPS, or FedEx; pass `usps`, `ups`, `fedex`, `other`, or `null` when you already know. Optional `label` (for example "Monitor"), `followEta` (default false), and `onDelivered` (`note` default, or `complete`) are stored only: this call does not move the due date or complete the card. Optional `status`, `estimatedDelivery` (YYYY-MM-DD), and `lastEvent` record what you already know and default to pending, null, and null. `addedBy` is the agent name from `X-Agent-Name` or `agentName` when the caller is an agent. Full card reads (`get_card`, search, and list or snapshot with `view: "full"`) include `shipments`. Compact rows do not.',
+      inputSchema: {
+        action: z.enum(['add', 'remove']),
+        cardId: EntityIdSchema,
+        trackingNumber: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .describe('Stored uppercased. Amazon TBA numbers are not supported.'),
+        carrier: ShipmentCarrierSchema.nullable()
+          .optional()
+          .describe('usps, ups, fedex, other, or null. Omit to detect USPS, UPS, or FedEx.'),
+        label: z
+          .string()
+          .trim()
+          .min(1)
+          .max(80)
+          .optional()
+          .describe('Short package name, such as Monitor.'),
+        followEta: z
+          .boolean()
+          .optional()
+          .describe(
+            'Stored only. A later sync may move the card due date to the ETA. Default false.',
+          ),
+        onDelivered: ShipmentOnDeliveredSchema.optional().describe(
+          'Stored only. note (default) adds a comment later; complete marks the card done later. This call does neither.',
+        ),
+        status: ShipmentStatusSchema.optional().describe('Defaults to pending.'),
+        estimatedDelivery: calendarDateSchema()
+          .nullable()
+          .optional()
+          .describe('YYYY-MM-DD or null.'),
+        lastEvent: z.string().trim().min(1).max(200).nullable().optional(),
+        ifUpdatedAt: IsoDateTimeSchema.optional(),
+        note: NoteSchema.optional(),
+        agentName: z.string().trim().min(1).max(120).optional(),
+      },
+    },
+    async ({ action, cardId, trackingNumber, agentName, ...rest }) =>
+      invokeTool(() => {
+        const auth = agentAuth(agentName);
+        switch (action) {
+          case 'add':
+            return addCardShipmentHandler(auth, cardId, { ...rest, trackingNumber });
+          case 'remove':
+            return removeCardShipmentHandler(auth, cardId, trackingNumber, rest);
+          default: {
+            const unsupported: never = action;
+            throw new AppError(
+              400,
+              'VALIDATION_ERROR',
+              `Unsupported shipment action: ${String(unsupported)}`,
+            );
+          }
+        }
       }),
   );
 

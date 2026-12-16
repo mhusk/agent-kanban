@@ -251,6 +251,36 @@ describe('formatActivitySummary', () => {
     expect(
       formatActivitySummary(
         {
+          action: 'card.shipment_added',
+          diff: {
+            shipment: {
+              from: null,
+              to: { trackingNumber: '1Z999AA10123456784', label: 'Monitor' },
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('added shipment "Monitor"');
+
+    expect(
+      formatActivitySummary(
+        {
+          action: 'card.shipment_removed',
+          diff: {
+            shipment: {
+              from: { trackingNumber: '1Z999AA10123456784', label: null },
+              to: null,
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('removed shipment "1Z999AA10123456784"');
+
+    expect(
+      formatActivitySummary(
+        {
           action: 'card.commented',
           diff: { comment: { from: null, to: { text: 'Hey @sam bring water' } } },
         },

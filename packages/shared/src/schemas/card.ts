@@ -15,6 +15,7 @@ import {
   TagSchema,
   normalizeTag,
 } from './common.js';
+import { ShipmentsSchema } from './shipment.js';
 
 export const CardStatusSchema = z.enum(['todo', 'doing', 'blocked', 'done']);
 export type CardStatus = z.infer<typeof CardStatusSchema>;
@@ -168,6 +169,7 @@ export const CardSchema = z.object({
   checkBackNotifiedAt: IsoDateTimeSchema.nullable().default(null),
   lastCompletedAt: IsoDateTimeSchema.nullable().default(null),
   links: z.array(LinkAttachmentSchema).default([]),
+  shipments: ShipmentsSchema,
   linkedNoteIds: z.array(EntityIdSchema).max(MAX_ENTITY_LINKS).default([]),
   checklists: z.array(ChecklistSchema).default([]),
   commentCount: z.number().int().min(0).default(0),

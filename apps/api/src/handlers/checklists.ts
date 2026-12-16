@@ -84,7 +84,7 @@ interface CardMutationResult<TExtra> {
   extra: TExtra;
 }
 
-async function mutateCardInTransaction<TExtra>(
+export async function mutateCardInTransaction<TExtra>(
   db: Firestore,
   auth: AuthContext,
   cardId: string,

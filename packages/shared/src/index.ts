@@ -1,9 +1,10 @@
 export const APP_NAME = 'agent-kanban' as const;
 
-export const SHARED_VERSION = '0.3.5' as const;
+export const SHARED_VERSION = '0.3.6' as const;
 
 export * from './schemas/common.js';
 export * from './schemas/user.js';
+export * from './schemas/shipment.js';
 export * from './schemas/card.js';
 export * from './schemas/activity.js';
 export * from './schemas/comment.js';
@@ -20,5 +21,6 @@ export * from './utils/cardOrder.js';
 export * from './utils/priority.js';
 export * from './utils/checklistDue.js';
 export * from './utils/checklistItem.js';
+export * from './utils/shipmentCarrier.js';
 export * from './utils/analytics.js';
 export * from './requestLog.js';

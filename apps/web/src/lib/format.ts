@@ -585,6 +585,26 @@ export function formatActivitySummary(
       };
     }
 
+    case 'card.shipment_added': {
+      const label = getStringField(diff.shipment?.to, 'label');
+      const trackingNumber = getStringField(diff.shipment?.to, 'trackingNumber');
+      const name = label ?? trackingNumber;
+      return {
+        headline: name ? `added shipment "${name}"` : 'added a shipment',
+        details: [],
+      };
+    }
+
+    case 'card.shipment_removed': {
+      const label = getStringField(diff.shipment?.from, 'label');
+      const trackingNumber = getStringField(diff.shipment?.from, 'trackingNumber');
+      const name = label ?? trackingNumber;
+      return {
+        headline: name ? `removed shipment "${name}"` : 'removed a shipment',
+        details: [],
+      };
+    }
+
     case 'card.attachment_added': {
       const fileName = getStringField(diff.attachment?.to, 'fileName');
       return {
