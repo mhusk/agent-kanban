@@ -13,7 +13,7 @@ Gemini’s “Connect to an MCP server” dialog asks for an OAuth client id and
 1. **The confidential client lives on this API.** `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CLIENT_SECRET` are the credentials Gemini stores. The API compares them when Gemini calls `/oauth/token` and `/oauth/revoke`. The id is an identifier Gemini sends in the browser. The secret is a password. Neither value is hardcoded.
 2. **All three settings are required together, and only in WorkOS auth mode.** `MCP_OAUTH_CLIENT_ID`, `MCP_OAUTH_CLIENT_SECRET`, and `MCP_OAUTH_REDIRECT_URIS`. If all three are unset, the client is off and protected-resource metadata still points at `WORKOS_ISSUER`. If only some are set, the API refuses to boot. `AUTH_MODE=emulator` keeps the dev user switcher and leaves this broker off even when the three values are present.
 3. **Runtime source is environment variables.** Production deploy copies GitHub Actions secrets of the same names into the Cloud Functions environment, the same channel as `WORKOS_CLIENT_ID`. The API does not read Secret Manager for these three values. Secret Manager is a reasonable place to hold the generated secret before copying it into the GitHub Actions secret.
-4. **Login still goes through the existing AuthKit application.** `/oauth/authorize` checks the Gemini client id and an allowlisted redirect, then sends the browser to WorkOS with the web app’s `WORKOS_CLIENT_ID`, PKCE, and `redirect_uri` `https://<FIREBASE_PROJECT_ID>.web.app/oauth/callback`. WorkOS never sees the Gemini client secret.
+4. **Login still goes through the existing AuthKit application.** `/oauth/authorize` checks the Gemini client id and an allowlisted redirect, then sends the browser to WorkOS with the web app’s `WORKOS_CLIENT_ID`, PKCE, and `redirect_uri` `https://<FIREBASE_PROJECT_ID>.web.app/oauth/callback`. WorkOS never sees the Gemini client secret. The website sign-in screen keeps using that same `WORKOS_CLIENT_ID` and `/callback`. It must not use `MCP_OAUTH_CLIENT_ID`.
 5. **The WorkOS access token is checked with the existing rule, then discarded.** The callback exchanges the WorkOS code with PKCE (no client secret) and runs `verifyJwt`. That check still requires `iss` to match `WORKOS_ISSUER` and `client_id` to match `WORKOS_CLIENT_ID` exactly. A token for any other WorkOS client is rejected and Gemini receives `access_denied`. The WorkOS access token is not returned to Gemini.
 6. **Gemini’s access tokens are separate bearers.** After the WorkOS check and the household allowlist check succeed, the API issues an opaque access token (`mcoat_…`, 1 hour) and refresh token (`mcort_…`, 90 days). `/mcp` and the rest of the API accept that access token in addition to a web-app WorkOS JWT and an `ak_` API key. The WorkOS `client_id` comparison is not widened.
 7. **The token is the household user.** The same allowlist used for the web app runs on every request. Card and note visibility is unchanged, including `404` for ids the user cannot see. On `/mcp`, request logs record `actorType: "human"`, matching a web JWT. Tool handlers still stamp agent activity the way they already do for JWT callers. API keys remain `actorType: "agent"`.
@@ -59,7 +59,9 @@ Set all three, or leave all three unset. A partial set stops the API from bootin
 | `MCP_OAUTH_CLIENT_SECRET` | The generated client secret |
 | `MCP_OAUTH_REDIRECT_URIS` | Exact Gemini redirect URI. Separate extra URIs with commas. |
 
-Deploy writes them into the Functions environment. Hosting must route `/oauth/**` to the API function (it does in `firebase.json`). After deploy, `GET /.well-known/oauth-protected-resource` lists this origin as `authorization_servers`, and `GET /.well-known/oauth-authorization-server` returns the authorize and token URLs with no `registration_endpoint`.
+Deploy writes them into the Functions environment. Hosting rewrites `/oauth/**` to the API function (`firebase.json`). The installed board’s service worker must let those navigations through as well. Its app-shell fallback excludes `/oauth/` (along with `/api/`, `/mcp`, and `/.well-known/`). If it answers `/oauth/authorize` or `/oauth/callback` with the board, the browser stays on the app and Gemini never receives a code. The website sign-in path `/callback` is still an app-shell navigation.
+
+After a deploy that changes the service worker, reload the board once so the updated worker takes control, then connect Gemini. `GET /.well-known/oauth-protected-resource` lists this origin as `authorization_servers`, and `GET /.well-known/oauth-authorization-server` returns the authorize and token URLs with no `registration_endpoint`.
 
 ### Gemini
 
@@ -72,6 +74,7 @@ Deploy writes them into the Functions environment. Hosting must route `/oauth/**
 ## Validation
 
 ```bash
+pnpm --filter @agent-kanban/web exec vitest run src/__tests__/spaNavigation.test.ts
 pnpm --filter @agent-kanban/api exec vitest run src/__tests__/mcpOauth.test.ts src/__tests__/auth.workos.test.ts src/__tests__/auth.unit.test.ts
 pnpm lint
 pnpm -r typecheck
