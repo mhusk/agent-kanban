@@ -83,6 +83,7 @@ describe('request log classification', () => {
     expect(
       classifyRequestSurface('/.well-known/oauth-protected-resource', 'anonymous', undefined),
     ).toBe('system');
+    expect(classifyRequestSurface('/oauth/token', 'anonymous', undefined)).toBe('system');
     expect(classifyRequestSurface('/api/dev/token', 'anonymous', 'web_ui')).toBe('system');
     expect(classifyRequestSurface('/api/emulator/storage', 'anonymous', undefined)).toBe('system');
     expect(classifyRequestSurface('/api/cards', 'human', 'web_ui')).toBe('web_ui');

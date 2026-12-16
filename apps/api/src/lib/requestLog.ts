@@ -63,6 +63,7 @@ export function classifyRequestSurface(
   if (
     path === '/api/health' ||
     path.startsWith('/.well-known/') ||
+    path.startsWith('/oauth/') ||
     path.startsWith('/api/emulator/') ||
     path.startsWith('/api/dev/')
   ) {

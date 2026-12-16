@@ -24,6 +24,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
+- [`gemini-mcp-connector.md`](features/gemini-mcp-connector.md) — **Implemented.** Confidential OAuth client for Gemini’s custom MCP connector (client id + secret from the environment). Access tokens are accepted in addition to the web app WorkOS client. Settings → Agent Connections API keys stay Bearer tokens. Connecting Gemini still needs the WorkOS `/oauth/callback` redirect, the three runtime values, and a deploy.
 - [`shipment-tracking.md`](features/shipment-tracking.md) — **Implemented.** Optional `shipments` on a card, carrier detection, `manage_card_shipment`, and Ship24 tracker create, webhook, and daily poll.
 - [`checklist-yes-no.md`](features/checklist-yes-no.md) — **Implemented.** Checklist items are unanswered, yes, or no. The board chip stays yes/total. A repeating completion clears both marks and keeps each item due date.
 - [`todo-column-priority-sort.md`](features/completed/todo-column-priority-sort.md) — **Complete.** To-Do ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep a dragged position, including `Shift+↑` / `Shift+↓`.

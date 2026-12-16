@@ -98,7 +98,7 @@ Multi-tenant SaaS, billing, marketplaces, native iOS/Android apps, email notific
 
 - **Humans:** WorkOS AuthKit JWT in `Authorization: Bearer <jwt>`.
 - **Agents:**
-  - **MCP OAuth 2.1:** WorkOS AuthKit JWT (mapped to `ownerUserId`).
+  - **MCP OAuth 2.1:** WorkOS AuthKit JWT for the web app client (mapped to `ownerUserId`). Gemini’s custom connector uses the confidential client in [`docs/features/gemini-mcp-connector.md`](features/gemini-mcp-connector.md). That client’s access tokens are accepted in addition to the web app JWT.
   - **API Keys:** Platform-level revocable, hashed key bound to an `ownerUserId` (e.g., an owner's `"Automation Bot"` connection with an optional editable `defaultAgentName`).
   - Every agent request resolves `agentName` from HTTP header `X-Agent-Name`, MCP `agentName` argument, or the connection's `defaultAgentName` so actions are logged as `"<agentName> via <platform> (agent)"` (or `"<platform> (agent)"` when both match).
 - **Visibility Enforcement:** Every API/MCP query automatically filters to cards where `ownerUserId` is in `assignedUserIds` or `awareUserIds`.

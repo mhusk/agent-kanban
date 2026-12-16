@@ -83,6 +83,7 @@ export function redactLogText(value: string): string {
     .replace(/authorization\s*[:=]\s*(?:bearer\s+)?\S+/gi, 'authorization=[redacted]')
     .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
     .replace(/\bak_[A-Za-z0-9]{8}_[A-Za-z0-9_-]{20,}\b/g, '[redacted-token]')
+    .replace(/\bmco(?:at|rt|c)_[A-Za-z0-9_-]{20,}\b/g, '[redacted-token]')
     .replace(/\bsk_(?:live|test|staging)_[A-Za-z0-9_-]+\b/g, '[redacted-token]')
     .replace(/\bwhsec_[A-Za-z0-9+/=_-]{8,}\b/g, '[redacted-token]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[redacted-jwt]');

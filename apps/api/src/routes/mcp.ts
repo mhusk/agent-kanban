@@ -8,6 +8,10 @@ import { AppError } from '../lib/errors.js';
 import { resolvePublicOrigin } from '../lib/origin.js';
 import { captureResponseText, readMcpRequest } from '../lib/requestLog.js';
 import { createMcpServer } from '../mcp/server.js';
+import {
+  buildMcpOauthAuthorizationServerMetadata,
+  isMcpOauthClientConfigured,
+} from '../lib/mcpOauth.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
 
 export function createMcpRouter(configOverride?: AppConfig): Router {
@@ -19,13 +23,17 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
   const buildProtectedResourceMetadata = (req: Request) => {
     const config = configOverride ?? getConfig();
     const origin = resolvePublicOrigin(req);
-    const authorizationServer = config.workosIssuer ?? EMULATOR_JWT_ISSUER;
+    const authorizationServer = isMcpOauthClientConfigured(config)
+      ? origin
+      : (config.workosIssuer ?? EMULATOR_JWT_ISSUER);
 
     return {
       resource: `${origin}/mcp`,
       authorization_servers: [authorizationServer],
       bearer_methods_supported: ['header'],
-      scopes_supported: ['openid', 'profile', 'email'],
+      scopes_supported: isMcpOauthClientConfigured(config)
+        ? ['openid', 'profile', 'email', 'offline_access']
+        : ['openid', 'profile', 'email'],
     };
   };
 
@@ -35,6 +43,21 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
 
   router.get('/.well-known/oauth-protected-resource/mcp', (req: Request, res: Response) => {
     res.status(200).json(buildProtectedResourceMetadata(req));
+  });
+
+  router.get('/.well-known/oauth-authorization-server', (req: Request, res: Response) => {
+    const config = configOverride ?? getConfig();
+    if (!isMcpOauthClientConfigured(config)) {
+      res.status(404).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: 'OAuth authorization server is not configured',
+        },
+      });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(buildMcpOauthAuthorizationServerMetadata(resolvePublicOrigin(req)));
   });
 
   const requireMcpAuth = (req: Request, res: Response, next: NextFunction): void => {
