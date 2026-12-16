@@ -22,5 +22,6 @@ export * from './utils/priority.js';
 export * from './utils/checklistDue.js';
 export * from './utils/checklistItem.js';
 export * from './utils/shipmentCarrier.js';
+export * from './utils/ship24.js';
 export * from './utils/analytics.js';
 export * from './requestLog.js';

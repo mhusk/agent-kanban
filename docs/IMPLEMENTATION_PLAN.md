@@ -24,7 +24,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 
 ### Feature Plans
 
-- [`shipment-tracking.md`](features/shipment-tracking.md) — **Implemented (data model and MCP/REST writes).** Optional `shipments` on a card, carrier detection, and `manage_card_shipment`. Provider sync is a follow-up.
+- [`shipment-tracking.md`](features/shipment-tracking.md) — **Implemented.** Optional `shipments` on a card, carrier detection, `manage_card_shipment`, and Ship24 tracker create, webhook, and daily poll.
 - [`checklist-yes-no.md`](features/checklist-yes-no.md) — **Implemented.** Checklist items are unanswered, yes, or no. The board chip stays yes/total. A repeating completion clears both marks and keeps each item due date.
 - [`todo-column-priority-sort.md`](features/completed/todo-column-priority-sort.md) — **Complete.** To-Do ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep a dragged position, including `Shift+↑` / `Shift+↓`.
 - [`actionable-from.md`](features/completed/actionable-from.md) — **Complete.** Nullable card datetime `actionableFrom`. Null means actionable now. A future value stays on the board and in `snapshot.cards` so focus picks can skip it until that time. Date-only values resolve to 09:00 in `HOUSEHOLD_TIMEZONE`. No backfill, scanner, webhook, or new index.

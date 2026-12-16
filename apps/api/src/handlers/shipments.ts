@@ -3,13 +3,20 @@ import {
   CardMutationMetaInputSchema,
   EntityIdSchema,
   MAX_SHIPMENTS_PER_CARD,
+  ShipmentSchema,
   TrackingNumberSchema,
   type Card,
   type PublicCard,
   type Shipment,
 } from '@agent-kanban/shared';
+import { logCaughtError } from '../lib/errorLog.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import {
+  attachShip24Tracker,
+  deleteShipmentIndex,
+  reloadPublicShipment,
+} from '../services/ship24Sync.js';
 import type { AuthContext } from '../types/express.js';
 import { mutateCardInTransaction } from './checklists.js';
 import type { HandlerDeps } from './cards.js';
@@ -59,7 +66,7 @@ export async function addCardShipmentHandler(
         );
       }
 
-      const nextShipment: Shipment = {
+      const nextShipment = ShipmentSchema.parse({
         trackingNumber: input.trackingNumber,
         carrier: input.carrier,
         label: input.label,
@@ -71,7 +78,7 @@ export async function addCardShipmentHandler(
         lastCheckedAt: null,
         addedAt: nowIso,
         addedBy: addedByFromAuth(auth),
-      };
+      });
       const nextCard: Card = {
         ...existing,
         shipments: [...existing.shipments, nextShipment],
@@ -93,7 +100,25 @@ export async function addCardShipmentHandler(
     },
   );
 
-  return { card, shipment };
+  let tracked = shipment;
+  let publicCard = card;
+  try {
+    tracked = await attachShip24Tracker(db, cardId, shipment, { now: getNow() });
+    const reloaded = await reloadPublicShipment(
+      db,
+      auth.ownerUserId,
+      cardId,
+      shipment.trackingNumber,
+    );
+    if (reloaded !== null) {
+      tracked = reloaded.shipment;
+      publicCard = reloaded.card;
+    }
+  } catch (error) {
+    logCaughtError('Ship24 tracker setup failed', error);
+  }
+
+  return { card: publicCard, shipment: tracked };
 }
 
 export async function removeCardShipmentHandler(
@@ -117,7 +142,7 @@ export async function removeCardShipmentHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card } = await mutateCardInTransaction(
+  const { card, extra: removed } = await mutateCardInTransaction(
     db,
     auth,
     cardId,
@@ -146,10 +171,18 @@ export async function removeCardShipmentHandler(
             to: null,
           },
         },
-        extra: null,
+        extra: previous,
       };
     },
   );
+
+  if (removed !== null) {
+    try {
+      await deleteShipmentIndex(db, removed);
+    } catch (error) {
+      logCaughtError('Shipment index delete failed', error);
+    }
+  }
 
   return { card };
 }

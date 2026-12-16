@@ -41,13 +41,13 @@ This guide captures the manual provisioning steps and real-world gotchas for dep
    - `Artifact Registry Administrator` (`roles/artifactregistry.admin`)
    - `Cloud Build Editor` (`roles/cloudbuild.builds.editor`)
    - `Service Usage Consumer` (`roles/serviceusage.serviceUsageConsumer`)
-   - `Secret Manager Admin` (`roles/secretmanager.admin`) *(allows CI `firebase deploy` to grant functions access to `WEBHOOK_ENCRYPTION_KEY` and `VAPID_PRIVATE_KEY`)*
-   - `Cloud Scheduler Admin` (`roles/cloudscheduler.admin`) *(required to create/update scheduled v2 functions: `retryWebhooks`, `scanDueCards`, `dailyMaintenance`)*
+   - `Secret Manager Admin` (`roles/secretmanager.admin`) *(allows CI `firebase deploy` to grant functions access to `WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, and `SHIP24_WEBHOOK_SECRET`)*
+   - `Cloud Scheduler Admin` (`roles/cloudscheduler.admin`) *(required to create/update scheduled v2 functions: `retryWebhooks`, `scanDueCards`, `dailyMaintenance`, `pollShip24`)*
    - `Security Reviewer` (`roles/iam.securityReviewer`) *(recommended — allows CI `firebase deploy` to verify project IAM bindings without granting IAM write access)*
 6. Generate a JSON key, store it **outside** the repository while configuring GitHub Secrets and bootstrapping users, and delete the local file once finished.
 7. Grant the Cloud Functions v2 runtime identity (your project's default Compute Engine service account) these roles in IAM:
    - `Service Account Token Creator` (`roles/iam.serviceAccountTokenCreator`) — required for `getSignedUrl()` to sign GCS upload/download URLs on attachment endpoints.
-   - `Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`) on `WEBHOOK_ENCRYPTION_KEY` and `VAPID_PRIVATE_KEY`.
+   - `Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`) on `WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, and `SHIP24_WEBHOOK_SECRET`. `ship24Webhook` is a public HTTPS function; Ship24 authenticates with the webhook secret.
    - `Eventarc Event Receiver` (`roles/eventarc.eventReceiver`) — required for the Firestore trigger `onEventCreated`.
    - `Cloud Run Invoker` (`roles/run.invoker`) — required for Eventarc and Cloud Scheduler to invoke 2nd Gen functions.
 8. Verify Google-managed service agents (check **Include Google-provided role grants** at the top of **IAM & Admin → IAM**, or click **Grant access**):
@@ -154,6 +154,7 @@ Moves session storage from `localStorage` to an HttpOnly cookie, so an XSS bug c
    - Generate a 32-byte key: `openssl rand -base64 32`
    - Create secret `WEBHOOK_ENCRYPTION_KEY` in GCP Secret Manager with that value.
    - *(Optional — required for Home Screen web push)* Generate a VAPID key pair (`npx web-push generate-vapid-keys`) and create secret `VAPID_PRIVATE_KEY` in GCP Secret Manager with the private key.
+   - Create secrets `SHIP24_API_KEY` and `SHIP24_WEBHOOK_SECRET` before deploying shipment sync. After deploy, set the Ship24 webhook URL to `https://<FIREBASE_PROJECT_ID>.web.app/webhooks/ship24`.
 2. **GitHub Actions Secrets** (**Settings → Secrets and variables → Actions**):
 
 | Secret Name | Purpose |
