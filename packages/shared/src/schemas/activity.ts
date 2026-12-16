@@ -23,6 +23,8 @@ export const ActivityActionSchema = z.enum([
   'card.checklist_item_deleted',
   'card.link_added',
   'card.link_removed',
+  'card.shipment_added',
+  'card.shipment_removed',
   'card.attachment_added',
   'card.attachment_renamed',
   'card.attachment_deleted',

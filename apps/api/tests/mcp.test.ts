@@ -133,7 +133,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(deleteRes.status).toBe(405);
   });
 
-  it('authenticates via JWT (OAuth path) and API key, lists 33 tools, enforces visibility, and stamps actorType: agent', async () => {
+  it('authenticates via JWT (OAuth path) and API key, lists 34 tools, enforces visibility, and stamps actorType: agent', async () => {
     // 1. JWT path (Alex)
     const alexClient = await connectMcpClient(alexToken);
     expect(alexClient.getServerVersion()?.version).toBe(SHARED_VERSION);
@@ -152,7 +152,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
     const toolsList = await alexClient.listTools();
     const toolNames = toolsList.tools.map((t) => t.name);
-    expect(toolNames).toHaveLength(33);
+    expect(toolNames).toHaveLength(34);
     for (const expected of [
       'list_cards',
       'list_recurring_cards',
@@ -177,6 +177,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       'manage_checklist',
       'toggle_checklist_item',
       'manage_link',
+      'manage_card_shipment',
       'list_events',
       'manage_subscriptions',
       'get_weekly_analytics',

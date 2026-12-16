@@ -19,6 +19,7 @@ const PROTECTED_STRING_KEYS = new Set([
   'itemId',
   'linkId',
   'noteId',
+  'trackingNumber',
   'subscriptionId',
   'connectionId',
 ]);

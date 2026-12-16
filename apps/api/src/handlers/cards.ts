@@ -1295,6 +1295,7 @@ export function fitCardSearchHit(
     { checklists: [] },
   );
   hit = halveUntilFit(hit.links, (links) => ({ ...hit, links }), maxItemBytes);
+  hit = halveUntilFit(hit.shipments, (shipments) => ({ ...hit, shipments }), maxItemBytes);
   hit = halveUntilFit(hit.tags, (tags) => ({ ...hit, tags }), maxItemBytes);
   hit = halveUntilFit(
     hit.assignedUserIds,
