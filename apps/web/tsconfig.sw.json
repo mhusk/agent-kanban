@@ -4,5 +4,5 @@
     "lib": ["ES2022", "WebWorker"],
     "types": []
   },
-  "include": ["src/sw.ts", "src/lib/pushMessage.ts"]
+  "include": ["src/sw.ts", "src/lib/pushMessage.ts", "src/lib/spaNavigation.ts"]
 }

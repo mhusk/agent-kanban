@@ -7,6 +7,7 @@ import {
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { parseDeclarativePushPayload } from './lib/pushMessage.js';
+import { SPA_NAVIGATION_DENYLIST } from './lib/spaNavigation.js';
 
 declare let self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<PrecacheEntry | string>;
@@ -20,7 +21,7 @@ precacheAndRoute(self.__WB_MANIFEST);
 
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-    denylist: [/^\/api\//, /^\/mcp\b/, /^\/\.well-known\//],
+    denylist: [...SPA_NAVIGATION_DENYLIST],
   }),
 );
 
