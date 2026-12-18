@@ -180,8 +180,9 @@ export async function startMcpOauthAuthorization(
       kind: 'redirect',
       url: appendOAuthQuery(input.redirectUri, {
         error: 'invalid_request',
-        state:
-          input.state !== undefined && isValidClientState(input.state) ? input.state : undefined,
+        // Echo the original state even when it is too long to store. Dropping
+        // it makes Gemini show "state must be set" instead of the real error.
+        state: input.state,
       }),
     };
   }
