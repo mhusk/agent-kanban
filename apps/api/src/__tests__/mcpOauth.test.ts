@@ -12,7 +12,11 @@ import { createApp } from '../app.js';
 import { readConfig, type AppConfig } from '../config.js';
 import { AppError } from '../lib/errors.js';
 import { isApiKeyToken } from '../lib/apiKeys.js';
-import { isMcpOauthAccessToken, pkceS256Challenge } from '../lib/mcpOauth.js';
+import {
+  isMcpOauthAccessToken,
+  MAX_CLIENT_STATE_LENGTH,
+  pkceS256Challenge,
+} from '../lib/mcpOauth.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
 import { exchangeWorkosAuthorizationCode } from '../services/mcpOauthFlow.js';
 import { createMemoryMcpOauthStore } from '../services/mcpOauthStore.js';
@@ -409,6 +413,74 @@ describe('Gemini confidential OAuth client', () => {
       );
       const back = new URL(callback.headers.get('location') ?? '');
       expect(back.searchParams.get('error')).toBe('access_denied');
+      expect(back.searchParams.get('code')).toBeNull();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('accepts a long Gemini state and returns that exact value', async () => {
+    const verifier = 'c'.repeat(43);
+    const challenge = pkceS256Challenge(verifier);
+    const geminiState = `${'A'.repeat(2396)}+/=_`;
+    expect(geminiState).toHaveLength(2400);
+    const app = buildApp(async () => ({
+      workosUserId: 'user_01',
+      email: 'alex@example.test',
+      emailVerified: true,
+    }));
+    const server = await listen(app);
+    try {
+      const authorize = await fetch(
+        `${server.baseUrl}/oauth/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256&state=${encodeURIComponent(geminiState)}`,
+        { redirect: 'manual' },
+      );
+      expect(authorize.status).toBe(302);
+      const workosUrl = new URL(authorize.headers.get('location') ?? '');
+      expect(workosUrl.origin + workosUrl.pathname).toBe(
+        'https://api.workos.com/user_management/authorize',
+      );
+      expect(workosUrl.searchParams.get('state')).not.toBe(geminiState);
+
+      const callback = await fetch(
+        `${server.baseUrl}/oauth/callback?code=workos-code&state=${encodeURIComponent(workosUrl.searchParams.get('state') ?? '')}`,
+        { redirect: 'manual' },
+      );
+      expect(callback.status).toBe(302);
+      const back = new URL(callback.headers.get('location') ?? '');
+      expect(back.origin + back.pathname).toBe(
+        'https://oauth-redirect.googleusercontent.com/r/example',
+      );
+      expect(back.searchParams.get('state')).toBe(geminiState);
+      expect(back.searchParams.get('code')?.startsWith('mcoc_')).toBe(true);
+      expect(back.searchParams.get('error')).toBeNull();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('includes an over-long state on the invalid_request redirect', async () => {
+    const verifier = 'd'.repeat(43);
+    const challenge = pkceS256Challenge(verifier);
+    const geminiState = 'B'.repeat(MAX_CLIENT_STATE_LENGTH + 1);
+    const app = buildApp(async () => ({
+      workosUserId: 'user_01',
+      email: 'alex@example.test',
+      emailVerified: true,
+    }));
+    const server = await listen(app);
+    try {
+      const authorize = await fetch(
+        `${server.baseUrl}/oauth/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256&state=${encodeURIComponent(geminiState)}`,
+        { redirect: 'manual' },
+      );
+      expect(authorize.status).toBe(302);
+      const back = new URL(authorize.headers.get('location') ?? '');
+      expect(back.origin + back.pathname).toBe(
+        'https://oauth-redirect.googleusercontent.com/r/example',
+      );
+      expect(back.searchParams.get('error')).toBe('invalid_request');
+      expect(back.searchParams.get('state')).toBe(geminiState);
       expect(back.searchParams.get('code')).toBeNull();
     } finally {
       await server.close();

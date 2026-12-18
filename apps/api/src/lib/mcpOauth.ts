@@ -13,7 +13,13 @@ export const MCP_OAUTH_TRANSACTION_TTL_SECONDS = 10 * 60;
 
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._~-]{15,127}$/;
 const PKCE_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
-const MAX_CLIENT_STATE_LENGTH = 512;
+/**
+ * Gemini's custom-connector state is an opaque encrypted value around 2,400
+ * characters. RFC 6749 sets no maximum and requires that exact value on the
+ * redirect. 512 both rejected the request and omitted state from the error
+ * redirect, which Gemini reports as a missing state parameter.
+ */
+export const MAX_CLIENT_STATE_LENGTH = 4096;
 
 export interface McpOauthIdentity {
   workosUserId: string;
