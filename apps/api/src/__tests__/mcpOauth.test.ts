@@ -12,7 +12,11 @@ import { createApp } from '../app.js';
 import { readConfig, type AppConfig } from '../config.js';
 import { AppError } from '../lib/errors.js';
 import { isApiKeyToken } from '../lib/apiKeys.js';
-import { isMcpOauthAccessToken, MAX_CLIENT_STATE_LENGTH, pkceS256Challenge } from '../lib/mcpOauth.js';
+import {
+  isMcpOauthAccessToken,
+  MAX_CLIENT_STATE_LENGTH,
+  pkceS256Challenge,
+} from '../lib/mcpOauth.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
 import { exchangeWorkosAuthorizationCode } from '../services/mcpOauthFlow.js';
 import { createMemoryMcpOauthStore } from '../services/mcpOauthStore.js';
