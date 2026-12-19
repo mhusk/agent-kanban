@@ -1,6 +1,5 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router } from 'express';
 import type { AppConfig } from '../config.js';
-import { AppError } from '../lib/errors.js';
 import { createAuthMiddleware, requireHumanAuth } from '../middleware/auth.js';
 import {
   ackPushUnread,
@@ -9,14 +8,7 @@ import {
   sendTestPush,
   upsertPushSubscription,
 } from '../services/webPush.js';
-import type { AuthContext } from '../types/express.js';
-
-function requireReqAuth(req: Request): AuthContext {
-  if (!req.auth) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
-  }
-  return req.auth;
-}
+import { asyncRoute, requireReqAuth } from './routeUtils.js';
 
 export function createPushRouter(configOverride?: AppConfig): Router {
   const router = Router();
@@ -29,85 +21,55 @@ export function createPushRouter(configOverride?: AppConfig): Router {
     '/push/config',
     requireAuth,
     requireHumanAuth,
-    (req: Request, res: Response, next: NextFunction) => {
-      void (async () => {
-        try {
-          const auth = requireReqAuth(req);
-          const result = await getPushConfig(auth, deps);
-          res.status(200).json(result);
-        } catch (error) {
-          next(error);
-        }
-      })();
-    },
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const result = await getPushConfig(auth, deps);
+      res.status(200).json(result);
+    }),
   );
 
   router.post(
     '/push/subscriptions',
     requireAuth,
     requireHumanAuth,
-    (req: Request, res: Response, next: NextFunction) => {
-      void (async () => {
-        try {
-          const auth = requireReqAuth(req);
-          const result = await upsertPushSubscription(auth, req.body, deps);
-          res.status(200).json(result);
-        } catch (error) {
-          next(error);
-        }
-      })();
-    },
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const result = await upsertPushSubscription(auth, req.body, deps);
+      res.status(200).json(result);
+    }),
   );
 
   router.delete(
     '/push/subscriptions',
     requireAuth,
     requireHumanAuth,
-    (req: Request, res: Response, next: NextFunction) => {
-      void (async () => {
-        try {
-          const auth = requireReqAuth(req);
-          const result = await deletePushSubscription(auth, req.body, deps);
-          res.status(200).json(result);
-        } catch (error) {
-          next(error);
-        }
-      })();
-    },
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const result = await deletePushSubscription(auth, req.body, deps);
+      res.status(200).json(result);
+    }),
   );
 
   router.post(
     '/push/ack',
     requireAuth,
     requireHumanAuth,
-    (req: Request, res: Response, next: NextFunction) => {
-      void (async () => {
-        try {
-          const auth = requireReqAuth(req);
-          const result = await ackPushUnread(auth, deps);
-          res.status(200).json(result);
-        } catch (error) {
-          next(error);
-        }
-      })();
-    },
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const result = await ackPushUnread(auth, deps);
+      res.status(200).json(result);
+    }),
   );
 
   router.post(
     '/push/test',
     requireAuth,
     requireHumanAuth,
-    (req: Request, res: Response, next: NextFunction) => {
-      void (async () => {
-        try {
-          const auth = requireReqAuth(req);
-          const result = await sendTestPush(auth, deps);
-          res.status(200).json(result);
-        } catch (error) {
-          next(error);
-        }
-      })();
-    },
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const result = await sendTestPush(auth, deps);
+      res.status(200).json(result);
+    }),
   );
 
   return router;

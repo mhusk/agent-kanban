@@ -1,16 +1,8 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router } from 'express';
 import type { AppConfig } from '../config.js';
 import { weeklyAnalyticsHandler } from '../handlers/analytics.js';
-import { AppError } from '../lib/errors.js';
 import { createAuthMiddleware } from '../middleware/auth.js';
-import type { AuthContext } from '../types/express.js';
-
-function requireReqAuth(req: Request): AuthContext {
-  if (!req.auth) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
-  }
-  return req.auth;
-}
+import { asyncRoute, requireReqAuth } from './routeUtils.js';
 
 export function createAnalyticsRouter(configOverride?: AppConfig): Router {
   const router = Router();
@@ -22,19 +14,13 @@ export function createAnalyticsRouter(configOverride?: AppConfig): Router {
   router.get(
     '/analytics/weekly',
     requireAuth,
-    (req: Request, res: Response, next: NextFunction) => {
-      void (async () => {
-        try {
-          const auth = requireReqAuth(req);
-          const result = await weeklyAnalyticsHandler(auth, req.query, {
-            ...(householdTimezone !== undefined ? { householdTimezone } : {}),
-          });
-          res.status(200).json(result);
-        } catch (error) {
-          next(error);
-        }
-      })();
-    },
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const result = await weeklyAnalyticsHandler(auth, req.query, {
+        ...(householdTimezone !== undefined ? { householdTimezone } : {}),
+      });
+      res.status(200).json(result);
+    }),
   );
 
   return router;

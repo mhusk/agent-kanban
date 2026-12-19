@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router } from 'express';
 import { UserSchema, type User } from '@agent-kanban/shared';
 import { z } from 'zod';
 import { assertEmulatorAuthAllowed, getConfig, type AppConfig } from '../config.js';
 import { signEmulatorToken } from '../lib/emulatorAuth.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { asyncRoute } from './routeUtils.js';
 
 const DevTokenRequestSchema = z
   .object({
@@ -78,70 +79,33 @@ export function createDevAuthRouter(config: AppConfig = getConfig()): Router {
 
   const router = Router();
 
-  router.post('/dev/token', (req: Request, res: Response, next: NextFunction) => {
-    void (async () => {
-      try {
-        const liveConfig = getConfig();
-        assertEmulatorAuthAllowed(liveConfig);
+  router.post(
+    '/dev/token',
+    asyncRoute(async (req, res) => {
+      const liveConfig = getConfig();
+      assertEmulatorAuthAllowed(liveConfig);
 
-        const input = parseWithSchema(
-          DevTokenRequestSchema,
-          req.body,
-          'Invalid dev token request payload',
-        );
+      const input = parseWithSchema(
+        DevTokenRequestSchema,
+        req.body,
+        'Invalid dev token request payload',
+      );
 
-        if (input.allowUnregistered) {
-          if (!input.email) {
-            throw new AppError(
-              400,
-              'VALIDATION_ERROR',
-              'email is required when allowUnregistered is true',
-            );
-          }
-
-          const sub = input.sub ?? `workos_emu_${crypto.randomUUID()}`;
-          const token = await signEmulatorToken(
-            {
-              sub,
-              email: input.email,
-              emailVerified: input.emailVerified,
-            },
-            liveConfig,
-          );
-
-          res.status(200).json({
-            token,
-            expiresIn: 3600,
-            claims: {
-              sub,
-              email: input.email,
-              email_verified: input.emailVerified,
-            },
-          });
-          return;
-        }
-
-        const user = await findSeededUser({
-          userId: input.userId,
-          email: input.email,
-          handle: input.handle,
-        });
-
-        if (!user) {
+      if (input.allowUnregistered) {
+        if (!input.email) {
           throw new AppError(
-            404,
-            'USER_NOT_FOUND',
-            'Requested emulator user was not found in Firestore',
+            400,
+            'VALIDATION_ERROR',
+            'email is required when allowUnregistered is true',
           );
         }
 
-        const sub = input.sub ?? user.workosUserId ?? `workos_emu_${user.id}`;
+        const sub = input.sub ?? `workos_emu_${crypto.randomUUID()}`;
         const token = await signEmulatorToken(
           {
             sub,
-            email: user.email,
+            email: input.email,
             emailVerified: input.emailVerified,
-            name: user.displayName,
           },
           liveConfig,
         );
@@ -149,18 +113,52 @@ export function createDevAuthRouter(config: AppConfig = getConfig()): Router {
         res.status(200).json({
           token,
           expiresIn: 3600,
-          user,
           claims: {
             sub,
-            email: user.email,
+            email: input.email,
             email_verified: input.emailVerified,
           },
         });
-      } catch (error) {
-        next(error);
+        return;
       }
-    })();
-  });
+
+      const user = await findSeededUser({
+        userId: input.userId,
+        email: input.email,
+        handle: input.handle,
+      });
+
+      if (!user) {
+        throw new AppError(
+          404,
+          'USER_NOT_FOUND',
+          'Requested emulator user was not found in Firestore',
+        );
+      }
+
+      const sub = input.sub ?? user.workosUserId ?? `workos_emu_${user.id}`;
+      const token = await signEmulatorToken(
+        {
+          sub,
+          email: user.email,
+          emailVerified: input.emailVerified,
+          name: user.displayName,
+        },
+        liveConfig,
+      );
+
+      res.status(200).json({
+        token,
+        expiresIn: 3600,
+        user,
+        claims: {
+          sub,
+          email: user.email,
+          email_verified: input.emailVerified,
+        },
+      });
+    }),
+  );
 
   return router;
 }
