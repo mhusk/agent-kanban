@@ -28,7 +28,7 @@ const RAW_CARDS_WHERE = /\.collection\(\s*['"]cards['"]\s*\)\s*\.where\(/;
 
 const HANDLER_RAW_CARDS_WHERE_ALLOWLIST = new Set([
   // Trello lookup queries by shortLink/URL prefix, then filters visibleToUserIds in memory.
-  'handlers/cards.ts',
+  'handlers/cards/trello.ts',
 ]);
 
 function walkTsFiles(dir: string): string[] {
