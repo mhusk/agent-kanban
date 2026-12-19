@@ -51,6 +51,14 @@ import { scanByUpdatedAt } from '../lib/boundedScan.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import {
+  assertCardVisible,
+  loadVisibleCard,
+  loadVisibleCardInTransaction,
+  parseStoredCard,
+  visibleCardsQuery,
+  visibleCollectionQuery,
+} from '../lib/visibility.js';
+import {
   fitToByteBudget,
   jsonUtf8Bytes,
   maxItemBytes,
@@ -407,16 +415,7 @@ function compareTrelloMatchPreference(a: Card, b: Card): number {
   return compareUpdatedDesc(a, b);
 }
 
-export function parseStoredCard(id: string, rawData: Record<string, unknown>): Card {
-  const parsed = CardSchema.safeParse({
-    ...rawData,
-    id,
-  });
-  if (!parsed.success) {
-    throw new AppError(500, 'INVALID_CARD_RECORD', `Stored card "${id}" failed schema validation`);
-  }
-  return parsed.data;
-}
+export { assertCardVisible, parseStoredCard };
 
 function parseStoredActivity(id: string, rawData: Record<string, unknown>): Activity {
   const parsed = ActivitySchema.safeParse({
@@ -717,17 +716,6 @@ export function buildCardUrl(cardId: string, publicOrigin?: string): string {
     return path;
   }
   return `${publicOrigin.replace(/\/+$/, '')}${path}`;
-}
-
-/**
- * Enforces card existence and visibility isolation. Returns 404 for both missing
- * and unauthorized cards so card IDs are never leaked.
- */
-export function assertCardVisible(card: Card | null, ownerUserId: string): Card {
-  if (!card || !card.visibleToUserIds.includes(ownerUserId)) {
-    throw new AppError(404, 'CARD_NOT_FOUND', 'Card not found');
-  }
-  return card;
 }
 
 export function parseDateFilterMs(raw: string, boundary: 'start' | 'end'): number {
@@ -1101,9 +1089,7 @@ export async function listCardsHandler(
   const includeDeferred =
     query.includeDeferred !== undefined ? query.includeDeferred === 'true' : !queryingTodoOnly;
 
-  let firestoreQuery = db
-    .collection('cards')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId);
+  let firestoreQuery = visibleCardsQuery(db, auth.ownerUserId);
 
   if (query.archived !== 'all') {
     firestoreQuery = firestoreQuery.where('archived', '==', query.archived === 'true');
@@ -1417,10 +1403,7 @@ export async function getCardByIdHandler(
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const db = deps.db ?? getDb();
 
-  const snap = await db.collection('cards').doc(cardId).get();
-  const card = snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null;
-
-  const visibleCard = assertCardVisible(card, auth.ownerUserId);
+  const { card: visibleCard } = await loadVisibleCard(db, auth.ownerUserId, cardId);
   return {
     card: await presentPublicCard(db, auth.ownerUserId, visibleCard),
   };
@@ -1464,10 +1447,7 @@ export async function getCardByTrelloHandler(
     }
     candidates = [...byId.values()];
   } else {
-    const snap = await db
-      .collection('cards')
-      .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-      .get();
+    const snap = await visibleCardsQuery(db, auth.ownerUserId).get();
     candidates = snap.docs.map((doc) => parseStoredCard(doc.id, doc.data()));
   }
 
@@ -1509,13 +1489,12 @@ export async function updateCardHandler(
       ? await resolveUserIdentifiers(input.awareUserIds, db)
       : undefined;
 
-  const cardRef = db.collection('cards').doc(cardId);
-
   const updated = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(cardRef);
-    const existing = assertCardVisible(
-      snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
+    const { cardRef, card: existing } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== existing.updatedAt) {
@@ -1732,13 +1711,12 @@ export async function changeCardStatusHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const cardRef = db.collection('cards').doc(cardId);
-
   const updated = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(cardRef);
-    const existing = assertCardVisible(
-      snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
+    const { cardRef, card: existing } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== existing.updatedAt) {
@@ -1814,13 +1792,12 @@ export async function archiveCardHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const cardRef = db.collection('cards').doc(cardId);
-
   const updated = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(cardRef);
-    const existing = assertCardVisible(
-      snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
+    const { cardRef, card: existing } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== existing.updatedAt) {
@@ -1908,13 +1885,12 @@ export async function completeCardHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const cardRef = db.collection('cards').doc(cardId);
-
   const completed = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(cardRef);
-    const existing = assertCardVisible(
-      snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
+    const { cardRef, card: existing } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== existing.updatedAt) {
@@ -2192,11 +2168,7 @@ export async function listCardActivityHandler(
   const db = deps.db ?? getDb();
   const limit = query.limit ?? deps.defaultLimit ?? REST_ACTIVITY_PAGE_LIMIT;
 
-  const cardSnap = await db.collection('cards').doc(cardId).get();
-  assertCardVisible(
-    cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
-    auth.ownerUserId,
-  );
+  await loadVisibleCard(db, auth.ownerUserId, cardId);
 
   let activityQuery = db
     .collection('activity')
@@ -2231,10 +2203,10 @@ export async function listGlobalActivityHandler(
   const db = deps.db ?? getDb();
   const limit = query.limit ?? deps.defaultLimit ?? REST_ACTIVITY_PAGE_LIMIT;
 
-  let activityQuery = db
-    .collection('activity')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-    .orderBy('createdAt', 'desc');
+  let activityQuery = visibleCollectionQuery(db.collection('activity'), auth.ownerUserId).orderBy(
+    'createdAt',
+    'desc',
+  );
 
   if (query.cursor !== undefined) {
     const cursorSnap = await db.collection('activity').doc(query.cursor).get();
@@ -2497,11 +2469,7 @@ export async function listRecurringCardsHandler(
   const tz = deps.householdTimezone ?? getConfig().householdTimezone;
   const now = (deps.now ?? (() => new Date()))();
 
-  const snap = await db
-    .collection('cards')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-    .where('archived', '==', false)
-    .get();
+  const snap = await visibleCardsQuery(db, auth.ownerUserId).where('archived', '==', false).get();
 
   const recurringRaw: Array<Omit<RecurringScheduleEntry, 'card'> & { card: Card }> = [];
   const deferredRaw: Card[] = [];
@@ -2673,13 +2641,12 @@ export async function rescoreCardHandler(
   const input = parseWithSchema(RescoreCardInputSchema, rawInput ?? {}, 'Invalid rescore payload');
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
-  const cardRef = db.collection('cards').doc(cardId);
-
   const updated = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(cardRef);
-    const existing = assertCardVisible(
-      snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
+    const { cardRef, card: existing } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     if (input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== existing.updatedAt) {

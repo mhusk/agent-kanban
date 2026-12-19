@@ -17,9 +17,10 @@ import { getConfig, type AppConfig } from '../config.js';
 import { resolveEncryptionKey } from '../lib/crypto.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb, getDefaultBucket, getStorageBucketName } from '../lib/firebase.js';
+import { loadVisibleCard, loadVisibleCardInTransaction } from '../lib/visibility.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import type { AuthContext } from '../types/express.js';
-import { assertCardVisible, nextMonotonicIso, parseStoredCard, type HandlerDeps } from './cards.js';
+import { nextMonotonicIso, type HandlerDeps } from './cards.js';
 
 const UPLOAD_URL_TTL_MS = 5 * 60 * 1000;
 const DOWNLOAD_URL_TTL_MS = 15 * 60 * 1000;
@@ -222,12 +223,7 @@ export async function createAttachmentUploadUrlHandler(
   const now = (deps.now ?? (() => new Date()))();
   const nowIso = now.toISOString();
 
-  const cardRef = db.collection('cards').doc(cardId);
-  const cardSnap = await cardRef.get();
-  assertCardVisible(
-    cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
-    auth.ownerUserId,
-  );
+  const { cardRef } = await loadVisibleCard(db, auth.ownerUserId, cardId);
 
   const attachmentId = `att-${crypto.randomUUID()}`;
   const sanitized = sanitizeFileName(input.fileName);
@@ -280,12 +276,7 @@ export async function confirmAttachmentUploadHandler(
   const bucket = deps.bucket ?? getDefaultBucket();
   const getNow = deps.now ?? (() => new Date());
 
-  const cardRef = db.collection('cards').doc(cardId);
-  const cardSnap = await cardRef.get();
-  assertCardVisible(
-    cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
-    auth.ownerUserId,
-  );
+  const { cardRef } = await loadVisibleCard(db, auth.ownerUserId, cardId);
 
   const confirmedRef = cardRef.collection('attachments').doc(attachmentId);
   const existingConfirmed = await confirmedRef.get();
@@ -333,10 +324,11 @@ export async function confirmAttachmentUploadHandler(
   }
 
   const attachment = await db.runTransaction(async (tx) => {
-    const freshCardSnap = await tx.get(cardRef);
-    const existingCard = assertCardVisible(
-      freshCardSnap.exists ? parseStoredCard(freshCardSnap.id, freshCardSnap.data() ?? {}) : null,
+    const { card: existingCard } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     const alreadyConfirmed = await tx.get(confirmedRef);
@@ -394,12 +386,7 @@ export async function listCardAttachmentsHandler(
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const db = deps.db ?? getDb();
 
-  const cardRef = db.collection('cards').doc(cardId);
-  const cardSnap = await cardRef.get();
-  assertCardVisible(
-    cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
-    auth.ownerUserId,
-  );
+  const { cardRef } = await loadVisibleCard(db, auth.ownerUserId, cardId);
 
   const snap = await cardRef.collection('attachments').orderBy('createdAt', 'asc').get();
   const attachments = snap.docs.map((doc) => parseStoredAttachment(doc.id, doc.data()));
@@ -420,12 +407,7 @@ export async function getAttachmentDownloadUrlHandler(
   const bucket = deps.bucket ?? getDefaultBucket();
   const now = (deps.now ?? (() => new Date()))();
 
-  const cardRef = db.collection('cards').doc(cardId);
-  const cardSnap = await cardRef.get();
-  assertCardVisible(
-    cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
-    auth.ownerUserId,
-  );
+  const { cardRef } = await loadVisibleCard(db, auth.ownerUserId, cardId);
 
   const attSnap = await cardRef.collection('attachments').doc(attachmentId).get();
   if (!attSnap.exists) {
@@ -475,10 +457,11 @@ export async function renameCardAttachmentHandler(
   const attRef = cardRef.collection('attachments').doc(attachmentId);
 
   const updatedAttachment = await db.runTransaction(async (tx) => {
-    const cardSnap = await tx.get(cardRef);
-    const existingCard = assertCardVisible(
-      cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
+    const { card: existingCard } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     const attSnap = await tx.get(attRef);
@@ -537,12 +520,7 @@ export async function deleteCardAttachmentHandler(
   const bucket = deps.bucket ?? getDefaultBucket();
   const getNow = deps.now ?? (() => new Date());
 
-  const cardRef = db.collection('cards').doc(cardId);
-  const cardSnap = await cardRef.get();
-  assertCardVisible(
-    cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
-    auth.ownerUserId,
-  );
+  const { cardRef } = await loadVisibleCard(db, auth.ownerUserId, cardId);
 
   const attRef = cardRef.collection('attachments').doc(attachmentId);
   const attSnap = await attRef.get();
@@ -554,10 +532,11 @@ export async function deleteCardAttachmentHandler(
   await bucket.file(existingAttachment.storagePath).delete({ ignoreNotFound: true });
 
   await db.runTransaction(async (tx) => {
-    const freshCardSnap = await tx.get(cardRef);
-    const existingCard = assertCardVisible(
-      freshCardSnap.exists ? parseStoredCard(freshCardSnap.id, freshCardSnap.data() ?? {}) : null,
+    const { card: existingCard } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     const freshAttSnap = await tx.get(attRef);

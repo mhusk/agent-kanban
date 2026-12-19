@@ -15,6 +15,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { getConfig } from '../config.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { visibleCardsQuery, visibleCollectionQuery } from '../lib/visibility.js';
 import type { AuthContext } from '../types/express.js';
 import { parseStoredCard, type HandlerDeps } from './cards.js';
 
@@ -119,14 +120,8 @@ export async function weeklyAnalyticsHandler(
 
   const db = deps.db ?? getDb();
   const [cardSnap, activitySnap] = await Promise.all([
-    db
-      .collection('cards')
-      .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-      .where('archived', '==', false)
-      .get(),
-    db
-      .collection('activity')
-      .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
+    visibleCardsQuery(db, auth.ownerUserId).where('archived', '==', false).get(),
+    visibleCollectionQuery(db.collection('activity'), auth.ownerUserId)
       .where('createdAt', '>=', windowStartIso)
       .orderBy('createdAt', 'desc')
       .get(),

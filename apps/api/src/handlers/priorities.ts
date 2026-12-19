@@ -28,6 +28,7 @@ import {
 import { getConfig } from '../config.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { visibleCardsQuery } from '../lib/visibility.js';
 import {
   buildActivityEntry,
   computeFieldDiff,
@@ -659,11 +660,7 @@ export async function smartQueryCardsHandler(
   const now = (deps.now ?? (() => new Date()))();
   const clock = { now, timeZone: tz };
 
-  const snap = await db
-    .collection('cards')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-    .where('archived', '==', false)
-    .get();
+  const snap = await visibleCardsQuery(db, auth.ownerUserId).where('archived', '==', false).get();
 
   const visibleCards = snap.docs.map((doc) => parseStoredCard(doc.id, doc.data()));
 
@@ -840,11 +837,7 @@ export async function workspaceSnapshotHandler(
   const clock = { now, timeZone: tz };
 
   const [cardsSnap, usersSnap] = await Promise.all([
-    db
-      .collection('cards')
-      .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-      .where('archived', '==', false)
-      .get(),
+    visibleCardsQuery(db, auth.ownerUserId).where('archived', '==', false).get(),
     db.collection('users').get(),
   ]);
 

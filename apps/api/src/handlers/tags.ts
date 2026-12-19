@@ -11,6 +11,7 @@ import {
 } from '@agent-kanban/shared';
 import { parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { visibleCardsQuery, visibleNotesQuery } from '../lib/visibility.js';
 import {
   buildActivityEntry,
   computeFieldDiff,
@@ -205,9 +206,7 @@ export async function listTagsHandler(
   const query = parseWithSchema(ListTagsQuerySchema, rawQuery ?? {}, 'Invalid tag list filters');
   const db = deps.db ?? getDb();
 
-  let firestoreQuery = db
-    .collection('cards')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId);
+  let firestoreQuery = visibleCardsQuery(db, auth.ownerUserId);
 
   if (!query.includeArchived) {
     firestoreQuery = firestoreQuery.where('archived', '==', false);
@@ -215,9 +214,7 @@ export async function listTagsHandler(
 
   const snap = await firestoreQuery.get();
   const cards = snap.docs.map((doc) => parseStoredCard(doc.id, doc.data()));
-  const noteSnap = await db
-    .collection('notes')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
+  const noteSnap = await visibleNotesQuery(db, auth.ownerUserId)
     .where('archived', '==', false)
     .get();
   const notes = noteSnap.docs
@@ -241,12 +238,8 @@ export async function renameTagHandler(
     idempotencyKey: options.idempotencyKey,
     now,
     execute: async (tx) => {
-      const snap = await tx.get(
-        db.collection('cards').where('visibleToUserIds', 'array-contains', auth.ownerUserId),
-      );
-      const noteSnap = await tx.get(
-        db.collection('notes').where('visibleToUserIds', 'array-contains', auth.ownerUserId),
-      );
+      const snap = await tx.get(visibleCardsQuery(db, auth.ownerUserId));
+      const noteSnap = await tx.get(visibleNotesQuery(db, auth.ownerUserId));
 
       const pending: Array<{ existing: Card; nextTags: string[] }> = [];
       for (const doc of snap.docs) {

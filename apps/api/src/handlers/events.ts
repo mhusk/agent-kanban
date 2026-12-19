@@ -10,6 +10,7 @@ import {
   takeByteLimitedPage,
   WORST_CASE_PAGE_CURSOR,
 } from '../lib/responseBudget.js';
+import { visibleCollectionQuery } from '../lib/visibility.js';
 import type { AuthContext } from '../types/express.js';
 import type { HandlerDeps } from './cards.js';
 
@@ -105,10 +106,10 @@ export async function listEventsHandler(
   const db = deps.db ?? getDb();
   const limit = query.limit ?? deps.defaultLimit ?? REST_EVENT_PAGE_LIMIT;
 
-  let firestoreQuery = db
-    .collection('events')
-    .where('visibleToUserIds', 'array-contains', auth.ownerUserId)
-    .orderBy('createdAt', 'asc');
+  let firestoreQuery = visibleCollectionQuery(db.collection('events'), auth.ownerUserId).orderBy(
+    'createdAt',
+    'asc',
+  );
 
   if (query.type !== undefined) {
     // Filtered polls use the events composite index on visibleToUserIds, type, and createdAt.
