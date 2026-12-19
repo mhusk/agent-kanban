@@ -20,6 +20,7 @@ import {
 import { scanByUpdatedAt } from '../lib/boundedScan.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { assertNoteVisible } from '../lib/visibility.js';
 import { runIdempotentTransaction } from '../services/idempotency.js';
 import {
   parseStoredHouseholdNote,
@@ -59,13 +60,6 @@ const NOTE_MUTABLE_FIELDS = [
   'awareUserIds',
   'archived',
 ] as const;
-
-function assertNoteVisible(note: HouseholdNote | null, ownerUserId: string): HouseholdNote {
-  if (!note || !note.visibleToUserIds.includes(ownerUserId)) {
-    throw new AppError(404, 'NOTE_NOT_FOUND', 'Note not found');
-  }
-  return note;
-}
 
 function compareNotesDesc(a: HouseholdNote, b: HouseholdNote): number {
   const updatedDiff = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);

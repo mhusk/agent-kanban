@@ -1,5 +1,6 @@
 import type { CollectionReference, Query, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { AppError } from './errors.js';
+import { visibleCollectionQuery } from './visibility.js';
 
 /** Hard cap on collection documents read by one search, export, or list request. */
 export const MAX_DOCS_SCANNED_PER_REQUEST = 200;
@@ -30,7 +31,7 @@ export async function scanByUpdatedAt(
     throw new AppError(500, 'INTERNAL_ERROR', 'Invalid document scan cap');
   }
 
-  let query: Query = collection.where('visibleToUserIds', 'array-contains', options.ownerUserId);
+  let query: Query = visibleCollectionQuery(collection, options.ownerUserId);
   if (options.archived !== 'all') {
     query = query.where('archived', '==', options.archived === 'true');
   }

@@ -66,3 +66,46 @@ If a validation command fails and you cannot resolve it cleanly after investigat
 ## 4. Feature plans
 
 New feature implementation plans go in `docs/features/`, one file per feature, named after the feature (kebab-case). `docs/IMPLEMENTATION_PLAN.md` links to those files by path and does not duplicate them. If a feature idea is not defined yet, both the feature file and the link in `docs/IMPLEMENTATION_PLAN.md` must say so and must not invent the design.
+
+## 5. Codebase Map & Verification Guide
+
+### Directory map
+
+- `packages/shared/src/` — Zod schemas, shared domain helpers (priority escalation, recurrence, search tokenization, tag normalization), and `SHARED_VERSION`.
+- `apps/api/src/routes/` — Thin Express routers using `asyncRoute`, `requireReqAuth`, and `sendIdempotent` from `routes/routeUtils.ts`; delegate all logic to handlers.
+- `apps/api/src/handlers/` — Business logic shared by REST and MCP:
+  - `cards/` (re-exported via `cards.ts`): helpers (`deps.ts`, `trello.ts`, `sorting.ts`, `presenters.ts`, `pagination.ts`) and operations (`create.ts`, `list.ts`, `search.ts`, `read.ts`, `update.ts`, `status.ts`, `complete.ts`, `activity.ts`, `recurring.ts`).
+  - `priorities/` (re-exported via `priorities.ts`): `shared.ts`, `bulk.ts`, `bulkComplete.ts`, `smartQuery.ts`, `snapshot.ts`.
+  - Single-file domain handlers: `notes.ts`, `checklists.ts`, `comments.ts`, `attachments.ts`, `tags.ts`, `events.ts`, `analytics.ts`, `subscriptions.ts`, `agentConnections.ts`, `shipments.ts`, `ship24Webhook.ts`, `users.ts`.
+- `apps/api/src/mcp/` — Streamable HTTP MCP server (`server.ts`), domain tool registrars (`tools/*.ts`, registration order pinned by `apps/api/fixtures/mcp-tools-version.json`), and version-pin helper (`mcpToolsFixture.ts`).
+- `apps/api/src/services/` — Cross-cutting side effects (`activity.ts`, `events.ts`, `idempotency.ts`, `webhookDispatcher.ts`, `webPush.ts`, `noteLinks.ts`, `ship24Client.ts`, `ship24Sync.ts`, `mcpOauth*.ts`).
+- `apps/api/src/lib/` — Low-level helpers (`visibility.ts`, `boundedScan.ts`, `errors.ts`, `crypto.ts`, `apiKeys.ts`, `responseBudget.ts`, `firebase.ts`, `origin.ts`, `requestLog.ts`, `errorLog.ts`, `webhookDestination.ts`, `emulatorAuth.ts`, `mcpOauth.ts`, `ship24Secrets.ts`).
+- `apps/api/src/jobs/` — Scheduled jobs (`dueScanner.ts`, `dailyMaintenance.ts`).
+- `apps/web/src/` — React + Vite PWA: `lib/api/` resource clients (re-exported via `lib/api.ts`), `pages/` (thin page shells), `components/` (including `settings/` and `cardDetail/`), and `hooks/`.
+
+### Adding an endpoint + MCP tool
+
+1. Add or update Zod schemas and types in `packages/shared/src/schemas/` and export from `packages/shared/src/index.ts`.
+2. Implement the typed handler in `apps/api/src/handlers/`:
+   - Use `apps/api/src/lib/visibility.ts` (`visibleCardsQuery`, `visibleNotesQuery`, `visibleCollectionQuery`, `loadVisibleCard`, `loadVisibleCardInTransaction`, `assertCardVisible`, `assertNoteVisible`) for all card/note queries and lookups. `apps/api/src/__tests__/visibility.unit.test.ts` fails if raw `where('visibleToUserIds', 'array-contains', ...)` appears outside `lib/visibility.ts`.
+   - Emit events only via `apps/api/src/services/events.ts` so agent-loop suppression stays enforced.
+3. Wire the Express route in `apps/api/src/routes/` with `asyncRoute` + `requireReqAuth` (and `sendIdempotent` for idempotent writes).
+4. Register the MCP tool in the matching `apps/api/src/mcp/tools/*.ts` calling the exact same handler; bump `SHARED_VERSION` in `packages/shared/src/index.ts` and run `pnpm mcp:tools-fixture` (note: tool array order and descriptions affect the fixture hash).
+5. Add the web API client helper in `apps/web/src/lib/api/<resource>.ts` (re-exported from `apps/web/src/lib/api.ts`).
+6. Add unit tests (`src/__tests__/`) and, when Firestore/Storage/routing/UI behavior changes, integration tests (`apps/api/tests/`) or E2E tests (`e2e/`).
+
+### API test tiers & verification matrix
+
+- **Tier 1 (fast, no emulator):** `pnpm test` runs root Vitest, `packages/shared` tests, `apps/api/src/__tests__/` unit tests, and `apps/web/src/__tests__/` unit tests.
+- **Tier 2 (Firebase emulators required):** `apps/api/tests/rules.test.ts` (`test:rules`), `apps/api/tests/*.test.ts` (`test:integration` or single-domain scripts such as `test:cards`, `test:mcp`, `test:notes`, `test:webhooks`, `test:auth`, `test:bulk`, `test:tags`, `test:events`, `test:push`, `test:jobs`, `test:schedule`, `test:attachments`, `test:analytics`), and `e2e/*.spec.ts` (`pnpm test:e2e`).
+- **Java 21 note:** CI pins `firebase-tools@15.40.0` (v16 requires Java 25). If your global `firebase` CLI is v16+ on Java 21, run emulator commands via `npx --yes firebase-tools@15.40.0 emulators:exec ...`.
+
+| Changed area                                            | Fast check                                                                  | Full emulator check                                                                                                                              |
+| ------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/shared/`                                      | `pnpm typecheck && pnpm test`                                               | `pnpm ci:verify`                                                                                                                                 |
+| `apps/api/src/{lib,handlers,services,routes,mcp}/`      | `pnpm --filter @agent-kanban/api typecheck && pnpm --filter @agent-kanban/api test && pnpm --filter @agent-kanban/api build` | `firebase emulators:exec --project demo-agent-kanban --only firestore,storage,functions "pnpm --filter @agent-kanban/api test:integration"` (or matching `test:<domain>`) |
+| `apps/api/src/mcp/`                                     | Same as above + `pnpm mcp:tools-fixture`                                    | `... "pnpm --filter @agent-kanban/api test:mcp"`                                                                                                 |
+| `firebase/*.rules`                                      | `pnpm hygiene:check`                                                        | `firebase emulators:exec --project demo-agent-kanban --only firestore,storage "pnpm --filter @agent-kanban/api test:rules"`                      |
+| `apps/web/src/`                                         | `pnpm --filter @agent-kanban/web typecheck && pnpm --filter @agent-kanban/web test && pnpm --filter @agent-kanban/web build` | `firebase emulators:exec --project demo-agent-kanban --only firestore,storage,functions,hosting "pnpm exec tsx scripts/seed-emulator.ts --reset && pnpm test:e2e"` |
+| Full PR / release check                                 | `pnpm hygiene:check && pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build` | `pnpm ci:verify`                                                                                                                                 |
+

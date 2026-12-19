@@ -22,16 +22,11 @@ import {
 } from '@agent-kanban/shared';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { loadVisibleCardInTransaction } from '../lib/visibility.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
 import type { AuthContext } from '../types/express.js';
-import {
-  assertCardVisible,
-  nextMonotonicIso,
-  parseStoredCard,
-  presentPublicCard,
-  type HandlerDeps,
-} from './cards.js';
+import { nextMonotonicIso, presentPublicCard, type HandlerDeps } from './cards.js';
 
 function nextCardFromChecklists(existing: Card, nextChecklists: Checklist[], nowIso: string): Card {
   const rolled = applyChecklistDueRollup(
@@ -101,13 +96,12 @@ export async function mutateCardInTransaction<TExtra>(
     extra: TExtra;
   },
 ): Promise<CardMutationResult<TExtra>> {
-  const cardRef = db.collection('cards').doc(cardId);
-
   const raw = await db.runTransaction(async (tx: Transaction) => {
-    const snap = await tx.get(cardRef);
-    const existing = assertCardVisible(
-      snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
+    const { cardRef, card: existing } = await loadVisibleCardInTransaction(
+      tx,
+      db,
       auth.ownerUserId,
+      cardId,
     );
 
     if (ifUpdatedAt !== undefined && ifUpdatedAt !== existing.updatedAt) {

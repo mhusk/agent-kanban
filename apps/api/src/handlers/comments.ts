@@ -10,10 +10,11 @@ import {
 } from '@agent-kanban/shared';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { loadVisibleCard, loadVisibleCardInTransaction } from '../lib/visibility.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
 import type { AuthContext } from '../types/express.js';
-import { assertCardVisible, nextMonotonicIso, parseStoredCard, type HandlerDeps } from './cards.js';
+import { nextMonotonicIso, type HandlerDeps } from './cards.js';
 
 const FIRESTORE_IN_CHUNK_SIZE = 30;
 
@@ -111,12 +112,7 @@ export async function listCardCommentsHandler(
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const db = deps.db ?? getDb();
 
-  const cardRef = db.collection('cards').doc(cardId);
-  const cardSnap = await cardRef.get();
-  assertCardVisible(
-    cardSnap.exists ? parseStoredCard(cardSnap.id, cardSnap.data() ?? {}) : null,
-    auth.ownerUserId,
-  );
+  const { cardRef, snap: cardSnap } = await loadVisibleCard(db, auth.ownerUserId, cardId);
 
   const snap = await cardRef.collection('comments').orderBy('createdAt', 'asc').get();
   const comments = snap.docs.map((doc) => parseStoredComment(doc.id, doc.data()));
@@ -151,15 +147,13 @@ export async function createCardCommentHandler(
     remainingHandles,
   );
 
-  const cardRef = db.collection('cards').doc(cardId);
-
   return db.runTransaction(async (tx) => {
-    const cardSnap = await tx.get(cardRef);
+    const {
+      cardRef,
+      card: existing,
+      snap: cardSnap,
+    } = await loadVisibleCardInTransaction(tx, db, auth.ownerUserId, cardId);
     const rawCard = cardSnap.data() ?? {};
-    const existing = assertCardVisible(
-      cardSnap.exists ? parseStoredCard(cardSnap.id, rawCard) : null,
-      auth.ownerUserId,
-    );
 
     let nextCommentCount: number;
     if (typeof rawCard.commentCount === 'number') {
