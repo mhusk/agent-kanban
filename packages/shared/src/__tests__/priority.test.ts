@@ -437,6 +437,45 @@ describe('computeEffectivePriority calendar days', () => {
     expect(() => computeEffectivePriority({ ...base, priorityScore: Number.NaN })).toThrow(
       /finite number/,
     );
+    expect(() => computeEffectivePriority({ ...base, now: '2026-02-30T12:00:00Z' })).toThrow();
+    expect(() => computeEffectivePriority({ ...base, now: new Date(Number.NaN) })).toThrow(
+      /Invalid date/,
+    );
+  });
+
+  it('returns consistent results with cached timezone validation and date-only now strings', () => {
+    for (let i = 0; i < 3; i += 1) {
+      expect(
+        computeEffectivePriority({
+          priorityScore: 30,
+          due: '2026-06-22',
+          dueFirm: true,
+          dueHasTime: false,
+          now: '2026-06-15',
+          timeZone: NY,
+        }).priorityScore,
+      ).toBe(82);
+      expect(
+        computeEffectivePriority({
+          priorityScore: 30,
+          due: '2026-06-22',
+          dueFirm: true,
+          dueHasTime: false,
+          now: new Date(NOW),
+          timeZone: NY,
+        }).priorityScore,
+      ).toBe(82);
+    }
+    expect(() =>
+      computeEffectivePriority({
+        priorityScore: 30,
+        due: '2026-06-22',
+        dueFirm: true,
+        dueHasTime: false,
+        now: NOW,
+        timeZone: ' America/New_York ',
+      }),
+    ).toThrow(/Invalid IANA timezone/);
   });
 });
 

@@ -11,11 +11,17 @@ import {
 import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';
-import { parseStoredCard, visibleCardsQuery } from '../../lib/visibility.js';
+import {
+  CARD_PUBLIC_STORED_FIELDS,
+  COMPACT_LIST_CARD_FIELDS,
+  parseStoredCard,
+  selectQueryFields,
+  visibleCardsQuery,
+} from '../../lib/visibility.js';
 import type { AuthContext } from '../../types/express.js';
-import { resolveUserIdentifiers } from '../users.js';
-import { parseDateFilterMs, type ListCardsHandlerDeps } from './deps.js';
-import { paginateItemsByCursorAndBytes } from './pagination.js';
+import { resolveUserIdentifierMap } from '../users.js';
+import { dedupeStrings, parseDateFilterMs, type ListCardsHandlerDeps } from './deps.js';
+import { paginateWindowByBytes, resolveCursorStartIndex } from './pagination.js';
 import { presentPublicCards, toCompactCard } from './presenters.js';
 import { listCardComparator, type CardReadClock } from './sorting.js';
 
@@ -54,6 +60,8 @@ export async function listCardsHandler(
   const now = (deps.now ?? (() => new Date()))();
   const timeZone = deps.householdTimezone ?? getConfig().householdTimezone;
   const clock: CardReadClock = { now, timeZone };
+  const view = query.view ?? deps.defaultView ?? 'full';
+  const compact = view === 'compact';
 
   let statusFilter: CardStatus[] | undefined;
   if (query.status !== undefined) {
@@ -76,14 +84,6 @@ export async function listCardsHandler(
   const updatedSinceMs =
     query.updatedSince !== undefined ? parseDateFilterMs(query.updatedSince, 'start') : undefined;
   const tagFilter = query.tag !== undefined ? normalizeTag(query.tag) : undefined;
-  const assignedToFilter =
-    query.assignedTo !== undefined
-      ? (await resolveUserIdentifiers([query.assignedTo], db))[0]
-      : undefined;
-  const awareOfFilter =
-    query.awareOf !== undefined
-      ? (await resolveUserIdentifiers([query.awareOf], db))[0]
-      : undefined;
   const queryingTodoOnly = statusFilter?.length === 1 && statusFilter[0] === 'todo';
   const includeDeferred =
     query.includeDeferred !== undefined ? query.includeDeferred === 'true' : !queryingTodoOnly;
@@ -94,7 +94,36 @@ export async function listCardsHandler(
     firestoreQuery = firestoreQuery.where('archived', '==', query.archived === 'true');
   }
 
-  const snap = await firestoreQuery.get();
+  const uniqueStatuses = statusFilter ? dedupeStrings(statusFilter) : undefined;
+  if (uniqueStatuses !== undefined) {
+    if (uniqueStatuses.length === 1) {
+      firestoreQuery = firestoreQuery.where('status', '==', uniqueStatuses[0]);
+    } else if (uniqueStatuses.length > 1 && uniqueStatuses.length < 4) {
+      firestoreQuery = firestoreQuery.where('status', 'in', uniqueStatuses);
+    }
+  }
+
+  firestoreQuery = selectQueryFields(
+    firestoreQuery,
+    compact ? COMPACT_LIST_CARD_FIELDS : CARD_PUBLIC_STORED_FIELDS,
+  );
+
+  const userIdentifiersToResolve: string[] = [];
+  if (query.assignedTo !== undefined) {
+    userIdentifiersToResolve.push(query.assignedTo);
+  }
+  if (query.awareOf !== undefined) {
+    userIdentifiersToResolve.push(query.awareOf);
+  }
+
+  const [resolvedUsers, snap] = await Promise.all([
+    resolveUserIdentifierMap(userIdentifiersToResolve, db),
+    firestoreQuery.get(),
+  ]);
+  const assignedToFilter =
+    query.assignedTo !== undefined ? resolvedUsers.get(query.assignedTo) : undefined;
+  const awareOfFilter = query.awareOf !== undefined ? resolvedUsers.get(query.awareOf) : undefined;
+
   const cards = snap.docs
     .map((doc) => parseStoredCard(doc.id, doc.data()))
     .filter((card) => {
@@ -145,16 +174,14 @@ export async function listCardsHandler(
     }),
   );
 
-  const view = query.view ?? deps.defaultView ?? 'full';
-  const compact = view === 'compact';
-  const projected = compact
-    ? cards.map((card) => toCompactCard(card, clock))
-    : await presentPublicCards(db, auth.ownerUserId, cards, clock);
   const effectiveLimit = query.limit ?? deps.defaultLimit;
   const shouldPaginate =
     effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
 
   if (!shouldPaginate) {
+    const projected = compact
+      ? cards.map((card) => toCompactCard(card, clock))
+      : await presentPublicCards(db, auth.ownerUserId, cards, clock);
     return {
       cards: projected,
       compact,
@@ -166,9 +193,19 @@ export async function listCardsHandler(
     };
   }
 
-  const page = paginateItemsByCursorAndBytes(projected, {
+  const startIndex = resolveCursorStartIndex(cards, query.cursor);
+  const candidateCards =
+    effectiveLimit !== undefined
+      ? cards.slice(startIndex, startIndex + effectiveLimit)
+      : cards.slice(startIndex);
+  const projectedCandidates = compact
+    ? candidateCards.map((card) => toCompactCard(card, clock))
+    : await presentPublicCards(db, auth.ownerUserId, candidateCards, clock);
+
+  const page = paginateWindowByBytes(projectedCandidates, {
+    startIndex,
+    totalCount: cards.length,
     limit: effectiveLimit,
-    cursor: query.cursor,
     maxBytes: deps.maxPageBytes,
     baseOverheadBytes: 240,
   });

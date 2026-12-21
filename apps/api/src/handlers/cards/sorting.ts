@@ -72,11 +72,20 @@ export function compareTodoCardsByEffectivePriority(
   timeZone: string,
 ): (left: Card, right: Card) => number {
   const clock = { now, timeZone };
-  return (left, right) =>
-    compareTodoCards(
-      { ...left, priorityScore: effectivePriorityForCard(left, clock).priorityScore },
-      { ...right, priorityScore: effectivePriorityForCard(right, clock).priorityScore },
-    );
+  const effectiveCache = new WeakMap<Card, Card>();
+  const withEffectiveScore = (card: Card): Card => {
+    const cached = effectiveCache.get(card);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const next: Card = {
+      ...card,
+      priorityScore: effectivePriorityForCard(card, clock).priorityScore,
+    };
+    effectiveCache.set(card, next);
+    return next;
+  };
+  return (left, right) => compareTodoCards(withEffectiveScore(left), withEffectiveScore(right));
 }
 
 export function listCardComparator(input: {

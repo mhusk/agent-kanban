@@ -1,10 +1,11 @@
 import {
   SearchCardsQuerySchema,
   buildNoteSearchExcerpt,
-  matchesSearchQuery,
   tokenizeQuery,
+  type Card,
   type PublicCard,
 } from '@agent-kanban/shared';
+import type { CollectionReference, Firestore, Query } from 'firebase-admin/firestore';
 import { getConfig } from '../../config.js';
 import { scanByUpdatedAt } from '../../lib/boundedScan.js';
 import { parseWithSchema } from '../../lib/errors.js';
@@ -16,11 +17,21 @@ import {
   maxItemBytes,
   responseEnvelopeOverhead,
 } from '../../lib/responseBudget.js';
-import { parseStoredCard } from '../../lib/visibility.js';
+import {
+  CARD_PUBLIC_STORED_FIELDS,
+  SEARCH_SCAN_CARD_FIELDS,
+  parseStoredCard,
+} from '../../lib/visibility.js';
+import { visibleEntityIds } from '../../services/noteLinks.js';
 import type { AuthContext } from '../../types/express.js';
 import type { SearchCardsHandlerDeps } from './deps.js';
-import { decodeScanCursor, pageBoundedScan } from './pagination.js';
-import { presentPublicCards } from './presenters.js';
+import {
+  decodeScanCursor,
+  finalizeBoundedScanPage,
+  paginateWindowByBytes,
+  resolveBoundedScanWindow,
+} from './pagination.js';
+import { presentPublicCards, toPublicCard } from './presenters.js';
 import { compareUpdatedDesc, type CardReadClock } from './sorting.js';
 
 export type CardSearchHit = PublicCard & { textTrimmed?: true };
@@ -44,6 +55,113 @@ export const CARD_SEARCH_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
 );
 
 const SEARCH_HIT_EXCERPT_CHARS = 200;
+
+interface SearchScanEntry {
+  id: string;
+  updatedAt: string;
+  createdAt: string;
+  linkedNoteIds: string[];
+  rawData: Record<string, unknown>;
+}
+
+function rawDocMatchesSearch(
+  rawData: Record<string, unknown>,
+  ownerUserId: string,
+  queryTokens: readonly string[],
+): boolean {
+  const visibleTo = rawData.visibleToUserIds;
+  if (!Array.isArray(visibleTo) || !visibleTo.includes(ownerUserId)) {
+    return false;
+  }
+  const rawTokens = rawData.searchTokens;
+  if (!Array.isArray(rawTokens) || rawTokens.length === 0) {
+    return false;
+  }
+  if (queryTokens.length <= 3) {
+    return queryTokens.every((token) => rawTokens.includes(token));
+  }
+  const tokenSet = new Set<string>();
+  for (const token of rawTokens) {
+    if (typeof token === 'string') {
+      tokenSet.add(token);
+    }
+  }
+  return queryTokens.every((token) => tokenSet.has(token));
+}
+
+function compareRawUpdatedDesc(a: SearchScanEntry, b: SearchScanEntry): number {
+  const updatedDiff = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+  if (updatedDiff !== 0 && !Number.isNaN(updatedDiff)) {
+    return updatedDiff;
+  }
+  const createdDiff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+  if (createdDiff !== 0 && !Number.isNaN(createdDiff)) {
+    return createdDiff;
+  }
+  return a.id.localeCompare(b.id);
+}
+
+async function fetchCandidateCardsAndNoteVisibility(
+  db: Firestore,
+  cardsCol: CollectionReference,
+  ownerUserId: string,
+  candidates: readonly SearchScanEntry[],
+): Promise<{ cards: Card[]; visibleNoteIds: Set<string> }> {
+  const queriedNoteIds = new Set<string>();
+  for (const entry of candidates) {
+    for (const noteId of entry.linkedNoteIds) {
+      queriedNoteIds.add(noteId);
+    }
+  }
+
+  const chunks: SearchScanEntry[][] = [];
+  for (let offset = 0; offset < candidates.length; offset += 100) {
+    chunks.push(candidates.slice(offset, offset + 100));
+  }
+
+  const [chunkSnaps, visibleNoteIds] = await Promise.all([
+    Promise.all(
+      chunks.map((slice) => {
+        const refs = slice.map((entry) => cardsCol.doc(entry.id));
+        return db.getAll(...refs, { fieldMask: [...CARD_PUBLIC_STORED_FIELDS] });
+      }),
+    ),
+    visibleEntityIds(db, ownerUserId, 'notes', [...queriedNoteIds]),
+  ]);
+
+  const cards: Card[] = [];
+  const missingNoteIds: string[] = [];
+  const seenMissingNoteIds = new Set<string>();
+  for (const snaps of chunkSnaps) {
+    for (const snap of snaps) {
+      if (!snap.exists) {
+        continue;
+      }
+      const card = parseStoredCard(snap.id, snap.data() ?? {});
+      if (!card.visibleToUserIds.includes(ownerUserId)) {
+        continue;
+      }
+      cards.push(card);
+      for (const noteId of card.linkedNoteIds) {
+        if (!queriedNoteIds.has(noteId) && !seenMissingNoteIds.has(noteId)) {
+          seenMissingNoteIds.add(noteId);
+          missingNoteIds.push(noteId);
+        }
+      }
+    }
+  }
+
+  // Handle the rare concurrent edit where a candidate gained a linked note between phase 1 and 2.
+  if (missingNoteIds.length > 0) {
+    const extraVisible = await visibleEntityIds(db, ownerUserId, 'notes', missingNoteIds);
+    for (const noteId of extraVisible) {
+      visibleNoteIds.add(noteId);
+    }
+  }
+
+  cards.sort(compareUpdatedDesc);
+  return { cards, visibleNoteIds };
+}
 
 function cardSearchSourceText(card: PublicCard): string {
   const parts: string[] = [];
@@ -178,19 +296,37 @@ export async function searchCardsHandler(
     timeZone: deps.householdTimezone ?? getConfig().householdTimezone,
   };
   const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
-  const scan = await scanByUpdatedAt(db.collection('cards'), {
+  const cardsCol = db.collection('cards');
+  const canUseTwoPhase =
+    typeof (db as Partial<Firestore>).getAll === 'function' &&
+    typeof (cardsCol as unknown as Partial<Query>).select === 'function';
+
+  const scan = await scanByUpdatedAt(cardsCol, {
     ownerUserId: auth.ownerUserId,
     archived: query.archived,
     maxDocs: deps.maxDocsScanned,
     resumeId: decodedCursor?.resumeId,
+    ...(canUseTwoPhase ? { selectFields: SEARCH_SCAN_CARD_FIELDS } : {}),
   });
-  const cards = scan.docs
-    .map((doc) => parseStoredCard(doc.id, doc.data()))
-    .filter((card) => card.visibleToUserIds.includes(auth.ownerUserId))
-    .filter((card) => matchesSearchQuery(card.searchTokens, query.q));
-  cards.sort(compareUpdatedDesc);
 
-  const projected = await presentPublicCards(db, auth.ownerUserId, cards, clock);
+  const matchedEntries: SearchScanEntry[] = [];
+  for (const doc of scan.docs) {
+    const rawData = doc.data();
+    if (!rawDocMatchesSearch(rawData, auth.ownerUserId, queryTokens)) {
+      continue;
+    }
+    matchedEntries.push({
+      id: doc.id,
+      updatedAt: typeof rawData.updatedAt === 'string' ? rawData.updatedAt : '',
+      createdAt: typeof rawData.createdAt === 'string' ? rawData.createdAt : '',
+      linkedNoteIds: Array.isArray(rawData.linkedNoteIds)
+        ? rawData.linkedNoteIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      rawData,
+    });
+  }
+  matchedEntries.sort(compareRawUpdatedDesc);
+
   // REST omits a page budget and still receives every match when the scan fits.
   // MCP passes defaultLimit and maxPageBytes; those apply even then, or one
   // broad search returns every full card and exceeds the tool response cap.
@@ -198,31 +334,64 @@ export async function searchCardsHandler(
     query.cursor !== undefined ||
     deps.defaultLimit !== undefined ||
     deps.maxPageBytes !== undefined;
+
+  const window = shouldPage
+    ? resolveBoundedScanWindow(matchedEntries, {
+        cursor: query.cursor,
+        windowResumeId: decodedCursor?.resumeId,
+        limit: deps.defaultLimit,
+      })
+    : { startIndex: 0, candidates: matchedEntries, decoded: decodedCursor };
+
+  let projected: PublicCard[];
+  if (window.candidates.length === 0) {
+    projected = [];
+  } else if (canUseTwoPhase) {
+    const { cards, visibleNoteIds } = await fetchCandidateCardsAndNoteVisibility(
+      db,
+      cardsCol,
+      auth.ownerUserId,
+      window.candidates,
+    );
+    projected = cards.map((card) => toPublicCard(card, visibleNoteIds, clock));
+  } else {
+    const parsedCandidates = window.candidates
+      .map((entry) => parseStoredCard(entry.id, entry.rawData))
+      .filter((card) => card.visibleToUserIds.includes(auth.ownerUserId));
+    parsedCandidates.sort(compareUpdatedDesc);
+    projected = await presentPublicCards(db, auth.ownerUserId, parsedCandidates, clock);
+  }
+
   if (scan.exhausted && !shouldPage) {
     return { cards: projected };
   }
 
+  const droppedCount = window.candidates.length - projected.length;
   const itemByteBudget =
     deps.maxPageBytes !== undefined
       ? maxItemBytes(deps.maxPageBytes, CARD_SEARCH_PAGE_OVERHEAD_BYTES)
       : undefined;
-  const hits =
-    itemByteBudget === undefined
-      ? projected
-      : projected.map((card) => fitCardSearchHit(card, query.q, itemByteBudget));
-  const page = pageBoundedScan(hits, {
+  const page = paginateWindowByBytes(projected, {
+    startIndex: window.startIndex,
+    totalCount: matchedEntries.length - droppedCount,
     limit: deps.defaultLimit,
-    cursor: query.cursor,
     maxBytes: deps.maxPageBytes,
     baseOverheadBytes: CARD_SEARCH_PAGE_OVERHEAD_BYTES,
+    mapItem:
+      itemByteBudget === undefined
+        ? undefined
+        : (card) => fitCardSearchHit(card, query.q, itemByteBudget),
+  });
+  const finalized = finalizeBoundedScanPage(page, {
+    decoded: window.decoded,
     windowResumeId: decodedCursor?.resumeId,
     exhausted: scan.exhausted,
     resumeAfterId: scan.resumeAfterId,
   });
   return {
-    cards: page.items,
-    returned: page.items.length,
-    hasMore: page.hasMore,
-    nextCursor: page.nextCursor,
+    cards: finalized.items,
+    returned: finalized.items.length,
+    hasMore: finalized.hasMore,
+    nextCursor: finalized.nextCursor,
   };
 }

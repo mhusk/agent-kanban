@@ -88,6 +88,111 @@ export async function loadVisibleCard(
   return { cardRef, card, snap };
 }
 
+export const CARD_PUBLIC_STORED_FIELD_MAP: Record<
+  Exclude<keyof Card, 'id' | 'searchTokens'>,
+  true
+> = {
+  title: true,
+  description: true,
+  status: true,
+  tags: true,
+  assignedUserIds: true,
+  awareUserIds: true,
+  visibleToUserIds: true,
+  priorityScore: true,
+  priorityReason: true,
+  priorityEscalation: true,
+  priorityEscalatedNotifiedAt: true,
+  due: true,
+  dueFirm: true,
+  dueHasTime: true,
+  actionableFrom: true,
+  recurrence: true,
+  pinned: true,
+  sortOrder: true,
+  deferUntil: true,
+  followUpAt: true,
+  waitingOn: true,
+  checkBackAt: true,
+  checkBackNotifiedAt: true,
+  lastCompletedAt: true,
+  links: true,
+  shipments: true,
+  linkedNoteIds: true,
+  checklists: true,
+  commentCount: true,
+  archived: true,
+  enteredStatusAt: true,
+  lastTouchedAt: true,
+  createdBy: true,
+  createdAt: true,
+  updatedAt: true,
+  trelloUrl: true,
+  trelloShortLink: true,
+  dueSoonNotifiedAt: true,
+  overdueNotifiedAt: true,
+};
+
+/** All stored Card fields except `id` (doc key) and `searchTokens` (up to 500 strings). */
+export const CARD_PUBLIC_STORED_FIELDS = Object.keys(
+  CARD_PUBLIC_STORED_FIELD_MAP,
+) as readonly (keyof typeof CARD_PUBLIC_STORED_FIELD_MAP)[];
+
+/** Fields needed to filter, sort, parse, and render compact `list_cards` rows. */
+export const COMPACT_LIST_CARD_FIELDS = [
+  'title',
+  'status',
+  'tags',
+  'assignedUserIds',
+  'awareUserIds',
+  'visibleToUserIds',
+  'priorityScore',
+  'priorityReason',
+  'priorityEscalation',
+  'due',
+  'dueFirm',
+  'dueHasTime',
+  'actionableFrom',
+  'recurrence',
+  'pinned',
+  'sortOrder',
+  'deferUntil',
+  'followUpAt',
+  'waitingOn',
+  'checkBackAt',
+  'archived',
+  'enteredStatusAt',
+  'lastTouchedAt',
+  'createdBy',
+  'createdAt',
+  'updatedAt',
+  'trelloShortLink',
+] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
+
+/** Fields needed for compact `get_workspace_snapshot` rows (adds checklist/link counts). */
+export const COMPACT_SNAPSHOT_CARD_FIELDS = [
+  ...COMPACT_LIST_CARD_FIELDS,
+  'checklists',
+  'links',
+] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
+
+/** Minimal fields scanned during phase 1 of `search_cards`. */
+export const SEARCH_SCAN_CARD_FIELDS = [
+  'searchTokens',
+  'visibleToUserIds',
+  'updatedAt',
+  'createdAt',
+  'linkedNoteIds',
+] as const;
+
+/** Applies a Firestore field mask when supported by the query implementation. */
+export function selectQueryFields(query: Query, fields: readonly string[]): Query {
+  if (typeof (query as Partial<Query>).select === 'function') {
+    return query.select(...fields);
+  }
+  return query;
+}
+
 /**
  * Loads one card document inside a Firestore transaction and enforces visibility
  * isolation (404 when missing or unauthorized).

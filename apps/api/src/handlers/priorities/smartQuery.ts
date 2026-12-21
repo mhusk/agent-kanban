@@ -46,13 +46,14 @@ export async function smartQueryCardsHandler(
         (card) =>
           card.status !== 'done' && (isOverdue(card, now, tz) || isDueSoon(card, now, tz, days)),
       );
+      const compareTodo = compareTodoCardsByEffectivePriority(now, tz);
       matched.sort((a, b) => {
         const aDueMs = resolveEffectiveDueInstant(a.due!, a.dueHasTime, tz).getTime();
         const bDueMs = resolveEffectiveDueInstant(b.due!, b.dueHasTime, tz).getTime();
         if (aDueMs !== bDueMs) {
           return aDueMs - bDueMs;
         }
-        return compareTodoCardsByEffectivePriority(now, tz)(a, b);
+        return compareTodo(a, b);
       });
       return {
         query: input.query,

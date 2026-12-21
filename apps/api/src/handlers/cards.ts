@@ -44,10 +44,15 @@ export {
   decodeScanCursor,
   encodeCardPageCursor,
   encodeScanCursor,
+  finalizeBoundedScanPage,
   pageBoundedScan,
   paginateItemsByCursorAndBytes,
+  paginateWindowByBytes,
+  resolveBoundedScanWindow,
+  resolveCursorStartIndex,
   type PaginateOptions,
   type PaginateResult,
+  type PaginateWindowOptions,
   type ScanCursor,
 } from './cards/pagination.js';
 export { createCardHandler } from './cards/create.js';
