@@ -4,6 +4,7 @@ export { bulkCompleteCardsHandler } from './priorities/bulkComplete.js';
 export { smartQueryCardsHandler } from './priorities/smartQuery.js';
 export {
   workspaceSnapshotHandler,
+  type SnapshotCardItem,
   type SnapshotCardSummary,
   type WorkspaceSnapshotDeps,
   type WorkspaceSnapshotResult,

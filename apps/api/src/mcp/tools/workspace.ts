@@ -16,7 +16,7 @@ export function registerWorkspaceTools(ctx: McpToolContext): void {
   registerTool(
     'get_workspace_snapshot',
     {
-      description: `Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows (\`compact: true\`) with \`returned\`, \`limit\`, \`hasMore\`, \`nextCursor\`, and \`totalOpenCount\`; pass \`cursor\` to page remaining open cards or call \`get_card\` for full card detail. Skip a card for focus when actionableFrom is in the future. ${PRIORITY_SCORE_READ_NOTE} To-Do order uses the effective score after pins. Deferred cards stay in defer order.`,
+      description: `Paged workspace snapshot of open visible cards with dues, checklist counts, and tags. Defaults to compact rows (\`compact: true\`) with \`returned\`, \`limit\`, \`hasMore\`, \`nextCursor\`, and \`totalOpenCount\`; pass \`cursor\` to page remaining open cards or call \`get_card\` for full card detail. Page 1 includes deferred cards and tags within the response budget; \`deferredTruncated: true\` means more deferred cards exist than fit (\`list_recurring_cards\` pages them), \`tagsTruncated: true\` means more tags exist (\`list_tags\` lists all), and \`textTrimmed: true\` on a card means long text was shortened. Skip a card for focus when actionableFrom is in the future. ${PRIORITY_SCORE_READ_NOTE} To-Do order uses the effective score after pins. Deferred cards stay in defer order.`,
       inputSchema: {
         view: z.enum(['compact', 'full']).optional(),
         limit: z.number().int().min(1).max(200).optional(),
@@ -29,8 +29,8 @@ export function registerWorkspaceTools(ctx: McpToolContext): void {
           householdTimezone: options.householdTimezone,
           query: args,
           defaultView: 'compact',
-          defaultLimit: 25,
-          maxPageBytes: 15_000,
+          defaultLimit: MCP_DEFAULT_PAGE_LIMIT,
+          maxPageBytes: MCP_PAGE_BYTE_BUDGET,
         }),
       ),
   );

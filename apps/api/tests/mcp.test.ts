@@ -1047,4 +1047,111 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
     await client.close();
   });
+
+  it('keeps get_workspace_snapshot under the MCP response cap with many deferred cards and oversized full view', async () => {
+    const snapDb = getTestFirestore();
+    await clearFirestoreEmulator();
+    await seedEmulator(snapDb);
+    const freshSamToken = await getAuthToken('sam');
+    const samClient = await connectMcpClient(freshSamToken);
+
+    const openIds: string[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      const res = await fetch(`${BASE_URL}/api/cards`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${freshSamToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: `Snapshot budget open card ${String(i).padStart(2, '0')}`,
+          description: i === 0 ? 'B'.repeat(19_500) : `Open detail ${i}`,
+          assignedUserIds: ['user-sam'],
+          priorityScore: 100 - i,
+          ...(i === 0 ? { pinned: true } : {}),
+        }),
+      });
+      expect(res.status).toBe(201);
+      openIds.push(((await res.json()) as { id: string }).id);
+    }
+
+    const baseMs = Date.now();
+    for (let i = 0; i < 30; i += 1) {
+      const res = await fetch(`${BASE_URL}/api/cards`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${freshSamToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: `Snapshot budget deferred card ${String(i).padStart(2, '0')}`,
+          deferUntil: new Date(baseMs + (i + 2) * 86_400_000).toISOString(),
+          assignedUserIds: ['user-sam'],
+        }),
+      });
+      expect(res.status).toBe(201);
+    }
+
+    // 1. Default compact snapshot pages cleanly with deferredTruncated: true on page 1
+    const seenOpenIds: string[] = [];
+    let cursor: string | undefined;
+    let pageIdx = 0;
+    do {
+      const res = await samClient.callTool({
+        name: 'get_workspace_snapshot',
+        arguments: cursor ? { cursor } : {},
+      });
+      expect((res as { isError?: boolean }).isError).not.toBe(true);
+      const rawText = (res as { content: Array<{ text?: string }> }).content[0]?.text ?? '';
+      expect(Buffer.byteLength(rawText, 'utf8')).toBeLessThanOrEqual(
+        DEFAULT_MCP_MAX_RESPONSE_BYTES,
+      );
+      const parsed = JSON.parse(rawText) as {
+        cards: Array<{ id: string }>;
+        deferredCards: Array<{ id: string }>;
+        deferredTruncated?: boolean;
+        counts: { deferred: number };
+        returned: number;
+        nextCursor: string | null;
+      };
+      expect(parsed.returned).toBe(parsed.cards.length);
+      expect(parsed.counts.deferred).toBe(30);
+      if (pageIdx === 0) {
+        expect(parsed.cards.length).toBeGreaterThan(0);
+        expect(parsed.deferredCards.length).toBeGreaterThan(0);
+        expect(parsed.deferredTruncated).toBe(true);
+      } else {
+        expect(parsed.deferredCards).toEqual([]);
+        expect(parsed.deferredTruncated).toBeUndefined();
+      }
+      seenOpenIds.push(...parsed.cards.map((c) => c.id));
+      cursor = parsed.nextCursor ?? undefined;
+      pageIdx += 1;
+    } while (cursor !== undefined && pageIdx < 10);
+
+    expect(cursor).toBeUndefined();
+    for (const id of openIds) {
+      expect(seenOpenIds).toContain(id);
+    }
+
+    // 2. Full view with a 19.5 KB card description trims and stays under the cap
+    const fullRes = await samClient.callTool({
+      name: 'get_workspace_snapshot',
+      arguments: { view: 'full' },
+    });
+    expect((fullRes as { isError?: boolean }).isError).not.toBe(true);
+    const fullRaw = (fullRes as { content: Array<{ text?: string }> }).content[0]?.text ?? '';
+    expect(Buffer.byteLength(fullRaw, 'utf8')).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
+    const fullParsed = JSON.parse(fullRaw) as {
+      cards: Array<{ id: string; description: string; textTrimmed?: boolean }>;
+      deferredTruncated?: boolean;
+    };
+    expect(fullParsed.cards).toHaveLength(1);
+    expect(fullParsed.cards[0]?.id).toBe(openIds[0]);
+    expect(fullParsed.cards[0]?.textTrimmed).toBe(true);
+    expect(fullParsed.cards[0]?.description.length).toBeLessThan(19_500);
+    expect(fullParsed.deferredTruncated).toBe(true);
+
+    await samClient.close();
+  });
 });
