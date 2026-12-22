@@ -15,6 +15,12 @@ import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';
 import {
+  WORST_CASE_PAGE_CURSOR,
+  fitToByteBudget,
+  jsonUtf8Bytes,
+  maxItemBytes,
+} from '../../lib/responseBudget.js';
+import {
   COMPACT_SNAPSHOT_CARD_FIELDS,
   CARD_PUBLIC_STORED_FIELDS,
   selectQueryFields,
@@ -25,6 +31,7 @@ import type { AuthContext } from '../../types/express.js';
 import {
   compareTodoCardsByEffectivePriority,
   compareUpdatedDesc,
+  encodeCardPageCursor,
   paginateWindowByBytes,
   parseStoredCard,
   resolveCursorStartIndex,
@@ -41,6 +48,13 @@ export interface SnapshotCardSummary extends PublicCard {
   linkCount: number;
   latestComment: Comment | null;
 }
+
+export type SnapshotCardItem = (SnapshotCardSummary | CompactSnapshotCard) & {
+  textTrimmed?: true;
+};
+
+/** Lower bound for a serialized full `SnapshotCardSummary` so budgeted full reads avoid wasted fan-out. */
+const MIN_FULL_SNAPSHOT_CARD_BYTES = 700;
 
 export interface WorkspaceSnapshotTagSummary {
   tag: string;
@@ -75,14 +89,95 @@ export interface WorkspaceSnapshotResult {
     recurring: number;
   };
   tags: WorkspaceSnapshotTagSummary[];
-  cards: Array<SnapshotCardSummary | CompactSnapshotCard>;
-  deferredCards: Array<SnapshotCardSummary | CompactSnapshotCard>;
+  cards: SnapshotCardItem[];
+  deferredCards: SnapshotCardItem[];
   compact: boolean;
   returned: number;
   limit: number | null;
   nextCursor: string | null;
   hasMore: boolean;
   totalOpenCount: number;
+  deferredTruncated?: true;
+  tagsTruncated?: true;
+  usersTruncated?: true;
+}
+
+interface BuildSnapshotInput {
+  generatedAt: string;
+  timezone: string;
+  ownerUserId: string;
+  users: User[];
+  counts: WorkspaceSnapshotResult['counts'];
+  tags: WorkspaceSnapshotTagSummary[];
+  cards: SnapshotCardItem[];
+  deferredCards: SnapshotCardItem[];
+  compact: boolean;
+  limit: number | null;
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalOpenCount: number;
+  deferredTruncated: boolean;
+  tagsTruncated: boolean;
+  usersTruncated: boolean;
+}
+
+function buildSnapshotPayload(input: BuildSnapshotInput): WorkspaceSnapshotResult {
+  return {
+    generatedAt: input.generatedAt,
+    timezone: input.timezone,
+    ownerUserId: input.ownerUserId,
+    users: input.users,
+    counts: input.counts,
+    tags: input.tags,
+    cards: input.cards,
+    deferredCards: input.deferredCards,
+    compact: input.compact,
+    returned: input.cards.length,
+    limit: input.limit,
+    nextCursor: input.nextCursor,
+    hasMore: input.hasMore,
+    totalOpenCount: input.totalOpenCount,
+    ...(input.deferredTruncated ? { deferredTruncated: true as const } : {}),
+    ...(input.tagsTruncated ? { tagsTruncated: true as const } : {}),
+    ...(input.usersTruncated ? { usersTruncated: true as const } : {}),
+  };
+}
+
+function largestPrefixFitting(count: number, fits: (prefixLen: number) => boolean): number {
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+function trimSingleItemToFit(
+  candidate: SnapshotCardItem,
+  maxPageBytes: number,
+  overheadBytes: number,
+  measure: (item: SnapshotCardItem) => number,
+): SnapshotCardItem {
+  let budget = maxItemBytes(maxPageBytes, overheadBytes);
+  let trimmed: SnapshotCardItem = fitToByteBudget(candidate, budget);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const actual = measure(trimmed);
+    if (actual <= maxPageBytes) {
+      return trimmed;
+    }
+    const nextBudget = budget - (actual - maxPageBytes);
+    if (nextBudget <= 1 || nextBudget >= budget) {
+      break;
+    }
+    budget = nextBudget;
+    trimmed = fitToByteBudget(candidate, budget);
+  }
+  return trimmed;
 }
 
 function summarizeChecklistCounts(card: Card): { checked: number; total: number } {
@@ -174,8 +269,9 @@ export async function workspaceSnapshotHandler(
   }));
 
   const effectiveLimit = query.limit ?? deps.defaultLimit;
+  const maxPageBytes = deps.maxPageBytes;
   const shouldPaginate =
-    effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
+    effectiveLimit !== undefined || query.cursor !== undefined || maxPageBytes !== undefined;
   const includeDeferredItems = !shouldPaginate || query.cursor === undefined;
 
   const startIndex = shouldPaginate ? resolveCursorStartIndex(openCards, query.cursor) : 0;
@@ -184,8 +280,20 @@ export async function workspaceSnapshotHandler(
       ? openCards.slice(startIndex, startIndex + effectiveLimit)
       : openCards.slice(startIndex);
 
-  let projectedOpenCards: Array<SnapshotCardSummary | CompactSnapshotCard>;
-  let projectedDeferredCards: Array<SnapshotCardSummary | CompactSnapshotCard>;
+  const maxFullBatch =
+    maxPageBytes !== undefined && !compact
+      ? Math.max(1, Math.ceil(maxPageBytes / MIN_FULL_SNAPSHOT_CARD_BYTES))
+      : undefined;
+  const openToProject =
+    maxFullBatch !== undefined ? candidateOpenCards.slice(0, maxFullBatch) : candidateOpenCards;
+  const deferredToProject = includeDeferredItems
+    ? maxFullBatch !== undefined
+      ? deferredSource.slice(0, maxFullBatch)
+      : deferredSource
+    : [];
+
+  let projectedOpenCards: SnapshotCardItem[];
+  let projectedDeferredCards: SnapshotCardItem[];
 
   if (compact) {
     const toCompactSummary = (card: Card): CompactSnapshotCard => ({
@@ -195,11 +303,10 @@ export async function workspaceSnapshotHandler(
       checklistCounts: summarizeChecklistCounts(card),
       linkCount: card.links.length,
     });
-    projectedOpenCards = candidateOpenCards.map(toCompactSummary);
-    projectedDeferredCards = includeDeferredItems ? deferredSource.map(toCompactSummary) : [];
+    projectedOpenCards = openToProject.map(toCompactSummary);
+    projectedDeferredCards = deferredToProject.map(toCompactSummary);
   } else {
-    const deferredForComments = includeDeferredItems ? deferredSource : [];
-    const summaryCards = [...candidateOpenCards, ...deferredForComments];
+    const summaryCards = [...openToProject, ...deferredToProject];
     const cardsNeedingComments = summaryCards.filter(
       (card) => !explicitZeroCommentIds.has(card.id),
     );
@@ -243,32 +350,31 @@ export async function workspaceSnapshotHandler(
       latestComment: latestCommentByCardId.get(card.id) ?? null,
     });
 
-    projectedOpenCards = candidateOpenCards.map(summarizeFull);
-    projectedDeferredCards = deferredForComments.map(summarizeFull);
+    projectedOpenCards = openToProject.map(summarizeFull);
+    projectedDeferredCards = deferredToProject.map(summarizeFull);
   }
 
-  const baseEnvelope = {
-    generatedAt: now.toISOString(),
-    timezone: tz,
-    ownerUserId: auth.ownerUserId,
-    users,
-    counts: {
-      todo: todoCards.length,
-      doing: doingCards.length,
-      blocked: blockedCards.length,
-      done: doneCount,
-      open: openCards.length,
-      deferred: deferredSource.length,
-      recurring: allCards.filter((card) => card.recurrence !== null).length,
-    },
-    tags,
-    deferredCards: projectedDeferredCards,
+  const generatedAt = now.toISOString();
+  const counts = {
+    todo: todoCards.length,
+    doing: doingCards.length,
+    blocked: blockedCards.length,
+    done: doneCount,
+    open: openCards.length,
+    deferred: deferredSource.length,
+    recurring: allCards.filter((card) => card.recurrence !== null).length,
   };
 
   if (!shouldPaginate) {
     return {
-      ...baseEnvelope,
+      generatedAt,
+      timezone: tz,
+      ownerUserId: auth.ownerUserId,
+      users,
+      counts,
+      tags,
       cards: projectedOpenCards,
+      deferredCards: projectedDeferredCards,
       compact,
       returned: projectedOpenCards.length,
       limit: null,
@@ -278,37 +384,259 @@ export async function workspaceSnapshotHandler(
     };
   }
 
-  const baseOverheadBytes =
-    Buffer.byteLength(
-      JSON.stringify({
-        ...baseEnvelope,
+  if (maxPageBytes === undefined) {
+    const baseEnvelope = {
+      generatedAt,
+      timezone: tz,
+      ownerUserId: auth.ownerUserId,
+      users,
+      counts,
+      tags,
+      deferredCards: projectedDeferredCards,
+    };
+
+    const baseOverheadBytes =
+      Buffer.byteLength(
+        JSON.stringify({
+          ...baseEnvelope,
+          cards: [],
+          compact,
+          returned: 0,
+          limit: effectiveLimit ?? null,
+          nextCursor: null,
+          hasMore: false,
+          totalOpenCount: openCards.length,
+        }),
+        'utf8',
+      ) + 120;
+
+    const page = paginateWindowByBytes(projectedOpenCards, {
+      startIndex,
+      totalCount: openCards.length,
+      limit: effectiveLimit,
+      baseOverheadBytes,
+    });
+
+    return {
+      ...baseEnvelope,
+      cards: page.items,
+      compact,
+      returned: page.items.length,
+      limit: effectiveLimit ?? null,
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+      totalOpenCount: page.totalCount,
+    };
+  }
+
+  const limitValue = effectiveLimit ?? null;
+  const hasAnyItems = projectedOpenCards.length > 0 || projectedDeferredCards.length > 0;
+  const maxEnvelopeBytes = hasAnyItems ? Math.floor(maxPageBytes * 0.4) : maxPageBytes;
+
+  const measureEnvelope = (
+    envTags: WorkspaceSnapshotTagSummary[],
+    envTagsTruncated: boolean,
+    envUsers: User[],
+    envUsersTruncated: boolean,
+  ): number =>
+    jsonUtf8Bytes(
+      buildSnapshotPayload({
+        generatedAt,
+        timezone: tz,
+        ownerUserId: auth.ownerUserId,
+        users: envUsers,
+        counts,
+        tags: envTags,
         cards: [],
+        deferredCards: [],
         compact,
-        returned: 0,
-        limit: effectiveLimit ?? null,
-        nextCursor: null,
-        hasMore: false,
+        limit: limitValue,
+        nextCursor: WORST_CASE_PAGE_CURSOR,
+        hasMore: true,
         totalOpenCount: openCards.length,
+        deferredTruncated: includeDeferredItems && deferredSource.length > 0,
+        tagsTruncated: envTagsTruncated,
+        usersTruncated: envUsersTruncated,
       }),
-      'utf8',
-    ) + 120;
+    );
 
-  const page = paginateWindowByBytes(projectedOpenCards, {
-    startIndex,
-    totalCount: openCards.length,
-    limit: effectiveLimit,
-    maxBytes: deps.maxPageBytes,
-    baseOverheadBytes,
-  });
+  let budgetedTags = tags;
+  let tagsTruncated = false;
+  let budgetedUsers = users;
+  let usersTruncated = false;
 
-  return {
-    ...baseEnvelope,
-    cards: page.items,
-    compact,
-    returned: page.items.length,
-    limit: effectiveLimit ?? null,
-    nextCursor: page.nextCursor,
-    hasMore: page.hasMore,
-    totalOpenCount: page.totalCount,
+  if (measureEnvelope(budgetedTags, false, budgetedUsers, false) > maxEnvelopeBytes) {
+    const tagCount = largestPrefixFitting(
+      tags.length,
+      (prefixLen) =>
+        measureEnvelope(tags.slice(0, prefixLen), prefixLen < tags.length, budgetedUsers, false) <=
+        maxEnvelopeBytes,
+    );
+    budgetedTags = tags.slice(0, tagCount);
+    tagsTruncated = budgetedTags.length < tags.length;
+
+    if (
+      budgetedUsers.length > 0 &&
+      measureEnvelope(budgetedTags, tagsTruncated, budgetedUsers, false) > maxEnvelopeBytes
+    ) {
+      const callerFirst = [
+        ...users.filter((user) => user.id === auth.ownerUserId),
+        ...users.filter((user) => user.id !== auth.ownerUserId),
+      ];
+      const userCount = largestPrefixFitting(
+        callerFirst.length,
+        (prefixLen) =>
+          measureEnvelope(
+            budgetedTags,
+            tagsTruncated,
+            callerFirst.slice(0, prefixLen),
+            prefixLen < callerFirst.length,
+          ) <= maxEnvelopeBytes,
+      );
+      budgetedUsers = callerFirst.slice(0, userCount);
+      usersTruncated = budgetedUsers.length < users.length;
+    }
+  }
+
+  const cursorAndHasMore = (
+    chosenCards: readonly SnapshotCardItem[],
+  ): { hasMore: boolean; nextCursor: string | null } => {
+    const hasMore = startIndex + chosenCards.length < openCards.length;
+    const lastCard = chosenCards[chosenCards.length - 1];
+    return {
+      hasMore,
+      nextCursor:
+        hasMore && lastCard
+          ? encodeCardPageCursor(lastCard.id, startIndex + chosenCards.length - 1)
+          : null,
+    };
   };
+
+  const makePayload = (
+    chosenCards: SnapshotCardItem[],
+    chosenDeferred: SnapshotCardItem[],
+    opts?: { worstCaseCursor?: boolean },
+  ): WorkspaceSnapshotResult => {
+    const cursorMeta = opts?.worstCaseCursor
+      ? { hasMore: true, nextCursor: WORST_CASE_PAGE_CURSOR }
+      : cursorAndHasMore(chosenCards);
+    return buildSnapshotPayload({
+      generatedAt,
+      timezone: tz,
+      ownerUserId: auth.ownerUserId,
+      users: budgetedUsers,
+      counts,
+      tags: budgetedTags,
+      cards: chosenCards,
+      deferredCards: chosenDeferred,
+      compact,
+      limit: limitValue,
+      nextCursor: cursorMeta.nextCursor,
+      hasMore: cursorMeta.hasMore,
+      totalOpenCount: openCards.length,
+      deferredTruncated: includeDeferredItems && chosenDeferred.length < deferredSource.length,
+      tagsTruncated,
+      usersTruncated,
+    });
+  };
+
+  const measurePageBytes = (
+    chosenCards: SnapshotCardItem[],
+    chosenDeferred: SnapshotCardItem[],
+    opts?: { worstCaseCursor?: boolean },
+  ): number => jsonUtf8Bytes(makePayload(chosenCards, chosenDeferred, opts));
+
+  const emptyBytes = measurePageBytes([], [], {
+    worstCaseCursor: projectedOpenCards.length > 0,
+  });
+  const availableCardBytes = Math.max(0, maxPageBytes - emptyBytes);
+
+  const chosenCards: SnapshotCardItem[] = [];
+  const chosenDeferred: SnapshotCardItem[] = [];
+  let nextDeferredIndex = 0;
+
+  // Pass 1: reserve a slice of page 1 for soonest-waking deferred cards when open cards also exist.
+  if (includeDeferredItems && projectedDeferredCards.length > 0 && projectedOpenCards.length > 0) {
+    const deferredReserveCeiling = emptyBytes + Math.floor(availableCardBytes * 0.25);
+    while (nextDeferredIndex < projectedDeferredCards.length) {
+      const candidate = projectedDeferredCards[nextDeferredIndex]!;
+      if (
+        measurePageBytes([], [...chosenDeferred, candidate], { worstCaseCursor: true }) >
+        deferredReserveCeiling
+      ) {
+        break;
+      }
+      chosenDeferred.push(candidate);
+      nextDeferredIndex += 1;
+    }
+  }
+
+  // Pass 2: pack open cards up to effective limit and maxPageBytes.
+  const openLimit = effectiveLimit ?? projectedOpenCards.length;
+  for (let i = 0; i < projectedOpenCards.length && chosenCards.length < openLimit; i += 1) {
+    const candidate = projectedOpenCards[i]!;
+    if (measurePageBytes([...chosenCards, candidate], chosenDeferred) <= maxPageBytes) {
+      chosenCards.push(candidate);
+      continue;
+    }
+    if (chosenCards.length > 0) {
+      break;
+    }
+
+    // First open card did not fit: release reserved deferred slice and retry as-is.
+    if (chosenDeferred.length > 0) {
+      chosenDeferred.length = 0;
+      nextDeferredIndex = 0;
+      if (measurePageBytes([candidate], []) <= maxPageBytes) {
+        chosenCards.push(candidate);
+        continue;
+      }
+    }
+
+    const singleCardOverhead = measurePageBytes([], [], {
+      worstCaseCursor: openCards.length > startIndex + 1,
+    });
+    const trimmed = trimSingleItemToFit(candidate, maxPageBytes, singleCardOverhead, (item) =>
+      measurePageBytes([item], []),
+    );
+    const trimmedBytes = measurePageBytes([trimmed], []);
+    if (trimmedBytes > maxPageBytes) {
+      throw new AppError(
+        413,
+        'RESPONSE_TOO_LARGE',
+        'Single item exceeds maximum safe tool response size; request compact view or fetch specific fields.',
+        { sizeBytes: trimmedBytes, maxBytes: maxPageBytes },
+      );
+    }
+    chosenCards.push(trimmed);
+    break;
+  }
+
+  // Pass 3: fill leftover byte budget on page 1 with remaining deferred cards.
+  if (includeDeferredItems && nextDeferredIndex < projectedDeferredCards.length) {
+    while (nextDeferredIndex < projectedDeferredCards.length) {
+      const candidate = projectedDeferredCards[nextDeferredIndex]!;
+      if (measurePageBytes(chosenCards, [...chosenDeferred, candidate]) <= maxPageBytes) {
+        chosenDeferred.push(candidate);
+        nextDeferredIndex += 1;
+        continue;
+      }
+      if (chosenCards.length === 0 && chosenDeferred.length === 0) {
+        const singleDeferredOverhead = measurePageBytes([], []);
+        const trimmed = trimSingleItemToFit(
+          candidate,
+          maxPageBytes,
+          singleDeferredOverhead,
+          (item) => measurePageBytes([], [item]),
+        );
+        if (measurePageBytes([], [trimmed]) <= maxPageBytes) {
+          chosenDeferred.push(trimmed);
+          nextDeferredIndex += 1;
+        }
+      }
+      break;
+    }
+  }
+
+  return makePayload(chosenCards, chosenDeferred);
 }
