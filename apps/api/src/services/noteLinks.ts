@@ -204,20 +204,25 @@ export async function visibleEntityIds(
     return visible;
   }
 
+  const chunks: string[][] = [];
   for (let offset = 0; offset < uniqueIds.length; offset += 100) {
-    const slice = uniqueIds.slice(offset, offset + 100);
-    const refs = slice.map((id) => db.collection(collection).doc(id));
-    const snaps = await db.getAll(...refs);
+    chunks.push(uniqueIds.slice(offset, offset + 100));
+  }
+
+  const chunkSnaps = await Promise.all(
+    chunks.map((slice) => {
+      const refs = slice.map((id) => db.collection(collection).doc(id));
+      return db.getAll(...refs, { fieldMask: ['visibleToUserIds'] });
+    }),
+  );
+
+  for (const snaps of chunkSnaps) {
     for (const snap of snaps) {
       if (!snap.exists) {
         continue;
       }
-      const data = snap.data() ?? {};
-      const record =
-        collection === 'notes'
-          ? parseStoredHouseholdNote(snap.id, data)
-          : parseStoredCardRecord(snap.id, data);
-      if (record.visibleToUserIds.includes(ownerUserId)) {
+      const visibleTo = snap.data()?.visibleToUserIds;
+      if (Array.isArray(visibleTo) && visibleTo.includes(ownerUserId)) {
         visible.add(snap.id);
       }
     }

@@ -1,7 +1,7 @@
 import { DateTime } from 'luxon';
 import type { CardStatus } from '../schemas/card.js';
-import { isValidIanaTimezone } from '../schemas/common.js';
-import { extractDueCalendarDate } from './dates.js';
+import { isValidIanaTimezone, isValidIsoDateOnly } from '../schemas/common.js';
+import { extractDueCalendarDate, formatCalendarDateInZone, parseIsoInstantMs } from './dates.js';
 
 /**
  * Effective scores at or above this value are the escalation line.
@@ -146,11 +146,25 @@ function floorResult(floor: number | null, mode: PriorityEscalationMode): Effect
   };
 }
 
+const MS_PER_DAY = 86_400_000;
+
 function householdCalendarDate(now: Date | string, timeZone: string): string {
-  const parsed =
-    now instanceof Date
-      ? DateTime.fromJSDate(now, { zone: timeZone })
-      : DateTime.fromISO(now, { zone: timeZone });
+  if (now instanceof Date) {
+    const ms = now.getTime();
+    if (!Number.isFinite(ms)) {
+      throw new Error(`Invalid date/time input: ${String(now)}`);
+    }
+    return formatCalendarDateInZone(ms, timeZone);
+  }
+  const trimmed = now.trim();
+  if (isValidIsoDateOnly(trimmed)) {
+    return trimmed;
+  }
+  const fastMs = parseIsoInstantMs(trimmed);
+  if (fastMs !== null) {
+    return formatCalendarDateInZone(fastMs, timeZone);
+  }
+  const parsed = DateTime.fromISO(now, { zone: timeZone });
   if (!parsed.isValid) {
     throw new Error(`Invalid date/time input: ${String(now)}`);
   }
@@ -161,23 +175,12 @@ function householdCalendarDate(now: Date | string, timeZone: string): string {
   return isoDate;
 }
 
-function calendarStart(isoDate: string, timeZone: string): DateTime {
+function calendarDateToUtcDay(isoDate: string): number {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
-  if (!match) {
+  if (!match || !isValidIsoDateOnly(isoDate)) {
     throw new Error(`Invalid calendar date: ${isoDate}`);
   }
-  const day = DateTime.fromObject(
-    {
-      year: Number(match[1]),
-      month: Number(match[2]),
-      day: Number(match[3]),
-    },
-    { zone: timeZone },
-  );
-  if (!day.isValid) {
-    throw new Error(`Invalid calendar date in timezone ${timeZone}: ${isoDate}`);
-  }
-  return day.startOf('day');
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / MS_PER_DAY;
 }
 
 /**
@@ -196,8 +199,7 @@ function calendarDaysUntil(
   }
   const dueDate = extractDueCalendarDate(due, dueHasTime, timeZone);
   const today = householdCalendarDate(now, timeZone);
-  const diff = calendarStart(dueDate, timeZone).diff(calendarStart(today, timeZone), 'days').days;
-  return Math.round(diff);
+  return calendarDateToUtcDay(dueDate) - calendarDateToUtcDay(today);
 }
 
 function bonusForDaysUntil(daysUntil: number, knots: readonly PriorityKnot[]): number {

@@ -163,4 +163,32 @@ describe('DST-aware due date helpers', () => {
       isOverdue({ due: '2026-11-29', dueHasTime: false }, '2026-11-30T05:00:01.000Z', detroit),
     ).toBe(true);
   });
+
+  it('produces identical results across repeated cached calls and rejects invalid inputs', () => {
+    const dueCard = { due: '2026-12-23', dueHasTime: false, status: 'todo' as const };
+    for (let i = 0; i < 3; i += 1) {
+      expect(isOverdue(dueCard, new Date('2026-12-23T23:00:00.000Z'), NY)).toBe(false);
+      expect(isDueSoon(dueCard, '2026-12-21T16:00:00.000Z', NY, 2)).toBe(true);
+      expect(isDueSoon(dueCard, '2026-12-20T16:00:00.000Z', NY, 2)).toBe(false);
+      expect(extractDueCalendarDate('2026-03-09T03:00:00.000Z', true, NY)).toBe('2026-03-08');
+      expect(
+        isCardDeferred(
+          { deferUntil: '2026-12-22T12:00:00.000Z' },
+          new Date('2026-12-21T12:00:00Z'),
+        ),
+      ).toBe(true);
+    }
+
+    // Fractional windowDays falls back cleanly to Luxon
+    expect(isDueSoon(dueCard, '2026-12-21T16:00:00.000Z', NY, 2.5)).toBe(true);
+    // Date-only now string falls back cleanly to Luxon
+    expect(isDueSoon(dueCard, '2026-12-21', NY, 2)).toBe(true);
+    // Invalid calendar dates and malformed times still throw
+    expect(() => resolveEffectiveDueInstant('2026-02-30', false, NY)).toThrow();
+    expect(() => resolveEffectiveDueInstant('2026-02-30T12:00:00Z', true, NY)).toThrow();
+    expect(() => resolveEffectiveDueInstant('2026-05-15T25:00:00Z', true, NY)).toThrow();
+    expect(() => isOverdue(dueCard, 'not-a-date', NY)).toThrow();
+    expect(() => isOverdue(dueCard, new Date(Number.NaN), NY)).toThrow();
+    expect(() => isCardDeferred({ deferUntil: '2026-02-30T00:00:00Z' }, new Date())).toThrow();
+  });
 });

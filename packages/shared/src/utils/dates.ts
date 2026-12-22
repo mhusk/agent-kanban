@@ -4,6 +4,7 @@ import {
   isIsoDateOnly,
   isLegacyMidnightUtcDateOnly,
   isValidIanaTimezone,
+  isValidIsoDateOnly,
 } from '../schemas/common.js';
 
 export interface DueCardLike {
@@ -13,10 +14,127 @@ export interface DueCardLike {
   archived?: boolean;
 }
 
+const MAX_END_OF_DAY_CACHE_SIZE = 512;
+const STRICT_ISO_DATETIME_REGEX =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+
+const calendarDateFormatters = new Map<string, Intl.DateTimeFormat>();
+const localEndOfDayMsCache = new Map<string, number>();
+
 function assertValidTimezone(tz: string): void {
   if (!isValidIanaTimezone(tz)) {
     throw new Error(`Invalid IANA timezone: ${tz}`);
   }
+}
+
+function getCalendarDateFormatter(tz: string): Intl.DateTimeFormat {
+  let formatter = calendarDateFormatters.get(tz);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    calendarDateFormatters.set(tz, formatter);
+  }
+  return formatter;
+}
+
+/**
+ * Formats an epoch millisecond instant as `YYYY-MM-DD` in the given validated IANA timezone.
+ */
+export function formatCalendarDateInZone(ms: number, tz: string): string {
+  const parts = getCalendarDateFormatter(tz).formatToParts(new Date(ms));
+  let year = '';
+  let month = '';
+  let day = '';
+  for (const part of parts) {
+    if (part.type === 'year') {
+      year = part.value;
+    } else if (part.type === 'month') {
+      month = part.value;
+    } else if (part.type === 'day') {
+      day = part.value;
+    }
+  }
+  return `${year.padStart(4, '0')}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+}
+
+/**
+ * Strictly parses standard ISO-8601 date-time strings with explicit offset into epoch ms.
+ * Returns null for non-matching or invalid inputs so callers can fall back to Luxon or throw.
+ */
+export function parseIsoInstantMs(value: string): number | null {
+  const trimmed = value.trim();
+  const match = STRICT_ISO_DATETIME_REGEX.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const datePart = match[1]!;
+  if (!isValidIsoDateOnly(datePart)) {
+    return null;
+  }
+  const hour = Number(match[2]);
+  const minute = Number(match[3]);
+  const second = match[4] !== undefined ? Number(match[4]) : 0;
+  if (hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+  if (match[6] !== undefined && match[7] !== undefined) {
+    const offsetHour = Number(match[6]);
+    const offsetMinute = Number(match[7]);
+    if (offsetHour > 23 || offsetMinute > 59) {
+      return null;
+    }
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function getLocalEndOfDayMs(calendarDate: string, tz: string): number {
+  const key = `${tz}\0${calendarDate}`;
+  const cached = localEndOfDayMsCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const [yearStr, monthStr, dayStr] = calendarDate.split('-');
+  const localEndOfDay = DateTime.fromObject(
+    {
+      year: Number(yearStr),
+      month: Number(monthStr),
+      day: Number(dayStr),
+      hour: 23,
+      minute: 59,
+      second: 59,
+      millisecond: 0,
+    },
+    { zone: tz },
+  );
+
+  if (!localEndOfDay.isValid) {
+    throw new Error(`Unable to resolve due date in timezone ${tz}: ${calendarDate}`);
+  }
+
+  const ms = localEndOfDay.toMillis();
+  if (localEndOfDayMsCache.size >= MAX_END_OF_DAY_CACHE_SIZE) {
+    const oldestKey = localEndOfDayMsCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      localEndOfDayMsCache.delete(oldestKey);
+    }
+  }
+  localEndOfDayMsCache.set(key, ms);
+  return ms;
+}
+
+function addCalendarDays(isoDate: string, days: number): string {
+  const [yearStr, monthStr, dayStr] = isoDate.split('-');
+  const shifted = new Date(Date.UTC(Number(yearStr), Number(monthStr) - 1, Number(dayStr) + days));
+  const year = String(shifted.getUTCFullYear()).padStart(4, '0');
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 function toLuxonDateTime(input: Date | string, zone: string): DateTime {
@@ -32,6 +150,21 @@ function toLuxonDateTime(input: Date | string, zone: string): DateTime {
   return dt;
 }
 
+function resolveNowMs(now: Date | string, tz: string): number {
+  if (now instanceof Date) {
+    const ms = now.getTime();
+    if (!Number.isFinite(ms)) {
+      throw new Error(`Invalid date/time input: ${String(now)}`);
+    }
+    return ms;
+  }
+  const fastMs = parseIsoInstantMs(now);
+  if (fastMs !== null) {
+    return fastMs;
+  }
+  return toLuxonDateTime(now, tz).toMillis();
+}
+
 /**
  * Resolves a card's effective due instant as a UTC Date.
  * Date-only dues (dueHasTime === false) evaluate to 23:59:59 local time in `tz`.
@@ -39,35 +172,38 @@ function toLuxonDateTime(input: Date | string, zone: string): DateTime {
 export function resolveEffectiveDueInstant(dueIso: string, dueHasTime: boolean, tz: string): Date {
   assertValidTimezone(tz);
 
+  const trimmed = dueIso.trim();
+  const isDateOnly = isIsoDateOnly(trimmed);
+
+  if (dueHasTime && !isDateOnly) {
+    const fastMs = parseIsoInstantMs(trimmed);
+    if (fastMs !== null) {
+      return new Date(fastMs);
+    }
+    const parsed = DateTime.fromISO(dueIso, { setZone: true });
+    if (!parsed.isValid) {
+      throw new Error(`Invalid due ISO date/time: ${dueIso}`);
+    }
+    return parsed.toUTC().toJSDate();
+  }
+
+  if (isDateOnly) {
+    return new Date(getLocalEndOfDayMs(trimmed, tz));
+  }
+
+  if (parseIsoInstantMs(trimmed) !== null) {
+    return new Date(getLocalEndOfDayMs(trimmed.slice(0, 10), tz));
+  }
+
   const parsed = DateTime.fromISO(dueIso, { setZone: true });
   if (!parsed.isValid) {
     throw new Error(`Invalid due ISO date/time: ${dueIso}`);
   }
 
-  if (dueHasTime && !isIsoDateOnly(dueIso)) {
-    return parsed.toUTC().toJSDate();
-  }
-
   // Read the calendar date without shifting across UTC offsets so YYYY-MM-DD
   // always evaluates to 23:59:59 on that exact local calendar day in `tz`.
-  const localEndOfDay = DateTime.fromObject(
-    {
-      year: parsed.year,
-      month: parsed.month,
-      day: parsed.day,
-      hour: 23,
-      minute: 59,
-      second: 59,
-      millisecond: 0,
-    },
-    { zone: tz },
-  );
-
-  if (!localEndOfDay.isValid) {
-    throw new Error(`Unable to resolve due date in timezone ${tz}: ${dueIso}`);
-  }
-
-  return localEndOfDay.toJSDate();
+  const calendarDate = `${String(parsed.year).padStart(4, '0')}-${String(parsed.month).padStart(2, '0')}-${String(parsed.day).padStart(2, '0')}`;
+  return new Date(getLocalEndOfDayMs(calendarDate, tz));
 }
 
 /**
@@ -80,9 +216,9 @@ export function isOverdue(card: DueCardLike, now: Date | string, tz: string): bo
     return false;
   }
 
-  const nowDt = toLuxonDateTime(now, tz);
+  const nowMs = resolveNowMs(now, tz);
   const effectiveDue = resolveEffectiveDueInstant(card.due, Boolean(card.dueHasTime), tz);
-  return nowDt.toMillis() > effectiveDue.getTime();
+  return nowMs > effectiveDue.getTime();
 }
 
 /**
@@ -105,10 +241,26 @@ export function isDueSoon(
     return false;
   }
 
-  const nowInTz = toLuxonDateTime(now, tz);
   const hasTime = Boolean(card.dueHasTime);
   const effectiveDueMs = resolveEffectiveDueInstant(card.due, hasTime, tz).getTime();
 
+  const fastNowMs =
+    now instanceof Date
+      ? Number.isFinite(now.getTime())
+        ? now.getTime()
+        : null
+      : parseIsoInstantMs(now);
+
+  if (!hasTime && fastNowMs !== null && Number.isInteger(windowDays)) {
+    if (fastNowMs > effectiveDueMs) {
+      return false;
+    }
+    const todayDate = formatCalendarDateInZone(fastNowMs, tz);
+    const horizonDate = addCalendarDays(todayDate, windowDays);
+    return effectiveDueMs <= getLocalEndOfDayMs(horizonDate, tz);
+  }
+
+  const nowInTz = toLuxonDateTime(now, tz);
   if (nowInTz.toMillis() > effectiveDueMs) {
     return false;
   }
@@ -136,6 +288,13 @@ export function extractDueCalendarDate(due: string, dueHasTime: boolean, tz: str
   const trimmed = due.trim();
   if (isIsoDateOnly(trimmed) || (!dueHasTime && isLegacyMidnightUtcDateOnly(trimmed))) {
     return trimmed.slice(0, 10);
+  }
+
+  if (dueHasTime) {
+    const fastMs = parseIsoInstantMs(trimmed);
+    if (fastMs !== null) {
+      return formatCalendarDateInZone(fastMs, tz);
+    }
   }
 
   const parsed = DateTime.fromISO(trimmed, { setZone: true });
@@ -215,6 +374,11 @@ export function resolveActionableFromIso(raw: string | null, tz: string): string
 export function isCardDeferred(card: Pick<Card, 'deferUntil'>, now: Date): boolean {
   if (card.deferUntil === null) {
     return false;
+  }
+
+  const fastMs = parseIsoInstantMs(card.deferUntil);
+  if (fastMs !== null) {
+    return fastMs > now.getTime();
   }
 
   const deferredUntil = DateTime.fromISO(card.deferUntil, { setZone: true });

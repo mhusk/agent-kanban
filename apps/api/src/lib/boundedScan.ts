@@ -1,6 +1,6 @@
 import type { CollectionReference, Query, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { AppError } from './errors.js';
-import { visibleCollectionQuery } from './visibility.js';
+import { selectQueryFields, visibleCollectionQuery } from './visibility.js';
 
 /** Hard cap on collection documents read by one search, export, or list request. */
 export const MAX_DOCS_SCANNED_PER_REQUEST = 200;
@@ -24,6 +24,7 @@ export async function scanByUpdatedAt(
     archived: 'true' | 'false' | 'all';
     maxDocs?: number;
     resumeId?: string;
+    selectFields?: readonly string[];
   },
 ): Promise<UpdatedAtScan> {
   const maxDocs = options.maxDocs ?? MAX_DOCS_SCANNED_PER_REQUEST;
@@ -47,6 +48,10 @@ export async function scanByUpdatedAt(
       throw new AppError(400, 'INVALID_CURSOR', 'Invalid pagination cursor');
     }
     query = query.startAfter(cursorSnap);
+  }
+
+  if (options.selectFields !== undefined) {
+    query = selectQueryFields(query, options.selectFields);
   }
 
   const snap = await query.limit(maxDocs + 1).get();

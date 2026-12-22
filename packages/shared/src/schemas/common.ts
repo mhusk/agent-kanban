@@ -99,12 +99,18 @@ export const HandleSchema = z
 
 export const NoteSchema = z.string().trim().min(1).max(1000);
 
+const validIanaTimezones = new Set<string>();
+
 export function isValidIanaTimezone(tz: string): boolean {
   if (!tz || tz.trim() !== tz) {
     return false;
   }
+  if (validIanaTimezones.has(tz)) {
+    return true;
+  }
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    validIanaTimezones.add(tz);
     return true;
   } catch {
     return false;

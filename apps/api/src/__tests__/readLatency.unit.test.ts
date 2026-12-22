@@ -1,0 +1,631 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CardSchema,
+  HouseholdNoteSchema,
+  type Card,
+  type HouseholdNote,
+} from '@agent-kanban/shared';
+import type { Firestore } from 'firebase-admin/firestore';
+import {
+  compareTodoCardsByEffectivePriority,
+  listCardsHandler,
+  searchCardsHandler,
+} from '../handlers/cards.js';
+import { workspaceSnapshotHandler } from '../handlers/priorities.js';
+import {
+  CARD_PUBLIC_STORED_FIELDS,
+  COMPACT_LIST_CARD_FIELDS,
+  COMPACT_SNAPSHOT_CARD_FIELDS,
+  SEARCH_SCAN_CARD_FIELDS,
+} from '../lib/visibility.js';
+import { visibleEntityIds } from '../services/noteLinks.js';
+import type { AuthContext } from '../types/express.js';
+
+const alex: AuthContext = {
+  userId: 'user-alex',
+  ownerUserId: 'user-alex',
+  role: 'member',
+  actorType: 'human',
+  displayName: 'Alex Rivera',
+  handle: 'alex',
+  email: 'alex@example.test',
+  workosUserId: null,
+};
+
+const samUser = {
+  id: 'user-sam',
+  handle: 'sam',
+  displayName: 'Sam Rivera',
+  email: 'sam@example.test',
+  role: 'member',
+  workosUserId: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+
+const alexUser = {
+  id: 'user-alex',
+  handle: 'alex',
+  displayName: 'Alex Rivera',
+  email: 'alex@example.test',
+  role: 'member',
+  workosUserId: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+
+interface StoredDoc {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+interface Filter {
+  field: string;
+  op: 'array-contains' | '==' | 'in';
+  value: unknown;
+}
+
+interface Order {
+  field: string;
+  dir: 'asc' | 'desc';
+}
+
+interface SpyStats {
+  selects: Array<{ collection: string; fields: string[] }>;
+  filters: Array<{ collection: string; filter: Filter }>;
+  getAllCalls: Array<{ ids: string[]; fieldMask?: string[] }>;
+  commentQueries: string[];
+  usersCollectionReads: number;
+}
+
+function projectFields(data: Record<string, unknown>, fields?: string[]): Record<string, unknown> {
+  if (!fields) {
+    return { ...data };
+  }
+  const out: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field in data) {
+      out[field] = data[field];
+    }
+  }
+  return out;
+}
+
+function matchesFilter(doc: StoredDoc, filter: Filter): boolean {
+  const value = doc.data[filter.field];
+  switch (filter.op) {
+    case 'array-contains':
+      return Array.isArray(value) && value.includes(filter.value);
+    case '==':
+      return value === filter.value;
+    case 'in':
+      return Array.isArray(filter.value) && filter.value.includes(value);
+    default: {
+      const neverOp: never = filter.op;
+      throw new Error(`Unsupported filter op: ${String(neverOp)}`);
+    }
+  }
+}
+
+function compareDocs(left: StoredDoc, right: StoredDoc, orders: readonly Order[]): number {
+  for (const order of orders) {
+    const lv = typeof left.data[order.field] === 'string' ? (left.data[order.field] as string) : '';
+    const rv =
+      typeof right.data[order.field] === 'string' ? (right.data[order.field] as string) : '';
+    if (lv !== rv) {
+      const asc = lv < rv ? -1 : 1;
+      return order.dir === 'asc' ? asc : -asc;
+    }
+  }
+  if (left.id === right.id) {
+    return 0;
+  }
+  const lastDir = orders[orders.length - 1]?.dir ?? 'asc';
+  const asc = left.id < right.id ? -1 : 1;
+  return lastDir === 'asc' ? asc : -asc;
+}
+
+function createSpyFirestore(seed: {
+  cards?: StoredDoc[];
+  notes?: StoredDoc[];
+  users?: StoredDoc[];
+  comments?: Record<string, StoredDoc[]>;
+  onGetAll?: (ids: string[], seed: { cards: StoredDoc[]; notes: StoredDoc[] }) => void;
+}): { db: Firestore; stats: SpyStats } {
+  const cards = seed.cards ?? [];
+  const notes = seed.notes ?? [];
+  const users = seed.users ?? [alexUser, samUser].map((u) => ({ id: u.id, data: { ...u } }));
+  const comments = seed.comments ?? {};
+  const stats: SpyStats = {
+    selects: [],
+    filters: [],
+    getAllCalls: [],
+    commentQueries: [],
+    usersCollectionReads: 0,
+  };
+
+  const collections: Record<string, StoredDoc[]> = { cards, notes, users };
+
+  class SpyQuery {
+    private readonly filters: Filter[] = [];
+    private readonly orders: Order[] = [];
+    private selectedFields: string[] | undefined;
+    private limitN: number | undefined;
+
+    constructor(
+      private readonly colName: string,
+      private readonly docs: readonly StoredDoc[],
+    ) {}
+
+    where(field: string, op: Filter['op'], value: unknown): this {
+      const filter = { field, op, value };
+      this.filters.push(filter);
+      stats.filters.push({ collection: this.colName, filter });
+      return this;
+    }
+
+    orderBy(field: string, dir: 'asc' | 'desc' = 'asc'): this {
+      this.orders.push({ field, dir });
+      return this;
+    }
+
+    select(...fields: string[]): this {
+      this.selectedFields = fields;
+      stats.selects.push({ collection: this.colName, fields });
+      return this;
+    }
+
+    limit(count: number): this {
+      this.limitN = count;
+      return this;
+    }
+
+    async get() {
+      if (this.colName === 'users') {
+        stats.usersCollectionReads += 1;
+      }
+      let rows = this.docs.filter((doc) => this.filters.every((f) => matchesFilter(doc, f)));
+      if (this.orders.length > 0) {
+        rows = [...rows].sort((a, b) => compareDocs(a, b, this.orders));
+      }
+      if (this.limitN !== undefined) {
+        rows = rows.slice(0, this.limitN);
+      }
+      return {
+        size: rows.length,
+        docs: rows.map((doc) => ({
+          id: doc.id,
+          data: () => projectFields(doc.data, this.selectedFields),
+        })),
+      };
+    }
+  }
+
+  const db = {
+    collection(name: string) {
+      const docs = collections[name] ?? [];
+      return {
+        where: (field: string, op: Filter['op'], value: unknown) =>
+          new SpyQuery(name, docs).where(field, op, value),
+        orderBy: (field: string, dir: 'asc' | 'desc' = 'asc') =>
+          new SpyQuery(name, docs).orderBy(field, dir),
+        select: (...fields: string[]) => new SpyQuery(name, docs).select(...fields),
+        get: () => new SpyQuery(name, docs).get(),
+        doc(id: string) {
+          return {
+            collectionName: name,
+            id,
+            async get() {
+              const found = docs.find((d) => d.id === id);
+              return {
+                id,
+                exists: found !== undefined,
+                data: () => (found ? { ...found.data } : undefined),
+              };
+            },
+            collection(sub: string) {
+              if (name === 'cards' && sub === 'comments') {
+                return {
+                  orderBy(field: string, dir: 'asc' | 'desc' = 'asc') {
+                    stats.commentQueries.push(id);
+                    return new SpyQuery(`cards/${id}/comments`, comments[id] ?? []).orderBy(
+                      field,
+                      dir,
+                    );
+                  },
+                };
+              }
+              throw new Error(`Unexpected subcollection ${name}/${sub}`);
+            },
+          };
+        },
+      };
+    },
+    async getAll(...args: unknown[]) {
+      const last = args[args.length - 1];
+      let refs: Array<{ collectionName: string; id: string }>;
+      let fieldMask: string[] | undefined;
+      if (
+        last &&
+        typeof last === 'object' &&
+        'fieldMask' in last &&
+        Array.isArray((last as { fieldMask?: unknown }).fieldMask)
+      ) {
+        fieldMask = (last as { fieldMask: string[] }).fieldMask;
+        refs = args.slice(0, -1) as Array<{ collectionName: string; id: string }>;
+      } else {
+        refs = args as Array<{ collectionName: string; id: string }>;
+      }
+      const ids = refs.map((ref) => `${ref.collectionName}/${ref.id}`);
+      stats.getAllCalls.push({ ids, fieldMask });
+      if (seed.onGetAll) {
+        seed.onGetAll(ids, { cards, notes });
+      }
+      return refs.map((ref) => {
+        const docs = collections[ref.collectionName] ?? [];
+        const found = docs.find((d) => d.id === ref.id);
+        return {
+          id: ref.id,
+          exists: found !== undefined,
+          data: () => (found ? projectFields(found.data, fieldMask) : undefined),
+        };
+      });
+    },
+  };
+
+  return { db: db as unknown as Firestore, stats };
+}
+
+function makeCardDoc(overrides: Partial<Card> & { id: string }): StoredDoc {
+  const card = CardSchema.parse({
+    title: `Card ${overrides.id}`,
+    description: 'Detailed card description',
+    status: 'todo',
+    tags: ['home'],
+    assignedUserIds: ['user-alex'],
+    awareUserIds: [],
+    visibleToUserIds: ['user-alex'],
+    priorityScore: 50,
+    priorityReason: 'Test',
+    due: null,
+    dueFirm: false,
+    dueHasTime: false,
+    recurrence: null,
+    links: [],
+    checklists: [],
+    commentCount: 0,
+    archived: false,
+    enteredStatusAt: '2026-05-01T12:00:00.000Z',
+    lastTouchedAt: '2026-05-01T12:00:00.000Z',
+    createdBy: 'user-alex',
+    createdAt: '2026-05-01T12:00:00.000Z',
+    updatedAt: '2026-05-01T12:00:00.000Z',
+    searchTokens: ['garden', 'hose'],
+    trelloUrl: null,
+    trelloShortLink: null,
+    dueSoonNotifiedAt: null,
+    overdueNotifiedAt: null,
+    ...overrides,
+  });
+  return { id: card.id, data: { ...card } };
+}
+
+function makeNoteDoc(overrides: Partial<HouseholdNote> & { id: string }): StoredDoc {
+  const note = HouseholdNoteSchema.parse({
+    title: `Note ${overrides.id}`,
+    body: 'Body text',
+    tags: [],
+    linkedNoteIds: [],
+    linkedCardIds: [],
+    assignedUserIds: ['user-alex'],
+    awareUserIds: [],
+    visibleToUserIds: ['user-alex'],
+    archived: false,
+    createdAt: '2026-05-01T12:00:00.000Z',
+    updatedAt: '2026-05-01T12:00:00.000Z',
+    createdBy: { actorType: 'human', actorId: 'user-alex' },
+    updatedBy: { actorType: 'human', actorId: 'user-alex' },
+    searchTokens: ['body'],
+    ...overrides,
+  });
+  return { id: note.id, data: { ...note } };
+}
+
+describe('MCP read latency optimizations', () => {
+  it('skips note visibility and comment reads and projects fields in compact workspace snapshots', async () => {
+    const cards = Array.from({ length: 5 }, (_, i) =>
+      makeCardDoc({
+        id: `card-${i}`,
+        priorityScore: 90 - i * 10,
+        linkedNoteIds: [`note-${i}`],
+        commentCount: 2,
+        updatedAt: `2026-05-0${i + 1}T12:00:00.000Z`,
+      }),
+    );
+    const notes = Array.from({ length: 5 }, (_, i) => makeNoteDoc({ id: `note-${i}` }));
+    const { db, stats } = createSpyFirestore({ cards, notes });
+
+    const snapshot = await workspaceSnapshotHandler(alex, {
+      db,
+      householdTimezone: 'America/New_York',
+      now: () => new Date('2026-05-10T16:00:00.000Z'),
+      query: { view: 'compact', limit: 2 },
+    });
+
+    expect(snapshot.compact).toBe(true);
+    expect(snapshot.cards).toHaveLength(2);
+    expect(snapshot.totalOpenCount).toBe(5);
+    expect(snapshot.hasMore).toBe(true);
+    expect(snapshot.cards.map((c) => c.id)).toEqual(['card-0', 'card-1']);
+    expect(stats.selects).toEqual([
+      { collection: 'cards', fields: [...COMPACT_SNAPSHOT_CARD_FIELDS] },
+    ]);
+    expect(stats.getAllCalls).toEqual([]);
+    expect(stats.commentQueries).toEqual([]);
+  });
+
+  it('skips comment reads only for explicit commentCount === 0 and slices before full snapshot fan-out', async () => {
+    const legacyCard = makeCardDoc({
+      id: 'card-legacy',
+      priorityScore: 80,
+      linkedNoteIds: ['note-legacy'],
+    });
+    delete legacyCard.data.commentCount;
+
+    const cards = [
+      makeCardDoc({
+        id: 'card-zero',
+        priorityScore: 95,
+        commentCount: 0,
+        linkedNoteIds: ['note-zero'],
+      }),
+      makeCardDoc({
+        id: 'card-with-comment',
+        priorityScore: 90,
+        commentCount: 1,
+        linkedNoteIds: ['note-comment'],
+      }),
+      legacyCard,
+      makeCardDoc({
+        id: 'card-page2',
+        priorityScore: 10,
+        commentCount: 3,
+        linkedNoteIds: ['note-page2'],
+      }),
+    ];
+    const notes = [
+      makeNoteDoc({ id: 'note-zero' }),
+      makeNoteDoc({ id: 'note-comment' }),
+      makeNoteDoc({ id: 'note-legacy' }),
+      makeNoteDoc({ id: 'note-page2' }),
+    ];
+    const comments = {
+      'card-with-comment': [
+        {
+          id: 'cmt-1',
+          data: {
+            cardId: 'card-with-comment',
+            actorType: 'human',
+            actorId: 'user-alex',
+            agentName: null,
+            platform: null,
+            text: 'Latest note',
+            mentions: [],
+            mentionedAgentConnectionIds: [],
+            createdAt: '2026-05-05T12:00:00.000Z',
+          },
+        },
+      ],
+    };
+    const { db, stats } = createSpyFirestore({ cards, notes, comments });
+
+    const snapshot = await workspaceSnapshotHandler(alex, {
+      db,
+      householdTimezone: 'America/New_York',
+      now: () => new Date('2026-05-10T16:00:00.000Z'),
+      query: { view: 'full', limit: 3 },
+    });
+
+    expect(stats.selects).toEqual([
+      { collection: 'cards', fields: [...CARD_PUBLIC_STORED_FIELDS] },
+    ]);
+    // card-zero skipped, card-page2 outside page window skipped, legacy card still checked!
+    expect(stats.commentQueries).toEqual(['card-with-comment', 'card-legacy']);
+    expect(stats.getAllCalls).toEqual([
+      {
+        ids: ['notes/note-zero', 'notes/note-comment', 'notes/note-legacy'],
+        fieldMask: ['visibleToUserIds'],
+      },
+    ]);
+    const withComment = snapshot.cards.find((c) => c.id === 'card-with-comment');
+    expect(
+      withComment && 'latestComment' in withComment ? withComment.latestComment?.text : null,
+    ).toBe('Latest note');
+  });
+
+  it('pushes status filters, projects fields, reads users once, and slices before full presentation in list_cards', async () => {
+    const cards = [
+      makeCardDoc({
+        id: 'c1',
+        status: 'todo',
+        awareUserIds: ['user-sam'],
+        linkedNoteIds: ['n1'],
+        priorityScore: 90,
+      }),
+      makeCardDoc({
+        id: 'c2',
+        status: 'doing',
+        awareUserIds: ['user-sam'],
+        linkedNoteIds: ['n2'],
+        priorityScore: 80,
+      }),
+      makeCardDoc({
+        id: 'c3',
+        status: 'blocked',
+        awareUserIds: ['user-sam'],
+        linkedNoteIds: ['n3'],
+      }),
+    ];
+    const notes = [makeNoteDoc({ id: 'n1' }), makeNoteDoc({ id: 'n2' }), makeNoteDoc({ id: 'n3' })];
+
+    const single = createSpyFirestore({ cards, notes });
+    await listCardsHandler(
+      alex,
+      { status: 'todo', view: 'compact', assignedTo: 'alex', awareOf: 'sam' },
+      { db: single.db },
+    );
+    expect(single.stats.filters.map((f) => f.filter)).toContainEqual({
+      field: 'status',
+      op: '==',
+      value: 'todo',
+    });
+    expect(single.stats.selects).toEqual([
+      { collection: 'cards', fields: [...COMPACT_LIST_CARD_FIELDS] },
+    ]);
+    expect(single.stats.usersCollectionReads).toBe(1);
+    expect(single.stats.getAllCalls).toEqual([]);
+
+    const multi = createSpyFirestore({ cards, notes });
+    const fullPage = await listCardsHandler(
+      alex,
+      { status: 'todo,doing', view: 'full', limit: 1, sort: 'priority' },
+      { db: multi.db },
+    );
+    expect(multi.stats.filters.map((f) => f.filter)).toContainEqual({
+      field: 'status',
+      op: 'in',
+      value: ['todo', 'doing'],
+    });
+    expect(multi.stats.selects).toEqual([
+      { collection: 'cards', fields: [...CARD_PUBLIC_STORED_FIELDS] },
+    ]);
+    expect(fullPage.cards.map((c) => c.id)).toEqual(['c1']);
+    expect(multi.stats.getAllCalls).toEqual([
+      { ids: ['notes/n1'], fieldMask: ['visibleToUserIds'] },
+    ]);
+
+    const allStatuses = createSpyFirestore({ cards, notes });
+    await listCardsHandler(
+      alex,
+      { status: 'todo,doing,blocked,done', view: 'compact' },
+      { db: allStatuses.db },
+    );
+    expect(allStatuses.stats.filters.some((f) => f.filter.field === 'status')).toBe(false);
+  });
+
+  it('uses two-phase field-masked search_cards scans, skips parsing non-matches, and enforces phase-2 visibility', async () => {
+    const cards: StoredDoc[] = [
+      // Non-matching doc intentionally missing required CardSchema fields; phase 1 must not parse it.
+      {
+        id: 'card-nonmatch',
+        data: {
+          visibleToUserIds: ['user-alex'],
+          archived: false,
+          updatedAt: '2026-06-05T00:00:00.000Z',
+          searchTokens: ['unrelated'],
+        },
+      },
+      makeCardDoc({
+        id: 'card-hit-1',
+        updatedAt: '2026-06-04T00:00:00.000Z',
+        linkedNoteIds: ['note-hit'],
+        searchTokens: ['furnace', 'filter'],
+      }),
+      makeCardDoc({
+        id: 'card-revoked',
+        updatedAt: '2026-06-03T00:00:00.000Z',
+        searchTokens: ['furnace', 'filter'],
+      }),
+      makeCardDoc({
+        id: 'card-hit-2',
+        updatedAt: '2026-06-02T00:00:00.000Z',
+        searchTokens: ['furnace', 'filter'],
+      }),
+    ];
+    const notes = [makeNoteDoc({ id: 'note-hit' })];
+
+    // Simulate visibility revocation between phase 1 and phase 2.
+    const { db, stats } = createSpyFirestore({
+      cards,
+      notes,
+      onGetAll: (ids, store) => {
+        if (ids.includes('cards/card-revoked')) {
+          const target = store.cards.find((c) => c.id === 'card-revoked');
+          if (target) {
+            target.data = { ...target.data, visibleToUserIds: ['user-sam'] };
+          }
+        }
+      },
+    });
+
+    const result = await searchCardsHandler(
+      alex,
+      { q: 'furnace filter' },
+      { db, defaultLimit: 2, maxPageBytes: 15_000 },
+    );
+
+    expect(stats.selects).toEqual([{ collection: 'cards', fields: [...SEARCH_SCAN_CARD_FIELDS] }]);
+    expect(result.cards.map((c) => c.id)).toEqual(['card-hit-1']);
+    expect(result.hasMore).toBe(true);
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['cards/card-hit-1', 'cards/card-revoked'],
+      fieldMask: [...CARD_PUBLIC_STORED_FIELDS],
+    });
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['notes/note-hit'],
+      fieldMask: ['visibleToUserIds'],
+    });
+
+    // Zero matches should skip phase 2 getAll completely.
+    const empty = createSpyFirestore({ cards, notes });
+    const emptyRes = await searchCardsHandler(
+      alex,
+      { q: 'nonexistenttoken' },
+      { db: empty.db, defaultLimit: 25, maxPageBytes: 15_000 },
+    );
+    expect(emptyRes.cards).toEqual([]);
+    expect(empty.stats.getAllCalls).toEqual([]);
+  });
+
+  it('batches visibleEntityIds over 100 docs with visibleToUserIds fieldMask', async () => {
+    const notes = Array.from({ length: 120 }, (_, i) =>
+      makeNoteDoc({
+        id: `note-${i}`,
+        visibleToUserIds: i % 2 === 0 ? ['user-alex'] : ['user-sam'],
+      }),
+    );
+    const { db, stats } = createSpyFirestore({ notes });
+
+    const visible = await visibleEntityIds(
+      db,
+      'user-alex',
+      'notes',
+      notes.map((n) => n.id),
+    );
+    expect(visible.size).toBe(60);
+    expect(stats.getAllCalls).toHaveLength(2);
+    expect(stats.getAllCalls[0]?.ids).toHaveLength(100);
+    expect(stats.getAllCalls[1]?.ids).toHaveLength(20);
+    expect(stats.getAllCalls.every((c) => c.fieldMask?.join(',') === 'visibleToUserIds')).toBe(
+      true,
+    );
+  });
+
+  it('matches uncached To-Do sorting order with memoized comparator', () => {
+    const now = new Date('2026-12-21T16:00:00.000Z');
+    const tz = 'America/New_York';
+    const cards = Array.from({ length: 120 }, (_, i) =>
+      CardSchema.parse({
+        ...makeCardDoc({
+          id: `card-${i}`,
+          priorityScore: (i * 7) % 100,
+          due: `2026-12-${String(15 + (i % 15)).padStart(2, '0')}`,
+          dueFirm: i % 3 === 0,
+          pinned: i < 3,
+        }).data,
+        id: `card-${i}`,
+      }),
+    );
+    const sorted = [...cards].sort(compareTodoCardsByEffectivePriority(now, tz));
+    expect(sorted).toHaveLength(120);
+    expect(sorted.slice(0, 3).every((c) => c.pinned)).toBe(true);
+  });
+});

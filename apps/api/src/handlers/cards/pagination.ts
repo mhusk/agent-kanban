@@ -79,33 +79,45 @@ export interface PaginateResult<T> {
   totalCount: number;
 }
 
-export function paginateItemsByCursorAndBytes<T extends { id: string }>(
+export function resolveCursorStartIndex<T extends { id: string }>(
   items: readonly T[],
-  opts: PaginateOptions = {},
-): PaginateResult<T> {
-  const totalCount = items.length;
-  let startIndex = 0;
+  cursor?: string,
+): number {
+  if (cursor === undefined) {
+    return 0;
+  }
+  const decoded = decodeCardPageCursor(cursor);
+  const idIndex = items.findIndex((item) => item.id === decoded.lastId);
+  return idIndex !== -1 ? idIndex + 1 : Math.min(decoded.offset + 1, items.length);
+}
 
-  if (opts.cursor !== undefined) {
-    const decoded = decodeCardPageCursor(opts.cursor);
-    const idIndex = items.findIndex((item) => item.id === decoded.lastId);
-    startIndex = idIndex !== -1 ? idIndex + 1 : Math.min(decoded.offset + 1, totalCount);
+export interface PaginateWindowOptions<T, R> {
+  startIndex: number;
+  totalCount: number;
+  limit?: number;
+  maxBytes?: number;
+  baseOverheadBytes?: number;
+  mapItem?: (item: T) => R;
+}
+
+export function paginateWindowByBytes<T extends { id: string }, R extends { id: string } = T>(
+  candidates: readonly T[],
+  opts: PaginateWindowOptions<T, R>,
+): PaginateResult<R> {
+  if (candidates.length === 0) {
+    return { items: [], nextCursor: null, hasMore: false, totalCount: opts.totalCount };
   }
 
-  const remaining = items.slice(startIndex);
-  if (remaining.length === 0) {
-    return { items: [], nextCursor: null, hasMore: false, totalCount };
-  }
-
-  const limit = opts.limit ?? remaining.length;
+  const limit = opts.limit ?? candidates.length;
   const maxBytes = opts.maxBytes;
   const baseOverheadBytes = opts.baseOverheadBytes ?? 0;
 
-  const pageItems: T[] = [];
+  const pageItems: R[] = [];
   let runningBytes = baseOverheadBytes + 2; // [] wrapper
 
-  for (let i = 0; i < remaining.length && pageItems.length < limit; i += 1) {
-    const item = remaining[i]!;
+  for (let i = 0; i < candidates.length && pageItems.length < limit; i += 1) {
+    const rawItem = candidates[i]!;
+    const item = opts.mapItem ? opts.mapItem(rawItem) : (rawItem as unknown as R);
     const itemBytes =
       Buffer.byteLength(JSON.stringify(item), 'utf8') + (pageItems.length > 0 ? 1 : 0);
     if (maxBytes !== undefined && runningBytes + itemBytes > maxBytes) {
@@ -123,8 +135,8 @@ export function paginateItemsByCursorAndBytes<T extends { id: string }>(
     runningBytes += itemBytes;
   }
 
-  const lastOffset = startIndex + pageItems.length - 1;
-  const hasMore = startIndex + pageItems.length < totalCount;
+  const lastOffset = opts.startIndex + pageItems.length - 1;
+  const hasMore = opts.startIndex + pageItems.length < opts.totalCount;
   const lastItem = pageItems[pageItems.length - 1];
   const nextCursor = hasMore && lastItem ? encodeCardPageCursor(lastItem.id, lastOffset) : null;
 
@@ -132,25 +144,33 @@ export function paginateItemsByCursorAndBytes<T extends { id: string }>(
     items: pageItems,
     nextCursor,
     hasMore,
-    totalCount,
+    totalCount: opts.totalCount,
   };
 }
 
-/**
- * Pages an already-scanned window. When the collection fits in the scan, the
- * cursor is the existing `{ lastId, offset }` page cursor. When the scan stops
- * early, `hasMore` stays true and the cursor carries `resumeId` so the next
- * request reads the following documents instead of dropping them.
- */
-export function pageBoundedScan<T extends { id: string }>(
+export function paginateItemsByCursorAndBytes<T extends { id: string }>(
   items: readonly T[],
-  options: PaginateOptions & {
+  opts: PaginateOptions = {},
+): PaginateResult<T> {
+  const startIndex = resolveCursorStartIndex(items, opts.cursor);
+  const remaining = items.slice(startIndex);
+  return paginateWindowByBytes(remaining, {
+    startIndex,
+    totalCount: items.length,
+    limit: opts.limit,
+    maxBytes: opts.maxBytes,
+    baseOverheadBytes: opts.baseOverheadBytes,
+  });
+}
+
+export function resolveBoundedScanWindow<T extends { id: string }>(
+  items: readonly T[],
+  options: {
     cursor?: string;
     windowResumeId?: string;
-    exhausted: boolean;
-    resumeAfterId: string | null;
+    limit?: number;
   },
-): PaginateResult<T> {
+): { startIndex: number; candidates: T[]; decoded: ScanCursor | undefined } {
   const decoded = options.cursor !== undefined ? decodeScanCursor(options.cursor) : undefined;
   let paginatorCursor: string | undefined;
   if (decoded !== undefined && decoded.resumeId === undefined) {
@@ -164,13 +184,24 @@ export function pageBoundedScan<T extends { id: string }>(
     paginatorCursor = encodeCardPageCursor(decoded.lastId, decoded.offset);
   }
 
-  const page = paginateItemsByCursorAndBytes(items, {
-    limit: options.limit,
-    cursor: paginatorCursor,
-    maxBytes: options.maxBytes,
-    baseOverheadBytes: options.baseOverheadBytes,
-  });
+  const startIndex = resolveCursorStartIndex(items, paginatorCursor);
+  const endIndex = options.limit !== undefined ? startIndex + options.limit : items.length;
+  return {
+    startIndex,
+    candidates: items.slice(startIndex, endIndex),
+    decoded,
+  };
+}
 
+export function finalizeBoundedScanPage<T extends { id: string }>(
+  page: PaginateResult<T>,
+  options: {
+    decoded?: ScanCursor;
+    windowResumeId?: string;
+    exhausted: boolean;
+    resumeAfterId: string | null;
+  },
+): PaginateResult<T> {
   if (page.hasMore && page.nextCursor !== null) {
     if (options.windowResumeId === undefined) {
       return page;
@@ -191,7 +222,7 @@ export function pageBoundedScan<T extends { id: string }>(
   }
 
   const anchorId =
-    page.items[page.items.length - 1]?.id ?? decoded?.lastId ?? options.resumeAfterId;
+    page.items[page.items.length - 1]?.id ?? options.decoded?.lastId ?? options.resumeAfterId;
   return {
     items: page.items,
     nextCursor: encodeScanCursor({
@@ -202,4 +233,41 @@ export function pageBoundedScan<T extends { id: string }>(
     hasMore: true,
     totalCount: page.totalCount,
   };
+}
+
+/**
+ * Pages an already-scanned window. When the collection fits in the scan, the
+ * cursor is the existing `{ lastId, offset }` page cursor. When the scan stops
+ * early, `hasMore` stays true and the cursor carries `resumeId` so the next
+ * request reads the following documents instead of dropping them.
+ */
+export function pageBoundedScan<T extends { id: string }>(
+  items: readonly T[],
+  options: PaginateOptions & {
+    cursor?: string;
+    windowResumeId?: string;
+    exhausted: boolean;
+    resumeAfterId: string | null;
+  },
+): PaginateResult<T> {
+  const { startIndex, candidates, decoded } = resolveBoundedScanWindow(items, {
+    cursor: options.cursor,
+    windowResumeId: options.windowResumeId,
+    limit: options.limit,
+  });
+
+  const page = paginateWindowByBytes(candidates, {
+    startIndex,
+    totalCount: items.length,
+    limit: options.limit,
+    maxBytes: options.maxBytes,
+    baseOverheadBytes: options.baseOverheadBytes,
+  });
+
+  return finalizeBoundedScanPage(page, {
+    decoded,
+    windowResumeId: options.windowResumeId,
+    exhausted: options.exhausted,
+    resumeAfterId: options.resumeAfterId,
+  });
 }
