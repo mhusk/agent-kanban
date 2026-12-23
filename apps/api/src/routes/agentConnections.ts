@@ -3,6 +3,7 @@ import type { AppConfig } from '../config.js';
 import {
   createAgentConnectionHandler,
   listAgentConnectionsHandler,
+  reenableAgentConnectionHandler,
   revokeAgentConnectionHandler,
   rotateAgentConnectionHandler,
   updateAgentConnectionHandler,
@@ -60,13 +61,28 @@ export function createAgentConnectionsRouter(configOverride?: AppConfig): Router
     }),
   );
 
+  router.post(
+    '/agent-connections/:id/reenable',
+    requireAuth,
+    requireHumanAuth,
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const result = await reenableAgentConnectionHandler(auth, req.params.id);
+      res.status(200).json(result);
+    }),
+  );
+
   router.delete(
     '/agent-connections/:id',
     requireAuth,
     requireHumanAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await revokeAgentConnectionHandler(auth, req.params.id);
+      const result = await revokeAgentConnectionHandler(
+        auth,
+        req.params.id,
+        configOverride ? { config: configOverride } : undefined,
+      );
       res.status(200).json(result);
     }),
   );

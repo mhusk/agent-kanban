@@ -841,6 +841,29 @@ describe('Agent connection, Subscription & Event schemas', () => {
     expect(connection.platform).toBe('Automation Bot');
     expect(connection.defaultAgentName).toBeNull();
     expect(connection.handle).toBeNull();
+    expect(connection.oauthClientId).toBeNull();
+    expect(connection.oauthApplicationId).toBeNull();
+    expect(connection.lastUsedAt).toBeNull();
+    expect(connection.revokedUpstream).toBe(false);
+
+    const oauthConnection = AgentConnectionSchema.parse({
+      id: 'conn-oauth-01',
+      ownerUserId: 'user_alex',
+      platform: 'Antigravity',
+      authType: 'oauth',
+      keyPrefix: null,
+      oauthClientId: 'https://antigravity.google/oauth/client.json',
+      oauthApplicationId: 'conn_app_example',
+      lastUsedAt: NOW,
+      revokedUpstream: false,
+      revoked: false,
+      rotatedAt: null,
+      createdAt: NOW,
+    });
+    expect(oauthConnection.authType).toBe('oauth');
+    expect(oauthConnection.oauthClientId).toBe('https://antigravity.google/oauth/client.json');
+    expect(oauthConnection.oauthApplicationId).toBe('conn_app_example');
+    expect(oauthConnection.lastUsedAt).toBe(NOW);
 
     const connectionWithAgent = AgentConnectionSchema.parse({
       id: 'conn_02',

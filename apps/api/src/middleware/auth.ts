@@ -1,34 +1,23 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type { Firestore } from 'firebase-admin/firestore';
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { decodeJwt, createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 import { UserSchema, type User } from '@agent-kanban/shared';
 import { assertEmulatorAuthAllowed, getConfig, type AppConfig } from '../config.js';
 import { constantTimeEqualHex, hashApiKey, isApiKeyToken } from '../lib/apiKeys.js';
-import { isMcpOauthAccessToken, type McpOauthIdentity } from '../lib/mcpOauth.js';
-import { verifyEmulatorToken } from '../lib/emulatorAuth.js';
+import {
+  EMULATOR_MCP_OAUTH_ISSUER,
+  verifyEmulatorMcpOauthToken,
+  verifyEmulatorToken,
+} from '../lib/emulatorAuth.js';
 import { AppError } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
-import { resolveMcpOauthAccessIdentity } from '../services/mcpOauthAccess.js';
+import { resolvePublicOrigin } from '../lib/origin.js';
 import {
-  createFirestoreMcpOauthStore,
-  lazyMcpOauthStore,
-  type McpOauthStore,
-} from '../services/mcpOauthStore.js';
-
-const defaultMcpOauthStore = lazyMcpOauthStore(() => createFirestoreMcpOauthStore(getDb()));
-
-function readRequestMcpOauthStore(req: Request): McpOauthStore | null {
-  const candidate: unknown = req.app.locals.mcpOauthStore;
-  if (
-    typeof candidate === 'object' &&
-    candidate !== null &&
-    'readAccessToken' in candidate &&
-    'readGrant' in candidate
-  ) {
-    return candidate as McpOauthStore;
-  }
-  return null;
-}
+  buildWorkosConnectJwksUrl,
+  extractMcpInitializeClientName,
+  resolveMcpResourceUri,
+} from '../lib/workosConnect.js';
+import { resolveOrCreateOAuthConnection } from '../services/oauthConnections.js';
 import type { AuthContext } from '../types/express.js';
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -97,9 +86,8 @@ function requireWorkosAuthConfig(config: AppConfig): {
 
 /**
  * WorkOS web-app access tokens must carry this application's client_id.
- * The Gemini confidential client does not widen the comparison: its tokens are
- * opaque `mcoat_` bearers checked in `createAuthMiddleware`, after a login whose
- * WorkOS JWT already passed this check.
+ * WorkOS Connect MCP tokens are verified separately in `verifyWorkosConnectJwt`
+ * (strictly on `/mcp`) against `WORKOS_AUTHKIT_DOMAIN` and the MCP audience.
  */
 function assertWorkosClientId(payload: JWTPayload, clientId: string): void {
   const tokenClientId = payload.client_id;
@@ -243,15 +231,88 @@ export async function resolveAllowlistedUser(
   });
 }
 
+export interface VerifiedConnectJwtIdentity extends VerifiedJwtIdentity {
+  clientId: string;
+  sessionId: string | null;
+}
+
+/**
+ * Verifies a WorkOS Connect (or emulator Connect) OAuth 2.1 access token scoped
+ * to `/mcp`. Rejects AI-agent sub profiles and requires non-empty `sub`,
+ * `client_id`, and matching `iss` + `aud`.
+ */
+export async function verifyWorkosConnectJwt(
+  token: string,
+  expectedAudience: string,
+  config: AppConfig = getConfig(),
+): Promise<VerifiedConnectJwtIdentity> {
+  assertEmulatorAuthAllowed(config);
+
+  let payload: JWTPayload;
+  try {
+    if (config.authMode === 'emulator') {
+      payload = await verifyEmulatorMcpOauthToken(token, expectedAudience, config);
+    } else {
+      if (!config.workosAuthkitDomain) {
+        throw new AppError(
+          500,
+          'AUTH_MISCONFIGURED',
+          'WORKOS_AUTHKIT_DOMAIN is not configured for WorkOS MCP OAuth',
+        );
+      }
+      const jwks = getWorkosJwks(buildWorkosConnectJwksUrl(config.workosAuthkitDomain));
+      const result = await jwtVerify(token, jwks, {
+        issuer: config.workosAuthkitDomain,
+        audience: expectedAudience,
+      });
+      payload = result.payload;
+    }
+  } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
+    throw new AppError(401, 'INVALID_TOKEN', 'Invalid or expired authentication token');
+  }
+
+  if (payload.sub_profile === 'ai_agent') {
+    throw new AppError(401, 'INVALID_TOKEN', 'Agent sub-profile tokens are not accepted');
+  }
+
+  const sub = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+  if (sub.length === 0) {
+    throw new AppError(401, 'INVALID_TOKEN', 'Authentication token is missing subject claim');
+  }
+
+  const clientId = typeof payload.client_id === 'string' ? payload.client_id.trim() : '';
+  if (clientId.length === 0) {
+    throw new AppError(401, 'INVALID_TOKEN', 'Authentication token is missing client_id claim');
+  }
+
+  const rawSid = typeof payload.sid === 'string' ? payload.sid.trim() : '';
+  const sessionId = rawSid.length > 0 ? rawSid : null;
+  const emailVerified = payload.email_verified === true;
+  const rawEmail = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : null;
+  const email = rawEmail && rawEmail.length > 0 ? rawEmail : null;
+
+  return {
+    workosUserId: sub,
+    email,
+    emailVerified,
+    clientId,
+    sessionId,
+  };
+}
+
 export interface AuthMiddlewareOptions {
   getConfigFn?: () => AppConfig;
   getDbFn?: () => Firestore;
-  mcpOauthStore?: McpOauthStore;
-  resolveMcpOauthIdentityFn?: (
-    token: string,
-    config: AppConfig,
-  ) => Promise<McpOauthIdentity | null>;
   resolveAllowlistedUserFn?: (identity: VerifiedJwtIdentity, db: Firestore) => Promise<User>;
+  resolveOAuthConnectionFn?: typeof resolveOrCreateOAuthConnection;
+  verifyWorkosConnectJwtFn?: (
+    token: string,
+    expectedAudience: string,
+    config: AppConfig,
+  ) => Promise<VerifiedConnectJwtIdentity>;
 }
 
 const MAX_AGENT_NAME_LENGTH = 120;
@@ -318,6 +379,25 @@ export async function authenticateApiKey(
   };
 }
 
+function readUnverifiedIssuer(token: string): string | null {
+  try {
+    const payload = decodeJwt(token);
+    return typeof payload.iss === 'string' ? payload.iss : null;
+  } catch {
+    return null;
+  }
+}
+
+function isConnectTokenIssuer(issuer: string | null, config: AppConfig): boolean {
+  if (issuer === null) {
+    return false;
+  }
+  if (config.authMode === 'emulator') {
+    return issuer === EMULATOR_MCP_OAUTH_ISSUER;
+  }
+  return config.workosAuthkitDomain !== null && issuer === config.workosAuthkitDomain;
+}
+
 export function createAuthMiddleware(options: AuthMiddlewareOptions = {}): RequestHandler {
   const getConfigFn = options.getConfigFn ?? getConfig;
   const getDbFn = options.getDbFn ?? getDb;
@@ -338,19 +418,104 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions = {}): Reque
           return;
         }
 
-        const identity = isMcpOauthAccessToken(token)
-          ? options.resolveMcpOauthIdentityFn
-            ? await options.resolveMcpOauthIdentityFn(token, config)
-            : await resolveMcpOauthAccessIdentity(
-                token,
-                config,
-                options.mcpOauthStore ?? readRequestMcpOauthStore(req) ?? defaultMcpOauthStore,
-              )
-          : await verifyJwt(token, config);
-        if (!identity) {
-          throw new AppError(401, 'INVALID_TOKEN', 'Invalid or expired authentication token');
-        }
+        const identity = await verifyJwt(token, config);
         const user = await resolveAllowlistedUserFn(identity, getDbFn());
+
+        req.auth = {
+          userId: user.id,
+          ownerUserId: user.id,
+          role: user.role,
+          actorType: 'human',
+          displayName: user.displayName,
+          handle: user.handle,
+          email: user.email,
+          workosUserId: user.workosUserId,
+        };
+
+        next();
+      } catch (error) {
+        next(error);
+      }
+    })();
+  };
+}
+
+/**
+ * Auth middleware exclusively for `/mcp`. Accepts:
+ * 1. `ak_` API keys (`actorType: 'agent'`).
+ * 2. WorkOS Connect (or emulator Connect) OAuth 2.1 JWTs, auto-onboarding a
+ *    personal `agentConnections` record and stamping `actorType: 'agent'`.
+ * 3. Web-app / emulator JWTs (`verifyJwt`) for backward compatibility.
+ */
+export function createMcpAuthMiddleware(options: AuthMiddlewareOptions = {}): RequestHandler {
+  const getConfigFn = options.getConfigFn ?? getConfig;
+  const getDbFn = options.getDbFn ?? getDb;
+  const resolveAllowlistedUserFn = options.resolveAllowlistedUserFn ?? resolveAllowlistedUser;
+  const resolveConnectionFn = options.resolveOAuthConnectionFn ?? resolveOrCreateOAuthConnection;
+  const verifyConnectFn = options.verifyWorkosConnectJwtFn ?? verifyWorkosConnectJwt;
+
+  assertEmulatorAuthAllowed(getConfigFn());
+
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    void (async () => {
+      try {
+        const config = getConfigFn();
+        const db = getDbFn();
+        const token = extractBearerToken(req.header('authorization'));
+
+        if (isApiKeyToken(token)) {
+          req.auth = await authenticateApiKey(token, req.header('x-agent-name'), db);
+          next();
+          return;
+        }
+
+        const unverifiedIssuer = readUnverifiedIssuer(token);
+        if (isConnectTokenIssuer(unverifiedIssuer, config)) {
+          const expectedAudience = resolveMcpResourceUri(
+            resolvePublicOrigin(req),
+            config.publicAppOrigin,
+          );
+          const identity = await verifyConnectFn(token, expectedAudience, config);
+          const user = await resolveAllowlistedUserFn(identity, db);
+          const clientInfoName = extractMcpInitializeClientName(req.body);
+          const connection = await resolveConnectionFn({
+            db,
+            user,
+            clientId: identity.clientId,
+            sessionId: identity.sessionId,
+            clientInfoName,
+            config,
+          });
+          const headerAgentName = req.header('x-agent-name')?.trim() ?? '';
+          const defaultAgentName = connection.defaultAgentName?.trim() ?? '';
+          const agentName = (
+            headerAgentName.length > 0
+              ? headerAgentName
+              : defaultAgentName.length > 0
+                ? defaultAgentName
+                : connection.platform
+          ).slice(0, MAX_AGENT_NAME_LENGTH);
+
+          req.auth = {
+            userId: user.id,
+            ownerUserId: user.id,
+            role: user.role,
+            actorType: 'agent',
+            displayName: user.displayName,
+            handle: user.handle,
+            email: user.email,
+            workosUserId: user.workosUserId,
+            connectionId: connection.id,
+            platform: connection.platform,
+            agentName,
+          };
+
+          next();
+          return;
+        }
+
+        const identity = await verifyJwt(token, config);
+        const user = await resolveAllowlistedUserFn(identity, db);
 
         req.auth = {
           userId: user.id,

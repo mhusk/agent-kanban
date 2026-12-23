@@ -67,6 +67,21 @@ export async function rotateAgentConnection(
   };
 }
 
+export async function reenableAgentConnection(
+  getAccessToken: AccessTokenProvider,
+  connectionId: string,
+): Promise<AgentConnection> {
+  const data = await apiRequest<{ connection: unknown }>(
+    `/api/agent-connections/${encodeURIComponent(connectionId)}/reenable`,
+    {
+      method: 'POST',
+      body: {},
+      getAccessToken,
+    },
+  );
+  return AgentConnectionSchema.parse(data.connection);
+}
+
 export async function revokeAgentConnection(
   getAccessToken: AccessTokenProvider,
   connectionId: string,

@@ -67,13 +67,6 @@
         }
       },
       {
-        "source": "/oauth/**",
-        "function": {
-          "functionId": "api",
-          "region": "us-central1"
-        }
-      },
-      {
         "source": "/webhooks/ship24",
         "function": {
           "functionId": "ship24Webhook",

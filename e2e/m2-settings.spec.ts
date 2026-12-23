@@ -146,4 +146,150 @@ test.describe('M2.3 PWA Settings: Household Roster & Agent Connection API Keys',
     });
     expect(snapshotRevoked.status()).toBe(401);
   });
+
+  test('displays auto-onboarded OAuth harnesses in Settings, edits attribution, disconnects, and re-enables', async ({
+    page,
+    request,
+  }) => {
+    await seedUsersAndSampleCard();
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // Mint human token and two distinct emulator OAuth MCP tokens
+    const alexDevRes = await request.post('/api/dev/token', {
+      data: { handle: 'alex' },
+    });
+    expect(alexDevRes.status()).toBe(200);
+    const alexToken = ((await alexDevRes.json()) as { token: string }).token;
+
+    const agTokenRes = await request.post('/api/dev/token', {
+      data: {
+        handle: 'alex',
+        oauthClientId: 'client_dcr_e2e_ag_01',
+        oauthSessionId: 'sid_e2e_ag_1',
+      },
+    });
+    expect(agTokenRes.status()).toBe(200);
+    const agToken = ((await agTokenRes.json()) as { token: string }).token;
+
+    const cgTokenRes = await request.post('/api/dev/token', {
+      data: {
+        handle: 'alex',
+        oauthClientId: 'https://chatgpt.com/oauth/client.json',
+        oauthSessionId: 'sid_e2e_cg_1',
+      },
+    });
+    expect(cgTokenRes.status()).toBe(200);
+    const cgToken = ((await cgTokenRes.json()) as { token: string }).token;
+
+    // Create a card and initialize both harnesses via /mcp
+    const cardRes = await request.post('/api/cards', {
+      headers: { authorization: `Bearer ${alexToken}` },
+      data: { title: 'OAuth harness E2E card' },
+    });
+    expect(cardRes.status()).toBe(201);
+    const cardId = ((await cardRes.json()) as { card: { id: string } }).card.id;
+
+    const initMcp = async (token: string, clientName: string) => {
+      const res = await request.post('/mcp', {
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json, text/event-stream',
+        },
+        data: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: clientName, version: '1.0.0' },
+          },
+        },
+      });
+      expect(res.status()).toBe(200);
+    };
+
+    const addMcpComment = async (token: string, text: string) => {
+      const res = await request.post('/mcp', {
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json, text/event-stream',
+        },
+        data: {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'add_comment',
+            arguments: { cardId, text },
+          },
+        },
+      });
+      expect(res.status()).toBe(200);
+    };
+
+    await initMcp(agToken, 'antigravity');
+    await initMcp(cgToken, 'mcp-client');
+    await addMcpComment(agToken, 'Comment from Antigravity E2E');
+    await addMcpComment(cgToken, 'Comment from ChatGPT E2E');
+
+    // Open Settings and verify both OAuth rows appear without Rotate buttons
+    await page.goto('/');
+    await page.getByRole('button', { name: /Sign in as Alex \(@alex\)/i }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'To-Do' })).toBeVisible();
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    expect(await hasHorizontalOverflow(page)).toBe(false);
+
+    const agItem = page.locator('li', { hasText: 'Antigravity' });
+    const cgItem = page.locator('li', { hasText: 'ChatGPT' });
+    await expect(agItem).toBeVisible();
+    await expect(cgItem).toBeVisible();
+    await expect(agItem.getByText('OAuth', { exact: true })).toBeVisible();
+    await expect(agItem.getByRole('button', { name: 'Rotate' })).toHaveCount(0);
+    await expect(agItem.getByRole('button', { name: 'Disconnect' })).toBeVisible();
+
+    // Edit Antigravity row inline
+    await agItem.getByRole('button', { name: 'Edit' }).click();
+    const editingItem = page
+      .locator('li')
+      .filter({ has: page.getByRole('button', { name: 'Save' }) });
+    await editingItem.getByLabel('Platform name').fill('Antigravity Dev');
+    await editingItem.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Antigravity Dev', { exact: true })).toBeVisible();
+
+    // Disconnect -> /mcp returns 401 -> Re-enable -> /mcp returns 200
+    const renamedItem = page.locator('li', { hasText: 'Antigravity Dev' });
+    await renamedItem.getByRole('button', { name: 'Disconnect' }).click();
+    await renamedItem.getByRole('button', { name: 'Confirm disconnect' }).click();
+    await expect(renamedItem.getByText('Revoked')).toBeVisible();
+    await expect(renamedItem.getByRole('button', { name: 'Re-enable' })).toBeVisible();
+
+    const blockedRes = await request.post('/mcp', {
+      headers: {
+        authorization: `Bearer ${agToken}`,
+        accept: 'application/json, text/event-stream',
+      },
+      data: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} },
+    });
+    expect(blockedRes.status()).toBe(401);
+
+    await renamedItem.getByRole('button', { name: 'Re-enable' }).click();
+    await expect(renamedItem.getByText('Active')).toBeVisible();
+
+    const restoredRes = await request.post('/mcp', {
+      headers: {
+        authorization: `Bearer ${agToken}`,
+        accept: 'application/json, text/event-stream',
+      },
+      data: { jsonrpc: '2.0', id: 4, method: 'tools/list', params: {} },
+    });
+    expect(restoredRes.status()).toBe(200);
+
+    // Check card detail shows distinct per-harness comment attribution
+    await page.goto(`/cards/${cardId}`);
+    const commentsSection = page.getByRole('region', { name: /Comments/i });
+    await expect(commentsSection.getByText('Antigravity (agent)')).toBeVisible();
+    await expect(commentsSection.getByText('ChatGPT (agent)')).toBeVisible();
+  });
 });

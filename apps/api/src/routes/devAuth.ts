@@ -3,9 +3,11 @@ import { Router } from 'express';
 import { UserSchema, type User } from '@agent-kanban/shared';
 import { z } from 'zod';
 import { assertEmulatorAuthAllowed, getConfig, type AppConfig } from '../config.js';
-import { signEmulatorToken } from '../lib/emulatorAuth.js';
+import { signEmulatorMcpOauthToken, signEmulatorToken } from '../lib/emulatorAuth.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { resolvePublicOrigin } from '../lib/origin.js';
+import { resolveMcpResourceUri } from '../lib/workosConnect.js';
 import { asyncRoute } from './routeUtils.js';
 
 const DevTokenRequestSchema = z
@@ -26,6 +28,9 @@ const DevTokenRequestSchema = z
     sub: z.string().trim().min(1).optional(),
     emailVerified: z.boolean().optional().default(true),
     allowUnregistered: z.boolean().optional().default(false),
+    oauthClientId: z.string().trim().min(1).max(512).optional(),
+    oauthSessionId: z.string().trim().min(1).max(128).optional(),
+    audience: z.string().trim().min(1).max(512).optional(),
   })
   .refine((data) => Boolean(data.userId || data.email || data.handle), {
     message: 'Provide at least one of userId, email, or handle',
@@ -137,6 +142,39 @@ export function createDevAuthRouter(config: AppConfig = getConfig()): Router {
       }
 
       const sub = input.sub ?? user.workosUserId ?? `workos_emu_${user.id}`;
+      if (input.oauthClientId) {
+        const sid = input.oauthSessionId ?? `sid_emu_${crypto.randomUUID()}`;
+        const audience =
+          input.audience ??
+          resolveMcpResourceUri(resolvePublicOrigin(req), liveConfig.publicAppOrigin);
+        const token = await signEmulatorMcpOauthToken(
+          {
+            sub,
+            email: user.email,
+            emailVerified: input.emailVerified,
+            clientId: input.oauthClientId,
+            sid,
+            audience,
+          },
+          liveConfig,
+        );
+
+        res.status(200).json({
+          token,
+          expiresIn: 3600,
+          user,
+          claims: {
+            sub,
+            email: user.email,
+            email_verified: input.emailVerified,
+            client_id: input.oauthClientId,
+            sid,
+            aud: audience,
+          },
+        });
+        return;
+      }
+
       const token = await signEmulatorToken(
         {
           sub,

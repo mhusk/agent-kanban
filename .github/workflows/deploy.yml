@@ -134,9 +134,8 @@ jobs:
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
           PUBLIC_APP_ORIGIN: ${{ secrets.PUBLIC_APP_ORIGIN }}
-          MCP_OAUTH_CLIENT_ID: ${{ secrets.MCP_OAUTH_CLIENT_ID }}
-          MCP_OAUTH_CLIENT_SECRET: ${{ secrets.MCP_OAUTH_CLIENT_SECRET }}
-          MCP_OAUTH_REDIRECT_URIS: ${{ secrets.MCP_OAUTH_REDIRECT_URIS }}
+          WORKOS_AUTHKIT_DOMAIN: ${{ secrets.WORKOS_AUTHKIT_DOMAIN }}
+          WORKOS_API_KEY: ${{ secrets.WORKOS_API_KEY }}
         run: |
           node -e '
             const fs = require("node:fs");
@@ -157,14 +156,13 @@ jobs:
               ["WORKOS_CLIENT_ID", process.env.WORKOS_CLIENT_ID],
               ["WORKOS_JWKS_URL", process.env.WORKOS_JWKS_URL],
               ["WORKOS_ISSUER", process.env.WORKOS_ISSUER],
+              ["WORKOS_AUTHKIT_DOMAIN", process.env.WORKOS_AUTHKIT_DOMAIN],
+              ["WORKOS_API_KEY", process.env.WORKOS_API_KEY],
               ["AUTO_ARCHIVE_DAYS", process.env.AUTO_ARCHIVE_DAYS],
               ["BACKUP_BUCKET", process.env.BACKUP_BUCKET],
               ["VAPID_PUBLIC_KEY", process.env.VAPID_PUBLIC_KEY],
               ["VAPID_SUBJECT", process.env.VAPID_SUBJECT],
               ["PUBLIC_APP_ORIGIN", process.env.PUBLIC_APP_ORIGIN],
-              ["MCP_OAUTH_CLIENT_ID", process.env.MCP_OAUTH_CLIENT_ID],
-              ["MCP_OAUTH_CLIENT_SECRET", process.env.MCP_OAUTH_CLIENT_SECRET],
-              ["MCP_OAUTH_REDIRECT_URIS", process.env.MCP_OAUTH_REDIRECT_URIS],
             ].filter(([, value]) => typeof value === "string" && value.trim().length > 0);
 
             const envContent = envEntries

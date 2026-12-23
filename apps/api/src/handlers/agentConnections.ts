@@ -13,6 +13,18 @@ import { getDb } from '../lib/firebase.js';
 import type { AuthContext } from '../types/express.js';
 import type { HandlerDeps } from './cards.js';
 
+import type { AppConfig } from '../config.js';
+import { getConfig } from '../config.js';
+import {
+  MAX_REVOKED_SIDS,
+  stripInternalAgentConnectionFields,
+} from '../services/oauthConnections.js';
+import {
+  findUserAuthorizedApplicationByClientId,
+  revokeUserAuthorizedApplication,
+  type WorkosAuthorizedApplication,
+} from '../services/workosConnectClient.js';
+
 function connectionOwnsHandle(data: DocumentData, handle: string): boolean {
   return data.revoked !== true && typeof data.handle === 'string' && data.handle === handle;
 }
@@ -66,9 +78,8 @@ export function toPublicAgentConnection(
   id: string,
   rawData: Record<string, unknown>,
 ): AgentConnection {
-  const { hashedKey: _ignored, ...rest } = rawData;
   const parsed = AgentConnectionSchema.safeParse({
-    ...rest,
+    ...stripInternalAgentConnectionFields(rawData),
     id,
   });
   if (!parsed.success) {
@@ -127,6 +138,10 @@ export async function createAgentConnectionHandler(
     handle,
     authType: 'api_key',
     keyPrefix,
+    oauthClientId: null,
+    oauthApplicationId: null,
+    lastUsedAt: null,
+    revokedUpstream: false,
     revoked: false,
     rotatedAt: null,
     createdAt: nowIso,
@@ -201,9 +216,12 @@ export async function updateAgentConnectionHandler(
       }
     }
 
-    const updates: Partial<Pick<AgentConnection, 'platform' | 'defaultAgentName' | 'handle'>> = {};
+    const updates: Record<string, unknown> = {};
     if (input.platform !== undefined) {
       updates.platform = input.platform;
+      if (existing.authType === 'oauth') {
+        updates.platformUserEdited = true;
+      }
     }
     if (input.defaultAgentName !== undefined) {
       updates.defaultAgentName = input.defaultAgentName;
@@ -214,7 +232,9 @@ export async function updateAgentConnectionHandler(
 
     const updated = AgentConnectionSchema.parse({
       ...existing,
-      ...updates,
+      ...(input.platform !== undefined ? { platform: input.platform } : {}),
+      ...(input.defaultAgentName !== undefined ? { defaultAgentName: input.defaultAgentName } : {}),
+      ...(input.handle !== undefined ? { handle: input.handle } : {}),
     });
 
     tx.update(connRef, updates);
@@ -241,6 +261,9 @@ export async function rotateAgentConnectionHandler(
     }
 
     const existing = toPublicAgentConnection(snap.id, data);
+    if (existing.authType !== 'api_key') {
+      throw new AppError(400, 'NOT_API_KEY_CONNECTION', 'Only API key connections can be rotated');
+    }
     if (existing.revoked) {
       throw new AppError(400, 'CONNECTION_REVOKED', 'Cannot rotate a revoked agent connection');
     }
@@ -265,7 +288,122 @@ export async function rotateAgentConnectionHandler(
   });
 }
 
+export interface RevokeAgentConnectionDeps extends HandlerDeps {
+  config?: Pick<AppConfig, 'workosApiKey'>;
+  findWorkosAppFn?: (
+    workosUserId: string,
+    oauthClientId: string,
+    apiKey: string,
+  ) => Promise<WorkosAuthorizedApplication | null>;
+  revokeWorkosAppFn?: (
+    workosUserId: string,
+    applicationId: string,
+    apiKey: string,
+  ) => Promise<boolean>;
+}
+
+function readRevokedSids(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
+}
+
+function appendRevokedSid(existing: readonly string[], sid: string | null): string[] {
+  if (!sid) {
+    return existing.slice(-MAX_REVOKED_SIDS);
+  }
+  const deduped = existing.filter((entry) => entry !== sid);
+  deduped.push(sid);
+  return deduped.slice(-MAX_REVOKED_SIDS);
+}
+
 export async function revokeAgentConnectionHandler(
+  auth: AuthContext,
+  rawConnectionId: unknown,
+  deps: RevokeAgentConnectionDeps = {},
+): Promise<{ connection: AgentConnection }> {
+  const connectionId = parseWithSchema(EntityIdSchema, rawConnectionId, 'Invalid connection ID');
+  const db = deps.db ?? getDb();
+  const config = deps.config ?? getConfig();
+  const connRef = db.collection('agentConnections').doc(connectionId);
+
+  const localResult = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(connRef);
+    const data = snap.exists ? (snap.data() ?? {}) : null;
+    if (!data || data.ownerUserId !== auth.userId) {
+      throw new AppError(404, 'CONNECTION_NOT_FOUND', 'Agent connection not found');
+    }
+
+    const existing = toPublicAgentConnection(snap.id, data);
+    const currentSid =
+      typeof data.oauthSessionId === 'string' && data.oauthSessionId.trim().length > 0
+        ? data.oauthSessionId.trim()
+        : null;
+    const nextRevokedSids =
+      existing.authType === 'oauth'
+        ? appendRevokedSid(readRevokedSids(data.revokedSids), currentSid)
+        : [];
+
+    const updates: Record<string, unknown> = {};
+    if (!existing.revoked) {
+      updates.revoked = true;
+    }
+    if (existing.authType === 'oauth' && currentSid !== null) {
+      updates.revokedSids = nextRevokedSids;
+    }
+
+    if (Object.keys(updates).length > 0) {
+      tx.update(connRef, updates);
+    }
+
+    const updated = AgentConnectionSchema.parse({
+      ...existing,
+      revoked: true,
+    });
+
+    return { connection: updated };
+  });
+
+  // Upstream WorkOS revocation runs outside the Firestore transaction so local
+  // disconnect always takes effect immediately even if the external API fails.
+  const conn = localResult.connection;
+  if (
+    conn.authType === 'oauth' &&
+    !conn.revokedUpstream &&
+    config.workosApiKey &&
+    auth.workosUserId &&
+    conn.oauthClientId
+  ) {
+    const findFn = deps.findWorkosAppFn ?? findUserAuthorizedApplicationByClientId;
+    const revokeFn = deps.revokeWorkosAppFn ?? revokeUserAuthorizedApplication;
+    const applicationId =
+      conn.oauthApplicationId ??
+      (await findFn(auth.workosUserId, conn.oauthClientId, config.workosApiKey))?.applicationId ??
+      null;
+
+    if (applicationId !== null) {
+      const revokedUpstream = await revokeFn(auth.workosUserId, applicationId, config.workosApiKey);
+      if (revokedUpstream) {
+        await connRef.update({
+          revokedUpstream: true,
+          oauthApplicationId: applicationId,
+        });
+        return {
+          connection: AgentConnectionSchema.parse({
+            ...conn,
+            revokedUpstream: true,
+            oauthApplicationId: applicationId,
+          }),
+        };
+      }
+    }
+  }
+
+  return localResult;
+}
+
+export async function reenableAgentConnectionHandler(
   auth: AuthContext,
   rawConnectionId: unknown,
   deps: HandlerDeps = {},
@@ -282,15 +420,66 @@ export async function revokeAgentConnectionHandler(
     }
 
     const existing = toPublicAgentConnection(snap.id, data);
-    const updated = AgentConnectionSchema.parse({
-      ...existing,
-      revoked: true,
-    });
-
+    if (existing.authType !== 'oauth') {
+      throw new AppError(400, 'NOT_OAUTH_CONNECTION', 'Only OAuth connections can be re-enabled');
+    }
     if (!existing.revoked) {
-      tx.update(connRef, { revoked: true });
+      return { connection: existing };
+    }
+    if (existing.revokedUpstream) {
+      throw new AppError(
+        400,
+        'REVOKED_UPSTREAM',
+        'This connection was revoked in WorkOS. Reconnect from the harness to authorize it again.',
+      );
     }
 
+    if (existing.handle !== null) {
+      const ownerSnap = await tx.get(
+        db.collection('agentConnections').where('ownerUserId', '==', auth.userId),
+      );
+      const userSnap = await tx.get(
+        db.collection('users').where('handle', '==', existing.handle).limit(1),
+      );
+      if (!userSnap.empty) {
+        throw new AppError(
+          409,
+          'HANDLE_IN_USE',
+          `Handle "@${existing.handle}" is already used by a household member`,
+        );
+      }
+      for (const doc of ownerSnap.docs) {
+        if (doc.id === connectionId) {
+          continue;
+        }
+        if (connectionOwnsHandle(doc.data(), existing.handle)) {
+          throw new AppError(
+            409,
+            'HANDLE_IN_USE',
+            `Handle "@${existing.handle}" is already used by one of your agent connections`,
+          );
+        }
+      }
+    }
+
+    const currentSid =
+      typeof data.oauthSessionId === 'string' && data.oauthSessionId.trim().length > 0
+        ? data.oauthSessionId.trim()
+        : null;
+    const nextRevokedSids =
+      currentSid !== null
+        ? readRevokedSids(data.revokedSids).filter((entry) => entry !== currentSid)
+        : readRevokedSids(data.revokedSids);
+
+    tx.update(connRef, {
+      revoked: false,
+      revokedSids: nextRevokedSids,
+    });
+
+    const updated = AgentConnectionSchema.parse({
+      ...existing,
+      revoked: false,
+    });
     return { connection: updated };
   });
 }

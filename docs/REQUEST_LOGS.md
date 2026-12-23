@@ -28,7 +28,7 @@ Not logged: emails, display names, handles, WorkOS ids, API keys, bearer tokens,
 ## Surface
 
 1. `/mcp` is `mcp`.
-2. `/api/health`, `/.well-known/…`, `/oauth/…`, `/api/emulator/…`, and `/api/dev/…` are `system` (probes, OAuth metadata, the Gemini OAuth client, emulator storage, and the emulator dev-token route).
+2. `/api/health`, `/.well-known/…`, `/api/emulator/…`, and `/api/dev/…` are `system` (probes, OAuth metadata, emulator storage, and the emulator dev-token route).
 3. Otherwise a **human** JWT caller who sent `X-Client-Surface: web_ui` or `mobile_ui` is that UI surface.
 4. Everything else is `api` (API keys, scripts, JWT calls without the header, and unauthenticated calls).
 

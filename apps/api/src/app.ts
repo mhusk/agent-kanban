@@ -28,15 +28,11 @@ import { createCardsRouter } from './routes/cards.js';
 import { createDevAuthRouter } from './routes/devAuth.js';
 import { createEventsRouter } from './routes/events.js';
 import { createMcpRouter } from './routes/mcp.js';
-import { createMcpOauthRouter } from './routes/mcpOauth.js';
 import { createNotesRouter } from './routes/notes.js';
 import { createPushRouter } from './routes/push.js';
 import { createSubscriptionsRouter } from './routes/subscriptions.js';
 import { createTagsRouter } from './routes/tags.js';
 import { createUsersRouter } from './routes/users.js';
-import { createFirestoreMcpOauthStore, lazyMcpOauthStore } from './services/mcpOauthStore.js';
-import type { McpOauthFlowDeps } from './services/mcpOauthFlow.js';
-import { getDb } from './lib/firebase.js';
 
 export { AppError, parseWithSchema };
 export type { ErrorResponseBody };
@@ -200,11 +196,7 @@ export const errorHandler: ErrorRequestHandler = (
   res.status(500).json(body);
 };
 
-export interface CreateAppDeps {
-  mcpOauth?: McpOauthFlowDeps;
-}
-
-export function createApp(configOverride?: AppConfig, deps?: CreateAppDeps): Application {
+export function createApp(configOverride?: AppConfig): Application {
   const config = configOverride ?? getConfig();
   assertEmulatorAuthAllowed(config);
 
@@ -230,10 +222,6 @@ export function createApp(configOverride?: AppConfig, deps?: CreateAppDeps): App
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
 
-  const mcpOauthStore =
-    deps?.mcpOauth?.store ?? lazyMcpOauthStore(() => createFirestoreMcpOauthStore(getDb()));
-  app.locals.mcpOauthStore = mcpOauthStore;
-
   app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({
       ok: true,
@@ -257,12 +245,6 @@ export function createApp(configOverride?: AppConfig, deps?: CreateAppDeps): App
   app.use('/api', createTagsRouter(configOverride));
   app.use('/api', createAnalyticsRouter(configOverride));
   app.use(createMcpRouter(configOverride));
-  app.use(
-    createMcpOauthRouter(config, {
-      store: mcpOauthStore,
-      ...deps?.mcpOauth,
-    }),
-  );
 
   app.use((req: Request, _res: Response, next: NextFunction) => {
     next(new AppError(404, 'NOT_FOUND', `Route not found: ${req.method} ${req.path}`));
