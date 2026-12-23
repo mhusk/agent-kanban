@@ -1,7 +1,7 @@
 # WorkOS Connect OAuth 2.1 for Multi-Harness MCP
 
 - **Date:** 2026-12-23
-- **Status:** In progress
+- **Status:** Implemented (requires WorkOS Connect dashboard setup + `WORKOS_AUTHKIT_DOMAIN` secret + deploy to activate in production).
 - **Supersedes:** [`gemini-mcp-connector.md`](gemini-mcp-connector.md)
 - **Scope:** Use WorkOS AuthKit / Connect (`WORKOS_AUTHKIT_DOMAIN`) as the OAuth 2.1 authorization server for `/mcp` so interactive harnesses (Antigravity, Meta Muse, Grok/GrokBot, OpenAI ChatGPT/Codex, Claude, Gemini) connect via standard OAuth (CIMD, DCR, or pre-registered Connect OAuth apps) without API keys. Static `ak_` API keys remain as an optional fallback for headless scripts, cron jobs, and webhook-woken bots.
 

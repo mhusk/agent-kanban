@@ -1154,4 +1154,217 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
     await samClient.close();
   });
+
+  it('auto-onboards distinct OAuth MCP harnesses, enforces /api isolation, preserves edits, and handles disconnect/re-enable/reactivation', async () => {
+    const mintOauthToken = async (
+      handle: 'alex' | 'sam',
+      oauthClientId: string,
+      oauthSessionId: string,
+    ): Promise<string> => {
+      const res = await fetch(`${BASE_URL}/api/dev/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ handle, oauthClientId, oauthSessionId }),
+      });
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { token: string };
+      return data.token;
+    };
+
+    const connectNamed = async (token: string, clientName: string): Promise<Client> => {
+      const client = new Client({ name: clientName, version: '1.0.0' });
+      const transport = new StreamableHTTPClientTransport(new URL(`${BASE_URL}/mcp`), {
+        requestInit: {
+          headers: { authorization: `Bearer ${token}` },
+        },
+      });
+      await client.connect(transport);
+      return client;
+    };
+
+    const antigravityToken = await mintOauthToken('alex', 'client_dcr_antigravity_01', 'sid_ag_1');
+    const chatgptToken = await mintOauthToken(
+      'alex',
+      'https://chatgpt.com/oauth/client.json',
+      'sid_cg_1',
+    );
+
+    // 1. OAuth MCP tokens are strictly rejected on human/REST /api/* routes
+    for (const path of ['/api/me', '/api/cards', '/api/agent-connections']) {
+      const apiRes = await fetch(`${BASE_URL}${path}`, {
+        headers: { authorization: `Bearer ${antigravityToken}` },
+      });
+      expect(apiRes.status).toBe(401);
+    }
+
+    // Create a card as Alex (human) so we can verify zero agent events are emitted
+    const cardRes = await fetch(`${BASE_URL}/api/cards`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${alexToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ title: 'OAuth harness attribution card' }),
+    });
+    expect(cardRes.status).toBe(201);
+    const cardId = ((await cardRes.json()) as { card: Card }).card.id;
+    const eventsBefore = (await db.collection('events').get()).size;
+
+    // 2. Connect two harnesses and post comments via MCP
+    const agClient = await connectNamed(antigravityToken, 'antigravity');
+    const cgClient = await connectNamed(chatgptToken, 'mcp-client');
+
+    const agComment = await agClient.callTool({
+      name: 'add_comment',
+      arguments: { cardId, text: 'Note from Antigravity' },
+    });
+    expect((agComment as { isError?: boolean }).isError).not.toBe(true);
+    const agParsed = parseToolText<{
+      comment: { actorType: string; platform: string | null; agentName: string | null };
+    }>(agComment);
+    expect(agParsed.comment.actorType).toBe('agent');
+    expect(agParsed.comment.platform).toBe('Antigravity');
+    expect(agParsed.comment.agentName).toBe('Antigravity');
+
+    const cgComment = await cgClient.callTool({
+      name: 'add_comment',
+      arguments: { cardId, text: 'Note from ChatGPT' },
+    });
+    expect((cgComment as { isError?: boolean }).isError).not.toBe(true);
+    const cgParsed = parseToolText<{
+      comment: { actorType: string; platform: string | null; agentName: string | null };
+    }>(cgComment);
+    expect(cgParsed.comment.actorType).toBe('agent');
+    expect(cgParsed.comment.platform).toBe('ChatGPT');
+    expect(cgParsed.comment.agentName).toBe('ChatGPT');
+
+    await agClient.close();
+    await cgClient.close();
+
+    // Agent-loop suppression: neither OAuth harness write emitted events
+    expect((await db.collection('events').get()).size).toBe(eventsBefore);
+
+    // 3. Both auto-created connections appear in Alex's /api/agent-connections (and not Sam's)
+    const listRes = await fetch(`${BASE_URL}/api/agent-connections`, {
+      headers: { authorization: `Bearer ${alexToken}` },
+    });
+    expect(listRes.status).toBe(200);
+    const { connections } = (await listRes.json()) as { connections: AgentConnection[] };
+    const agConn = connections.find((c) => c.oauthClientId === 'client_dcr_antigravity_01');
+    const cgConn = connections.find(
+      (c) => c.oauthClientId === 'https://chatgpt.com/oauth/client.json',
+    );
+    expect(agConn?.authType).toBe('oauth');
+    expect(agConn?.platform).toBe('Antigravity');
+    expect(cgConn?.authType).toBe('oauth');
+    expect(cgConn?.platform).toBe('ChatGPT');
+
+    // 4. PATCH renames platform + defaultAgentName + handle; subsequent initialize preserves edits
+    const patchRes = await fetch(`${BASE_URL}/api/agent-connections/${agConn!.id}`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${alexToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        platform: 'Custom Harness',
+        defaultAgentName: 'Chief of Staff',
+        handle: 'custom_ag',
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    const agClient2 = await connectNamed(antigravityToken, 'antigravity-renamed-upstream');
+    const renamedComment = await agClient2.callTool({
+      name: 'add_comment',
+      arguments: { cardId, text: 'Note after rename' },
+    });
+    const renamedParsed = parseToolText<{
+      comment: { platform: string | null; agentName: string | null };
+    }>(renamedComment);
+    expect(renamedParsed.comment.platform).toBe('Custom Harness');
+    expect(renamedParsed.comment.agentName).toBe('Chief of Staff');
+    await agClient2.close();
+
+    // 5. Rotate is rejected on OAuth connections
+    const rotateRes = await fetch(`${BASE_URL}/api/agent-connections/${agConn!.id}/rotate`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${alexToken}`,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(rotateRes.status).toBe(400);
+
+    // 6. Disconnect immediately blocks old sid with 401; re-enable restores access
+    const disconnectRes = await fetch(`${BASE_URL}/api/agent-connections/${agConn!.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${alexToken}` },
+    });
+    expect(disconnectRes.status).toBe(200);
+
+    const blockedAfterDisconnect = await fetch(`${BASE_URL}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${antigravityToken}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    expect(blockedAfterDisconnect.status).toBe(401);
+
+    const reenableRes = await fetch(`${BASE_URL}/api/agent-connections/${agConn!.id}/reenable`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${alexToken}`,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(reenableRes.status).toBe(200);
+
+    const allowedAfterReenable = await fetch(`${BASE_URL}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${antigravityToken}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    expect(allowedAfterReenable.status).toBe(200);
+
+    // 7. Disconnect again -> fresh consent sid auto-reactivates preserving custom metadata; old sid stays 401
+    const disconnectAgain = await fetch(`${BASE_URL}/api/agent-connections/${agConn!.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${alexToken}` },
+    });
+    expect(disconnectAgain.status).toBe(200);
+
+    const freshAgToken = await mintOauthToken('alex', 'client_dcr_antigravity_01', 'sid_ag_2');
+    const agClientFresh = await connectNamed(freshAgToken, 'antigravity');
+    const freshComment = await agClientFresh.callTool({
+      name: 'add_comment',
+      arguments: { cardId, text: 'Note after fresh consent' },
+    });
+    const freshParsed = parseToolText<{
+      comment: { platform: string | null; agentName: string | null };
+    }>(freshComment);
+    expect(freshParsed.comment.platform).toBe('Custom Harness');
+    expect(freshParsed.comment.agentName).toBe('Chief of Staff');
+    await agClientFresh.close();
+
+    const oldSidStillBlocked = await fetch(`${BASE_URL}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${antigravityToken}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+    expect(oldSidStillBlocked.status).toBe(401);
+  });
 });

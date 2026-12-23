@@ -6,6 +6,7 @@ import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 import { assertEmulatorAuthAllowed, getConfig, type AppConfig } from '../config.js';
 
 export const EMULATOR_JWT_ISSUER = 'https://emulator.agent-kanban.test';
+export const EMULATOR_MCP_OAUTH_ISSUER = 'https://emulator-connect.agent-kanban.test';
 export const EMULATOR_JWT_AUDIENCE = 'agent-kanban-emulator';
 export const EMULATOR_JWT_KEY_ID = 'emulator-rs256-ephemeral';
 
@@ -19,6 +20,17 @@ export interface EmulatorTokenClaims {
   email: string;
   emailVerified?: boolean;
   name?: string;
+  expiresIn?: string;
+}
+
+export interface EmulatorMcpOauthTokenClaims {
+  sub: string;
+  email: string;
+  emailVerified?: boolean;
+  clientId: string;
+  sid?: string;
+  audience: string;
+  subProfile?: string;
   expiresIn?: string;
 }
 
@@ -172,6 +184,45 @@ export async function verifyEmulatorToken(
   const { payload } = await jwtVerify(token, publicKey, {
     issuer: EMULATOR_JWT_ISSUER,
     audience: EMULATOR_JWT_AUDIENCE,
+    algorithms: ['RS256'],
+  });
+  return payload;
+}
+
+export async function signEmulatorMcpOauthToken(
+  claims: EmulatorMcpOauthTokenClaims,
+  config: AppConfig = getConfig(),
+): Promise<string> {
+  const { privateKey } = getEmulatorKeyPair(config);
+  const normalizedEmail = claims.email.trim().toLowerCase();
+
+  const payload: JWTPayload = {
+    email: normalizedEmail,
+    email_verified: claims.emailVerified ?? true,
+    client_id: claims.clientId,
+    ...(claims.sid !== undefined ? { sid: claims.sid } : {}),
+    ...(claims.subProfile !== undefined ? { sub_profile: claims.subProfile } : {}),
+  };
+
+  return new SignJWT(payload)
+    .setProtectedHeader({ alg: 'RS256', kid: EMULATOR_JWT_KEY_ID, typ: 'at+jwt' })
+    .setSubject(claims.sub)
+    .setIssuer(EMULATOR_MCP_OAUTH_ISSUER)
+    .setAudience(claims.audience)
+    .setIssuedAt()
+    .setExpirationTime(claims.expiresIn ?? '1h')
+    .sign(privateKey);
+}
+
+export async function verifyEmulatorMcpOauthToken(
+  token: string,
+  expectedAudience: string,
+  config: AppConfig = getConfig(),
+): Promise<JWTPayload> {
+  const publicKey = getEmulatorPublicKey(config);
+  const { payload } = await jwtVerify(token, publicKey, {
+    issuer: EMULATOR_MCP_OAUTH_ISSUER,
+    audience: expectedAudience,
     algorithms: ['RS256'],
   });
   return payload;

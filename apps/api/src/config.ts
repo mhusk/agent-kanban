@@ -1,8 +1,4 @@
-import {
-  isValidMcpOauthClientId,
-  isValidMcpOauthClientSecret,
-  parseMcpOauthRedirectUris,
-} from './lib/mcpOauth.js';
+import { parseWorkosAuthkitDomain } from './lib/workosConnect.js';
 
 export type AuthMode = 'workos' | 'emulator';
 
@@ -13,10 +9,10 @@ export interface AppConfig {
   workosClientId: string | null;
   workosJwksUrl: string | null;
   workosIssuer: string | null;
-  /** Confidential MCP OAuth client. Null unless id, secret, and redirect URIs are all set. */
-  mcpOauthClientId: string | null;
-  mcpOauthClientSecret: string | null;
-  mcpOauthRedirectUris: readonly string[];
+  /** WorkOS AuthKit / Connect domain used as the OAuth 2.1 Authorization Server for `/mcp`. */
+  workosAuthkitDomain: string | null;
+  /** Optional WorkOS API key for Connect app name lookups and upstream authorization revocation. */
+  workosApiKey: string | null;
   webhookEncryptionKey: string | null;
   backupBucket: string | null;
   vapidPublicKey: string | null;
@@ -104,43 +100,6 @@ export function assertEmulatorAuthAllowed(
   }
 }
 
-function parseMcpOauthClient(env: NodeJS.ProcessEnv): {
-  mcpOauthClientId: string | null;
-  mcpOauthClientSecret: string | null;
-  mcpOauthRedirectUris: readonly string[];
-} {
-  const clientId = optionalEnv(env.MCP_OAUTH_CLIENT_ID);
-  const clientSecret = optionalEnv(env.MCP_OAUTH_CLIENT_SECRET);
-  const redirectUris = optionalEnv(env.MCP_OAUTH_REDIRECT_URIS);
-  if (clientId === null && clientSecret === null && redirectUris === null) {
-    return {
-      mcpOauthClientId: null,
-      mcpOauthClientSecret: null,
-      mcpOauthRedirectUris: [],
-    };
-  }
-  if (clientId === null || clientSecret === null || redirectUris === null) {
-    throw new Error(
-      'MCP OAuth client requires MCP_OAUTH_CLIENT_ID, MCP_OAUTH_CLIENT_SECRET, and MCP_OAUTH_REDIRECT_URIS together.',
-    );
-  }
-  if (!isValidMcpOauthClientId(clientId)) {
-    throw new Error(
-      'Invalid MCP_OAUTH_CLIENT_ID. Expected 16–128 characters of letters, digits, and . _ ~ -.',
-    );
-  }
-  if (!isValidMcpOauthClientSecret(clientSecret)) {
-    throw new Error(
-      'Invalid MCP_OAUTH_CLIENT_SECRET. Expected 32–256 characters with no whitespace.',
-    );
-  }
-  return {
-    mcpOauthClientId: clientId,
-    mcpOauthClientSecret: clientSecret,
-    mcpOauthRedirectUris: parseMcpOauthRedirectUris(redirectUris),
-  };
-}
-
 function parsePublicAppOrigin(raw: string | undefined): string | null {
   const trimmed = optionalEnv(raw);
   if (trimmed === null) {
@@ -168,7 +127,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const isEmulator = env.FUNCTIONS_EMULATOR === 'true';
   const isTest = env.NODE_ENV === 'test';
   const workosJwksUrl = optionalEnv(env.WORKOS_JWKS_URL);
-  const mcpOauth = parseMcpOauthClient(env);
 
   const config: AppConfig = {
     authMode: parseAuthMode(env.AUTH_MODE, isEmulator, workosJwksUrl),
@@ -176,8 +134,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     autoArchiveDays: parseAutoArchiveDays(env.AUTO_ARCHIVE_DAYS),
     workosClientId: optionalEnv(env.WORKOS_CLIENT_ID),
     workosJwksUrl,
-    ...mcpOauth,
     workosIssuer: optionalEnv(env.WORKOS_ISSUER),
+    workosAuthkitDomain: parseWorkosAuthkitDomain(env.WORKOS_AUTHKIT_DOMAIN),
+    workosApiKey: optionalEnv(env.WORKOS_API_KEY),
     webhookEncryptionKey: optionalEnv(env.WEBHOOK_ENCRYPTION_KEY),
     backupBucket: optionalEnv(env.BACKUP_BUCKET),
     vapidPublicKey: optionalEnv(env.VAPID_PUBLIC_KEY),

@@ -19,14 +19,14 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`recurring-card-end.md`](features/recurring-card-end.md) | Draft | Optional `endDate` and `maxOccurrences` on recurrence. The completion that would pass either limit marks the card done, keeps the rule for analytics, and stops schedule projection. |
 | [`priority-escalation.md`](features/priority-escalation.md) | Phases 1–3 | Stored priority floor plus a computed score that rises as the due date nears, including while overdue. Firm dues climb faster than soft ones. The opt-in webhook is not built yet. |
 | [`maintainability-refactor.md`](features/maintainability-refactor.md) | Implemented | No-behavior-change refactor for agent maintainability: shared route wrapper, visibility helpers, split large API/web files, modular MCP tools, and an agent code map. |
-| [`workos-mcp-oauth.md`](features/workos-mcp-oauth.md) | In progress | Replace the single-client Gemini OAuth broker with WorkOS AuthKit / Connect OAuth 2.1 (CIMD + DCR) for multi-harness MCP connections, auto-onboarding in Settings, per-harness attribution, and optional upstream WorkOS revocation. |
 ---
 
 ## Completed
 
 ### Feature Plans
 
-- [`gemini-mcp-connector.md`](features/gemini-mcp-connector.md) — **Implemented.** Confidential OAuth client for Gemini’s custom MCP connector (client id + secret from the environment). Access tokens are accepted in addition to the web app WorkOS client. Settings → Agent Connections API keys stay Bearer tokens. Connecting Gemini still needs the WorkOS `/oauth/callback` redirect, the three runtime values, and a deploy.
+- [`workos-mcp-oauth.md`](features/workos-mcp-oauth.md) — **Implemented.** WorkOS AuthKit / Connect OAuth 2.1 (`WORKOS_AUTHKIT_DOMAIN`) for multi-harness MCP connections (CIMD + DCR), metadata proxy at `/.well-known/oauth-authorization-server`, strict `/mcp`-only agent-stamped Connect JWT verification, auto-onboarded personal OAuth rows in Settings → Agent Connections, per-harness comment/activity attribution, Disconnect with optional `WORKOS_API_KEY` upstream revocation, local Re-enable, and fresh-consent auto-reactivation. Supersedes [`gemini-mcp-connector.md`](features/gemini-mcp-connector.md).
+- [`gemini-mcp-connector.md`](features/gemini-mcp-connector.md) — **Superseded.** Replaced by [`workos-mcp-oauth.md`](features/workos-mcp-oauth.md); the in-app `/oauth/*` broker and `MCP_OAUTH_*` env vars have been removed.
 - [`shipment-tracking.md`](features/shipment-tracking.md) — **Implemented.** Optional `shipments` on a card, carrier detection, `manage_card_shipment`, and Ship24 tracker create, webhook, and daily poll.
 - [`checklist-yes-no.md`](features/checklist-yes-no.md) — **Implemented.** Checklist items are unanswered, yes, or no. The board chip stays yes/total. A repeating completion clears both marks and keeps each item due date.
 - [`todo-column-priority-sort.md`](features/completed/todo-column-priority-sort.md) — **Complete.** To-Do ranks pinned cards, then priority score, due date, and created time. Saved drag positions are ignored in that column. Doing and Blocked keep a dragged position, including `Shift+↑` / `Shift+↓`.

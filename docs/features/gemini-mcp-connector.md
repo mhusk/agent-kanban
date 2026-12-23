@@ -1,7 +1,7 @@
 # Gemini custom MCP connector
 
 - **Date:** 2026-12-16
-- **Status:** Implemented. Connecting Gemini still needs the WorkOS redirect, the three runtime values, and a deploy. Until those are set, discovery stays as described in Gotcha 5 of [`docs/DEPLOYMENT_SETUP.md`](../DEPLOYMENT_SETUP.md).
+- **Status:** Superseded by [`workos-mcp-oauth.md`](workos-mcp-oauth.md). The in-app `/oauth/*` broker, `MCP_OAUTH_*` environment variables, and `mcpOauth*` Firestore collections have been removed in favor of WorkOS AuthKit / Connect OAuth 2.1 (CIMD + DCR).
 - **Scope:** A confidential OAuth client the API itself issues, so Gemini can connect to `https://<FIREBASE_PROJECT_ID>.web.app/mcp` with a client id and client secret. The web app WorkOS client stays PKCE-only. Settings → Agent Connections API keys stay `Authorization: Bearer <API_KEY>`.
 
 ## Goal

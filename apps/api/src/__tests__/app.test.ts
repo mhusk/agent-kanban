@@ -74,9 +74,8 @@ describe('API config & emulator auth guard', () => {
       workosClientId: null,
       workosJwksUrl: null,
       workosIssuer: null,
-      mcpOauthClientId: null,
-      mcpOauthClientSecret: null,
-      mcpOauthRedirectUris: [],
+      workosAuthkitDomain: null,
+      workosApiKey: null,
       webhookEncryptionKey: null,
       backupBucket: null,
       vapidPublicKey: null,
@@ -97,13 +96,32 @@ describe('API config & emulator auth guard', () => {
       WORKOS_CLIENT_ID: 'client_example_placeholder',
       WORKOS_JWKS_URL: 'https://api.workos.com/sso/jwks/client_example_placeholder',
       WORKOS_ISSUER: 'https://api.workos.com/user_management/client_example_placeholder',
+      WORKOS_AUTHKIT_DOMAIN: 'https://example-staging.authkit.app/',
+      WORKOS_API_KEY: 'workos_api_key_placeholder',
       BACKUP_BUCKET: 'gs://example-agent-kanban-backups',
     });
     expect(config.authMode).toBe('emulator');
     expect(config.householdTimezone).toBe('America/New_York');
     expect(config.autoArchiveDays).toBe(45);
+    expect(config.workosAuthkitDomain).toBe('https://example-staging.authkit.app');
+    expect(config.workosApiKey).toBe('workos_api_key_placeholder');
     expect(config.isEmulator).toBe(true);
     expect(config.backupBucket).toBe('gs://example-agent-kanban-backups');
+  });
+
+  it('rejects invalid WORKOS_AUTHKIT_DOMAIN values', () => {
+    expect(() => readConfig({ WORKOS_AUTHKIT_DOMAIN: 'http://example.authkit.app' })).toThrow(
+      /WORKOS_AUTHKIT_DOMAIN/,
+    );
+    expect(() =>
+      readConfig({ WORKOS_AUTHKIT_DOMAIN: 'https://example.authkit.app/extra' }),
+    ).toThrow(/WORKOS_AUTHKIT_DOMAIN/);
+    expect(() =>
+      readConfig({ WORKOS_AUTHKIT_DOMAIN: 'https://example.authkit.app?foo=bar' }),
+    ).toThrow(/WORKOS_AUTHKIT_DOMAIN/);
+    expect(() => readConfig({ WORKOS_AUTHKIT_DOMAIN: 'https://user:pass@example.test' })).toThrow(
+      /WORKOS_AUTHKIT_DOMAIN/,
+    );
   });
 
   it('throws when AUTH_MODE=emulator outside emulator and test environments', () => {
