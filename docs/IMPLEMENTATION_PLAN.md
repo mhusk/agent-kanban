@@ -19,6 +19,7 @@ All upcoming items live in `docs/features/` and wait for explicit go-ahead befor
 | [`recurring-card-end.md`](features/recurring-card-end.md) | Draft | Optional `endDate` and `maxOccurrences` on recurrence. The completion that would pass either limit marks the card done, keeps the rule for analytics, and stops schedule projection. |
 | [`priority-escalation.md`](features/priority-escalation.md) | Phases 1–3 | Stored priority floor plus a computed score that rises as the due date nears, including while overdue. Firm dues climb faster than soft ones. The opt-in webhook is not built yet. |
 | [`maintainability-refactor.md`](features/maintainability-refactor.md) | Implemented | No-behavior-change refactor for agent maintainability: shared route wrapper, visibility helpers, split large API/web files, modular MCP tools, and an agent code map. |
+| [`workos-mcp-oauth.md`](features/workos-mcp-oauth.md) | In progress | Replace the single-client Gemini OAuth broker with WorkOS AuthKit / Connect OAuth 2.1 (CIMD + DCR) for multi-harness MCP connections, auto-onboarding in Settings, per-harness attribution, and optional upstream WorkOS revocation. |
 ---
 
 ## Completed
