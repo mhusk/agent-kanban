@@ -29,13 +29,16 @@ const IPV4_NON_PUBLIC_SUBNETS: ReadonlyArray<readonly [string, number]> = [
 ];
 
 const IPV6_NON_PUBLIC_SUBNETS: ReadonlyArray<readonly [string, number]> = [
-  ['::', 128],
-  ['::1', 128],
+  ['::', 96],
+  ['::ffff:0:0:0', 96],
   ['100::', 64],
   ['fc00::', 7],
   ['fe80::', 10],
   ['fec0::', 10],
   ['ff00::', 8],
+  ['2001::', 32],
+  ['2001:2::', 48],
+  ['2001:10::', 28],
   ['2001:db8::', 32],
 ];
 
@@ -149,7 +152,8 @@ function groupAt(groups: readonly number[], index: number): number {
 }
 
 /**
- * IPv4 carried inside an IPv6 transition address: IPv4-mapped, 6to4, or NAT64.
+ * IPv4 carried inside an IPv6 transition address: IPv4-compatible, IPv4-mapped,
+ * IPv4-translated, 6to4, NAT64, or Teredo.
  * Other IPv6 addresses return null.
  */
 function embeddedIpv4(address: string): string | null {
@@ -157,6 +161,13 @@ function embeddedIpv4(address: string): string | null {
   if (groups === null) {
     return null;
   }
+  const compatible =
+    groupAt(groups, 0) === 0 &&
+    groupAt(groups, 1) === 0 &&
+    groupAt(groups, 2) === 0 &&
+    groupAt(groups, 3) === 0 &&
+    groupAt(groups, 4) === 0 &&
+    groupAt(groups, 5) === 0;
   const mapped =
     groupAt(groups, 0) === 0 &&
     groupAt(groups, 1) === 0 &&
@@ -164,6 +175,13 @@ function embeddedIpv4(address: string): string | null {
     groupAt(groups, 3) === 0 &&
     groupAt(groups, 4) === 0 &&
     groupAt(groups, 5) === 0xffff;
+  const translated =
+    groupAt(groups, 0) === 0 &&
+    groupAt(groups, 1) === 0 &&
+    groupAt(groups, 2) === 0 &&
+    groupAt(groups, 3) === 0 &&
+    groupAt(groups, 4) === 0xffff &&
+    groupAt(groups, 5) === 0;
   const nat64 =
     groupAt(groups, 0) === 0x64 &&
     groupAt(groups, 1) === 0xff9b &&
@@ -178,11 +196,14 @@ function embeddedIpv4(address: string): string | null {
     groupAt(groups, 3) === 0 &&
     groupAt(groups, 4) === 0 &&
     groupAt(groups, 5) === 0;
-  if (mapped || nat64 || nat64Local) {
+  if (compatible || mapped || translated || nat64 || nat64Local) {
     return groupsToIpv4(groupAt(groups, 6), groupAt(groups, 7));
   }
   if (groupAt(groups, 0) === 0x2002) {
     return groupsToIpv4(groupAt(groups, 1), groupAt(groups, 2));
+  }
+  if (groupAt(groups, 0) === 0x2001 && groupAt(groups, 1) === 0) {
+    return groupsToIpv4(groupAt(groups, 6) ^ 0xffff, groupAt(groups, 7) ^ 0xffff);
   }
   return null;
 }
@@ -194,8 +215,8 @@ export function isPublicIpAddress(address: string): boolean {
   }
   if (kind === 6) {
     const embedded = embeddedIpv4(address);
-    if (embedded !== null) {
-      return isPublicIpAddress(embedded);
+    if (embedded !== null && !isPublicIpAddress(embedded)) {
+      return false;
     }
     return !NON_PUBLIC_IPS.check(address, 'ipv6');
   }
@@ -242,28 +263,31 @@ export async function resolveWebhookHost(hostname: string): Promise<string[]> {
   return records.map((record) => record.address);
 }
 
-export async function webhookDeliveryRefusal(
+export type VerifiedWebhookDestination =
+  { ok: true; addresses: readonly string[] } | { ok: false; refusal: string };
+
+export async function resolveVerifiedWebhookDestination(
   webhookUrl: string,
   options?: WebhookDestinationOptions,
-): Promise<string | null> {
+): Promise<VerifiedWebhookDestination> {
   const syntaxRefusal = webhookUrlSyntaxRefusal(webhookUrl, options);
   if (syntaxRefusal !== null) {
-    return syntaxRefusal;
+    return { ok: false, refusal: syntaxRefusal };
   }
 
   let parsed: URL;
   try {
     parsed = new URL(webhookUrl);
   } catch {
-    return rejectWebhookUrl('The URL is not valid.');
+    return { ok: false, refusal: rejectWebhookUrl('The URL is not valid.') };
+  }
+  if (options?.allowLoopbackHttp === true && isDevLoopbackHttp(parsed)) {
+    return { ok: true, addresses: [] };
   }
   const host = normalizeWebhookHostname(parsed.hostname);
   // IP literals were classified by the syntax check, including mapped addresses.
   if (isIP(host) !== 0) {
-    return null;
-  }
-  if (options?.allowLoopbackHttp === true && isDevLoopbackHttp(parsed)) {
-    return null;
+    return { ok: true, addresses: [host] };
   }
 
   const resolveHost = options?.resolveHost ?? resolveWebhookHost;
@@ -272,15 +296,32 @@ export async function webhookDeliveryRefusal(
     addresses = await resolveHost(host);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return `Webhook delivery refused: host "${host}" could not be resolved (${detail.slice(0, 200)}). Use a public https host.`;
+    return {
+      ok: false,
+      refusal: `Webhook delivery refused: host "${host}" could not be resolved (${detail.slice(0, 200)}). Use a public https host.`,
+    };
   }
   if (addresses.length === 0) {
-    return `Webhook delivery refused: host "${host}" did not resolve to an address. Use a public https host.`;
+    return {
+      ok: false,
+      refusal: `Webhook delivery refused: host "${host}" did not resolve to an address. Use a public https host.`,
+    };
   }
   for (const address of addresses) {
     if (!isPublicIpAddress(address)) {
-      return `Webhook delivery refused: host "${host}" resolved to non-public address "${address}". Use a public https host.`;
+      return {
+        ok: false,
+        refusal: `Webhook delivery refused: host "${host}" resolved to non-public address "${address}". Use a public https host.`,
+      };
     }
   }
-  return null;
+  return { ok: true, addresses };
+}
+
+export async function webhookDeliveryRefusal(
+  webhookUrl: string,
+  options?: WebhookDestinationOptions,
+): Promise<string | null> {
+  const result = await resolveVerifiedWebhookDestination(webhookUrl, options);
+  return result.ok ? null : result.refusal;
 }
