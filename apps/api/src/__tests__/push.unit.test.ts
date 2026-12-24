@@ -5,6 +5,7 @@ import { generateVAPIDKeys } from 'web-push';
 import { describe, expect, it, vi } from 'vitest';
 import { isPushConfigured, readConfig } from '../config.js';
 import { processCreatedEvent } from '../index.js';
+import { AppError } from '../lib/errors.js';
 
 vi.mock('firebase-functions/logger', () => ({
   write: vi.fn(),
@@ -13,11 +14,15 @@ import {
   buildPushPlanForEvent,
   buildServerDeclarativePushPayload,
   clearVapidHeaderCache,
+  dispatchEventPush,
   formatPushTopic,
   getCachedVapidAuthorizationHeader,
   getPushConfig,
   hashPushEndpoint,
   MAX_WEB_PUSH_PAYLOAD_BYTES,
+  readPushErrorDetails,
+  sendTestPush,
+  upsertPushSubscription,
 } from '../services/webPush.js';
 
 function makeEvent(partial: Partial<Event> & { type: EventType }): Event {
@@ -327,5 +332,387 @@ describe('Push recipient selection & declarative payload builder', () => {
       'Push dispatch failed for event evt-1',
     );
     expect(JSON.stringify(vi.mocked(write).mock.calls)).not.toContain('Pay electric bill');
+  });
+});
+
+interface FakePushDocRecord {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+function createFakePushDb(initialSubs: FakePushDocRecord[] = []) {
+  const subs = new Map<string, Record<string, unknown>>(
+    initialSubs.map((entry) => [entry.id, { ...entry.data }]),
+  );
+  const state = new Map<string, Record<string, unknown>>();
+  const deletedIds: string[] = [];
+  const runTransactionSpy = vi.fn(
+    async <T>(
+      fn: (tx: {
+        get: (ref: { _col: string; _id: string }) => Promise<{
+          exists: boolean;
+          data: () => Record<string, unknown> | undefined;
+        }>;
+        set: (ref: { _col: string; _id: string }, data: Record<string, unknown>) => void;
+      }) => Promise<T>,
+    ): Promise<T> => {
+      const tx = {
+        async get(ref: { _col: string; _id: string }) {
+          const store = ref._col === 'pushSubscriptions' ? subs : state;
+          const value = store.get(ref._id);
+          return {
+            exists: value !== undefined,
+            data: () => value,
+          };
+        },
+        set(ref: { _col: string; _id: string }, data: Record<string, unknown>) {
+          const store = ref._col === 'pushSubscriptions' ? subs : state;
+          store.set(ref._id, { ...data });
+        },
+      };
+      return fn(tx);
+    },
+  );
+
+  const db = {
+    collection(name: string) {
+      return {
+        doc(id: string) {
+          return {
+            _col: name,
+            _id: id,
+            async delete() {
+              if (name === 'pushSubscriptions') {
+                subs.delete(id);
+                deletedIds.push(id);
+              } else {
+                state.delete(id);
+              }
+            },
+          };
+        },
+        where(field: string, _op: string, value: unknown) {
+          return {
+            async get() {
+              const matching = [...subs.entries()]
+                .filter(([, record]) => record[field] === value)
+                .map(([id, record]) => ({
+                  id,
+                  data: () => record,
+                  ref: {
+                    async delete() {
+                      subs.delete(id);
+                      deletedIds.push(id);
+                    },
+                  },
+                }));
+              return {
+                empty: matching.length === 0,
+                size: matching.length,
+                docs: matching,
+              };
+            },
+          };
+        },
+      };
+    },
+    runTransaction: runTransactionSpy,
+  } as unknown as Firestore;
+
+  return { db, subs, state, deletedIds, runTransactionSpy };
+}
+
+function makeConfiguredPushConfig() {
+  const keys = generateVAPIDKeys();
+  return readConfig({
+    VAPID_PUBLIC_KEY: keys.publicKey,
+    VAPID_PRIVATE_KEY: keys.privateKey,
+    VAPID_SUBJECT: 'mailto:push@example.test',
+    PUBLIC_APP_ORIGIN: 'https://app.example.test',
+  });
+}
+
+function makeStoredSubRecord(endpoint: string, ownerUserId = 'user-alex'): FakePushDocRecord {
+  const id = hashPushEndpoint(endpoint);
+  return {
+    id,
+    data: {
+      id,
+      ownerUserId,
+      endpoint,
+      p256dh: 'test-p256dh-key',
+      auth: 'test-auth-secret',
+      expirationTime: null,
+      createdAt: '2026-06-01T12:00:00.000Z',
+      updatedAt: '2026-06-01T12:00:00.000Z',
+    },
+  };
+}
+
+describe('Web Push endpoint SSRF protection', () => {
+  it('rejects loopback, link-local, RFC 1918, internal hosts, and URL credentials at registration', async () => {
+    const blockedEndpoints = [
+      'https://127.0.0.1/sub/loopback',
+      'https://127.0.0.1:8443/ssrf-marker-test',
+      'https://[::1]/sub/loopback-v6',
+      'https://169.254.169.254/latest/meta-data/',
+      'https://10.0.0.1/sub/rfc1918-10',
+      'https://172.16.0.10/sub/rfc1918-172',
+      'https://192.168.1.50/sub/rfc1918-192',
+      'https://metadata.google.internal/computeMetadata/v1/',
+      'https://service.internal/sub/1',
+      'https://printer.local/sub/1',
+      'https://localhost/sub/1',
+      'https://user:pass@example.test/fcm/send/abc',
+    ];
+
+    for (const endpoint of blockedEndpoints) {
+      const { db, subs, runTransactionSpy } = createFakePushDb();
+      let caught: unknown;
+      try {
+        await upsertPushSubscription(
+          { userId: 'user-alex' },
+          {
+            endpoint,
+            keys: { p256dh: 'test-p256dh', auth: 'test-auth' },
+          },
+          { db },
+        );
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught, `Expected rejection for ${endpoint}`).toBeInstanceOf(AppError);
+      const appErr = caught as AppError;
+      expect(appErr.statusCode).toBe(400);
+      expect(appErr.code).toBe('VALIDATION_ERROR');
+      expect(runTransactionSpy).not.toHaveBeenCalled();
+      expect(subs.size).toBe(0);
+    }
+  });
+
+  it('accepts public HTTPS browser push service endpoints at registration', async () => {
+    const validEndpoints = [
+      'https://fcm.googleapis.com/fcm/send/abc123',
+      'https://web.push.apple.com/sub/device-1',
+      'https://updates.push.services.mozilla.com/wpush/v2/token-1',
+    ];
+
+    const { db, subs } = createFakePushDb();
+    for (const endpoint of validEndpoints) {
+      const res = await upsertPushSubscription(
+        { userId: 'user-alex' },
+        {
+          endpoint,
+          keys: { p256dh: 'test-p256dh', auth: 'test-auth' },
+        },
+        { db },
+      );
+      expect(res).toEqual({ ok: true, id: hashPushEndpoint(endpoint) });
+    }
+    expect(subs.size).toBe(validEndpoints.length);
+  });
+
+  it('refuses and deletes stored endpoints whose DNS resolves to non-public IPs during sendTestPush', async () => {
+    const nonPublicAnswers: string[][] = [
+      ['127.0.0.1'],
+      ['1.1.1.1', '10.0.0.5'],
+      ['::ffff:169.254.169.254'],
+      ['fd00::1'],
+    ];
+
+    const config = makeConfiguredPushConfig();
+    for (const addresses of nonPublicAnswers) {
+      const endpoint = 'https://rebind.example.test/sub/1';
+      const stored = makeStoredSubRecord(endpoint);
+      const { db, subs, deletedIds } = createFakePushDb([stored]);
+      const sendPushFn = vi.fn().mockResolvedValue({ statusCode: 201 });
+      const logger = { warn: vi.fn(), error: vi.fn() };
+
+      const result = await sendTestPush(
+        { userId: 'user-alex' },
+        {
+          db,
+          config,
+          sendPushFn,
+          resolveHost: async () => addresses,
+          logger,
+        },
+      );
+
+      expect(sendPushFn).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        sent: 0,
+        failed: 0,
+        removed: 1,
+        unreadCount: 1,
+      });
+      expect(deletedIds).toEqual([stored.id]);
+      expect(subs.size).toBe(0);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('refuses and deletes legacy stored loopback endpoints without calling resolveHost or sendPushFn', async () => {
+    const config = makeConfiguredPushConfig();
+    const stored = makeStoredSubRecord('https://127.0.0.1:8443/ssrf-marker-test');
+    const { db, subs, deletedIds } = createFakePushDb([stored]);
+    const sendPushFn = vi.fn().mockResolvedValue({ statusCode: 201 });
+    const resolveHost = vi.fn().mockResolvedValue(['17.57.145.10']);
+    const logger = { warn: vi.fn(), error: vi.fn() };
+
+    const result = await sendTestPush(
+      { userId: 'user-alex' },
+      { db, config, sendPushFn, resolveHost, logger },
+    );
+
+    expect(resolveHost).not.toHaveBeenCalled();
+    expect(sendPushFn).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      sent: 0,
+      failed: 0,
+      removed: 1,
+      unreadCount: 1,
+    });
+    expect(deletedIds).toEqual([stored.id]);
+    expect(subs.size).toBe(0);
+  });
+
+  it('refuses non-public DNS answers during dispatchEventPush without calling sendPushFn', async () => {
+    const config = makeConfiguredPushConfig();
+    const stored = makeStoredSubRecord('https://rebind.example.test/sub/event-1', 'user-alex');
+    const { db, subs, deletedIds } = createFakePushDb([stored]);
+    const sendPushFn = vi.fn().mockResolvedValue({ statusCode: 201 });
+    const logger = { warn: vi.fn(), error: vi.fn() };
+
+    const result = await dispatchEventPush(
+      makeEvent({
+        type: 'card.due_soon',
+        visibleToUserIds: ['user-alex'],
+        payload: {
+          title: 'Renew license',
+          assignedUserIds: ['user-alex'],
+        },
+      }),
+      {
+        db,
+        config,
+        sendPushFn,
+        resolveHost: async () => ['169.254.169.254'],
+        logger,
+      },
+    );
+
+    expect(sendPushFn).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      skipped: false,
+      recipients: 1,
+      attempted: 1,
+      sent: 0,
+      failed: 0,
+      removed: 1,
+    });
+    expect(deletedIds).toEqual([stored.id]);
+    expect(subs.size).toBe(0);
+  });
+
+  it('preserves valid subscriptions on transient DNS resolution failures without calling sendPushFn', async () => {
+    const config = makeConfiguredPushConfig();
+    const resolverCases: Array<() => Promise<readonly string[]>> = [
+      async () => {
+        throw new Error('getaddrinfo EAI_AGAIN web.push.apple.com');
+      },
+      async () => [],
+    ];
+
+    for (const resolveHost of resolverCases) {
+      const stored = makeStoredSubRecord('https://web.push.apple.com/sub/transient-1');
+      const { db, subs, deletedIds } = createFakePushDb([stored]);
+      const sendPushFn = vi.fn().mockResolvedValue({ statusCode: 201 });
+      const logger = { warn: vi.fn(), error: vi.fn() };
+
+      const result = await sendTestPush(
+        { userId: 'user-alex' },
+        { db, config, sendPushFn, resolveHost, logger },
+      );
+
+      expect(sendPushFn).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        sent: 0,
+        failed: 1,
+        removed: 0,
+        unreadCount: 1,
+      });
+      expect(deletedIds).toEqual([]);
+      expect(subs.has(stored.id)).toBe(true);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('delivers normally when DNS resolves to public IPs', async () => {
+    const config = makeConfiguredPushConfig();
+    const stored = makeStoredSubRecord('https://web.push.apple.com/sub/public-1');
+    const { db } = createFakePushDb([stored]);
+    const sendPushFn = vi.fn().mockResolvedValue({ statusCode: 201 });
+
+    const result = await sendTestPush(
+      { userId: 'user-alex' },
+      {
+        db,
+        config,
+        sendPushFn,
+        resolveHost: async () => ['17.57.145.10'],
+      },
+    );
+
+    expect(sendPushFn).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      sent: 1,
+      failed: 0,
+      removed: 0,
+      unreadCount: 1,
+    });
+  });
+
+  it('sanitizes push delivery error details and avoids logging raw upstream response bodies verbatim', () => {
+    expect(
+      readPushErrorDetails({
+        statusCode: 503,
+        headers: { 'apns-id': 'apns-test-123' },
+        body: 'TooManyProviderTokenUpdates',
+        message: 'Received unexpected response code',
+      }),
+    ).toEqual({
+      statusCode: 503,
+      apnsId: 'apns-test-123',
+      reason: 'TooManyProviderTokenUpdates',
+    });
+
+    expect(
+      readPushErrorDetails({
+        statusCode: 400,
+        headers: { 'apns-id': '123e4567-e89b-12d3-a456-426614174000' },
+        body: JSON.stringify({ reason: 'BadWebPushTopic' }),
+        message: 'Received unexpected response code',
+      }),
+    ).toEqual({
+      statusCode: 400,
+      apnsId: '123e4567-e89b-12d3-a456-426614174000',
+      reason: 'BadWebPushTopic',
+    });
+
+    const sanitized = readPushErrorDetails({
+      statusCode: 500,
+      headers: { 'apns-id': 'bad-id\nforged-log-line' },
+      body: '<html><body>Internal secret token Bearer super-secret-xyz</body></html>',
+      message: 'Upstream failed for alex@example.test\nAuthorization: Bearer secret-token-123',
+    });
+    expect(sanitized.statusCode).toBe(500);
+    expect(sanitized.apnsId).toBeNull();
+    expect(sanitized.reason).not.toContain('<html>');
+    expect(sanitized.reason).not.toContain('super-secret-xyz');
+    expect(sanitized.reason).not.toContain('alex@example.test');
+    expect(sanitized.reason).not.toContain('secret-token-123');
+    expect(sanitized.reason).not.toContain('\n');
   });
 });

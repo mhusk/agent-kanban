@@ -12,9 +12,14 @@ import {
   type PushSubscriptionRecord,
 } from '@agent-kanban/shared';
 import { getConfig, isPushConfigured, type AppConfig } from '../config.js';
-import { logCaughtError, safeLogId } from '../lib/errorLog.js';
+import { logCaughtError, redactLogText, safeLogId } from '../lib/errorLog.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import {
+  webhookDeliveryRefusal,
+  webhookUrlSyntaxRefusal,
+  type WebhookHostResolver,
+} from '../lib/webhookDestination.js';
 import type { AuthContext } from '../types/express.js';
 
 export const PUSH_SUBSCRIPTIONS_COLLECTION = 'pushSubscriptions';
@@ -95,6 +100,7 @@ export interface WebPushServiceDeps {
   config?: AppConfig;
   now?: () => Date;
   sendPushFn?: PushSendFn;
+  resolveHost?: WebhookHostResolver;
   logger?: Pick<Console, 'warn' | 'error'>;
 }
 
@@ -165,6 +171,10 @@ export async function upsertPushSubscription(
     rawBody,
     'Invalid push subscription payload',
   );
+  const endpointRefusal = webhookUrlSyntaxRefusal(input.endpoint, { allowLoopbackHttp: false });
+  if (endpointRefusal !== null) {
+    throw new AppError(400, 'VALIDATION_ERROR', endpointRefusal);
+  }
   const db = deps.db ?? getDb();
   const nowIso = (deps.now ?? (() => new Date()))().toISOString();
   const id = hashPushEndpoint(input.endpoint);
@@ -465,13 +475,65 @@ interface PushSendTarget {
   urgency: PushUrgency;
 }
 
-function readPushErrorDetails(error: unknown): {
+const SAFE_PUSH_ERROR_CODE_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const MAX_PUSH_ERROR_REASON_LENGTH = 160;
+
+function sanitizePushErrorText(value: string): string {
+  let cleaned = '';
+  for (const char of redactLogText(value)) {
+    const code = char.charCodeAt(0);
+    if (code === 10 || code === 13 || code === 9) {
+      cleaned += ' ';
+    } else if (code > 31 && code !== 127) {
+      cleaned += char;
+    }
+  }
+  const normalized = cleaned.replace(/ {2,}/g, ' ').trim();
+  if (normalized.length <= MAX_PUSH_ERROR_REASON_LENGTH) {
+    return normalized;
+  }
+  return `${normalized.slice(0, MAX_PUSH_ERROR_REASON_LENGTH)}…`;
+}
+
+function extractSafePushBodyReason(body: string): string | null {
+  const trimmed = body.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (SAFE_PUSH_ERROR_CODE_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('{') && trimmed.length <= 2048) {
+    try {
+      const parsed = JSON.parse(trimmed) as { reason?: unknown; error?: unknown };
+      const candidate =
+        typeof parsed.reason === 'string'
+          ? parsed.reason.trim()
+          : typeof parsed.error === 'string'
+            ? parsed.error.trim()
+            : '';
+      if (SAFE_PUSH_ERROR_CODE_PATTERN.test(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Ignore malformed JSON; never log raw upstream response bodies verbatim.
+    }
+  }
+  return null;
+}
+
+export function readPushErrorDetails(error: unknown): {
   statusCode: number | null;
   apnsId: string | null;
   reason: string;
 } {
   if (typeof error !== 'object' || error === null) {
-    return { statusCode: null, apnsId: null, reason: String(error) };
+    const reason = sanitizePushErrorText(String(error));
+    return {
+      statusCode: null,
+      apnsId: null,
+      reason: reason.length > 0 ? reason : 'Unknown push delivery error',
+    };
   }
   const errObj = error as {
     statusCode?: unknown;
@@ -481,13 +543,18 @@ function readPushErrorDetails(error: unknown): {
   };
   const statusCode = typeof errObj.statusCode === 'number' ? errObj.statusCode : null;
   const rawApnsId = errObj.headers?.['apns-id'];
-  const apnsId = typeof rawApnsId === 'string' ? rawApnsId : null;
+  const apnsId = typeof rawApnsId === 'string' ? (safeLogId(rawApnsId) ?? null) : null;
+  const bodyReason =
+    typeof errObj.body === 'string' ? extractSafePushBodyReason(errObj.body) : null;
+  const messageReason =
+    typeof errObj.message === 'string' ? sanitizePushErrorText(errObj.message) : '';
   const reason =
-    typeof errObj.body === 'string' && errObj.body.trim().length > 0
-      ? errObj.body.trim()
-      : typeof errObj.message === 'string'
-        ? errObj.message
-        : 'Unknown push delivery error';
+    bodyReason ??
+    (messageReason.length > 0
+      ? messageReason
+      : statusCode !== null
+        ? `HTTP ${statusCode}`
+        : 'Unknown push delivery error');
   return { statusCode, apnsId, reason };
 }
 
@@ -499,6 +566,7 @@ async function deliverToSubscriptions(params: {
   subscriptionDocs: QueryDocumentSnapshot[];
   now: () => Date;
   sendPushFn: PushSendFn;
+  resolveHost?: WebhookHostResolver;
   logger: Pick<Console, 'warn' | 'error'>;
 }): Promise<SendPushToUserResult> {
   if (params.subscriptionDocs.length === 0) {
@@ -556,6 +624,38 @@ async function deliverToSubscriptions(params: {
       }
 
       const sub: PushSubscriptionRecord = parsedSub.data;
+      const syntaxRefusal = webhookUrlSyntaxRefusal(sub.endpoint, {
+        allowLoopbackHttp: false,
+      });
+      if (syntaxRefusal !== null) {
+        params.logger.warn(
+          `Refusing invalid push subscription doc "${safeLogId(docSnap.id) ?? 'unknown'}", deleting: ${syntaxRefusal}`,
+        );
+        await docSnap.ref.delete();
+        removed += 1;
+        return;
+      }
+
+      const deliveryRefusal = await webhookDeliveryRefusal(sub.endpoint, {
+        allowLoopbackHttp: false,
+        resolveHost: params.resolveHost,
+      });
+      if (deliveryRefusal !== null) {
+        if (deliveryRefusal.includes('resolved to non-public address')) {
+          params.logger.warn(
+            `Push delivery refused for doc "${safeLogId(docSnap.id) ?? 'unknown'}", deleting: ${deliveryRefusal}`,
+          );
+          await docSnap.ref.delete();
+          removed += 1;
+        } else {
+          params.logger.warn(
+            `Push delivery refused for doc "${safeLogId(docSnap.id) ?? 'unknown'}": ${deliveryRefusal}`,
+          );
+          failed += 1;
+        }
+        return;
+      }
+
       try {
         const authorization = getCachedVapidAuthorizationHeader({
           endpoint: sub.endpoint,
@@ -669,6 +769,7 @@ export async function dispatchEventPush(
         subscriptionDocs: subsSnap.docs,
         now,
         sendPushFn,
+        resolveHost: deps.resolveHost,
         logger,
       });
 
@@ -737,6 +838,7 @@ export async function sendTestPush(
     subscriptionDocs: subsSnap.docs,
     now,
     sendPushFn,
+    resolveHost: deps.resolveHost,
     logger,
   });
 
