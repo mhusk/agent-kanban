@@ -415,8 +415,13 @@ export function KanbanBoardDnd({
     });
   };
 
+  const dndContextValue = useMemo<KanbanDndContextValue>(
+    () => ({ projection, cardsById, draggingIds, draggingColumn }),
+    [cardsById, draggingColumn, draggingIds, projection],
+  );
+
   return (
-    <KanbanDndContext.Provider value={{ projection, cardsById, draggingIds, draggingColumn }}>
+    <KanbanDndContext.Provider value={dndContextValue}>
       <DndContext
         sensors={sensors}
         collisionDetection={collisionDetection}

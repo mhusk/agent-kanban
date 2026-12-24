@@ -11,6 +11,7 @@ import {
 } from '../hooks/useCardSelection.js';
 import {
   useCardCursor,
+  useFocusedCardId,
   useListKeyboardNav,
   useRegisterListCursor,
 } from '../hooks/useListKeyboardNav.js';
@@ -336,7 +337,8 @@ function UpcomingTimeline({
   wakingCardId: string | null;
   onWake: (card: Card) => void;
 }) {
-  const { focusedCardId, hoverCard } = useListKeyboardNav();
+  const { hoverCard } = useListKeyboardNav();
+  const focusedCardId = useFocusedCardId();
   const [pointerKey, setPointerKey] = useState<string | null>(null);
   const groups = groupUpcomingTimeline(
     buildUpcomingTimeline(schedule, new Date(schedule.generatedAt)),

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 export interface CardSelectionSnapshot {
   selectedIds: readonly string[];
@@ -20,6 +20,8 @@ export interface ListSelection {
 export function createCardSelectionSnapshot(): CardSelectionSnapshot {
   return { selectedIds: [], anchorId: null, selectMode: false };
 }
+
+const EMPTY_SELECTION_SNAPSHOT: CardSelectionSnapshot = createCardSelectionSnapshot();
 
 export function cardSelectionContextKey(
   parts: readonly (string | number | boolean | null | undefined)[],
@@ -70,9 +72,13 @@ export function pruneCardSelection(
   state: CardSelectionSnapshot,
   orderedIds: readonly string[],
 ): CardSelectionSnapshot {
+  if (state.selectedIds.length === 0 && state.anchorId === null) {
+    return state;
+  }
   const visible = uniqueCardIds(orderedIds);
   const visibleSet = new Set(visible);
-  const selectedIds = visible.filter((id) => state.selectedIds.includes(id));
+  const selectedSet = new Set(state.selectedIds);
+  const selectedIds = visible.filter((id) => selectedSet.has(id));
   const anchorId =
     state.anchorId !== null && visibleSet.has(state.anchorId) ? state.anchorId : null;
   if (
@@ -138,24 +144,57 @@ export function useCardSelection(orderedIds: readonly string[], contextKey: stri
     setSnapshot(resetCardSelectionForContext());
   }
 
-  const visible = pruneCardSelection(
-    context === contextKey ? snapshot : createCardSelectionSnapshot(),
-    orderedIds,
+  const activeSnapshot = context === contextKey ? snapshot : EMPTY_SELECTION_SNAPSHOT;
+  const visible = useMemo(
+    () => pruneCardSelection(activeSnapshot, orderedIds),
+    [activeSnapshot, orderedIds],
   );
+  const selectedSet = useMemo(() => new Set(visible.selectedIds), [visible.selectedIds]);
+  const orderedIdsRef = useRef(orderedIds);
+  orderedIdsRef.current = orderedIds;
 
-  const commit = (next: CardSelectionSnapshot) => {
-    setSnapshot(next);
-  };
+  const isSelected = useCallback((cardId: string) => selectedSet.has(cardId), [selectedSet]);
+  const handleToggleSelectMode = useCallback(() => {
+    setSnapshot((prev) => toggleSelectMode(pruneCardSelection(prev, orderedIdsRef.current)));
+  }, []);
+  const handleClearSelection = useCallback(() => {
+    setSnapshot((prev) => clearCardSelection(pruneCardSelection(prev, orderedIdsRef.current)));
+  }, []);
+  const handleSelectAllVisible = useCallback(() => {
+    setSnapshot((prev) =>
+      selectAllVisible(pruneCardSelection(prev, orderedIdsRef.current), orderedIdsRef.current),
+    );
+  }, []);
+  const handleToggleCard = useCallback((cardId: string, shiftKey: boolean) => {
+    setSnapshot((prev) =>
+      applyCardSelectionClick(
+        pruneCardSelection(prev, orderedIdsRef.current),
+        orderedIdsRef.current,
+        cardId,
+        shiftKey,
+      ),
+    );
+  }, []);
 
-  return {
-    selectedIds: visible.selectedIds,
-    selectedCount: visible.selectedIds.length,
-    selectMode: visible.selectMode,
-    isSelected: (cardId: string) => visible.selectedIds.includes(cardId),
-    toggleSelectMode: () => commit(toggleSelectMode(visible)),
-    clearSelection: () => commit(clearCardSelection(visible)),
-    selectAllVisible: () => commit(selectAllVisible(visible, orderedIds)),
-    toggleCard: (cardId: string, shiftKey: boolean) =>
-      commit(applyCardSelectionClick(visible, orderedIds, cardId, shiftKey)),
-  };
+  return useMemo<ListSelection>(
+    () => ({
+      selectedIds: visible.selectedIds,
+      selectedCount: visible.selectedIds.length,
+      selectMode: visible.selectMode,
+      isSelected,
+      toggleSelectMode: handleToggleSelectMode,
+      clearSelection: handleClearSelection,
+      selectAllVisible: handleSelectAllVisible,
+      toggleCard: handleToggleCard,
+    }),
+    [
+      handleClearSelection,
+      handleSelectAllVisible,
+      handleToggleCard,
+      handleToggleSelectMode,
+      isSelected,
+      visible.selectMode,
+      visible.selectedIds,
+    ],
+  );
 }
