@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
   type ReactNode,
 } from 'react';
@@ -77,6 +78,7 @@ interface ListCursorContextValue {
   openCardStateRef: MutableRefObject<{ backgroundLocation: Location } | null>;
   kanbanRef: MutableRefObject<MutableRefObject<KanbanNavigation> | null>;
   boardFilterRef: MutableRefObject<MutableRefObject<BoardFilterControls> | null>;
+  lastPointerRef: MutableRefObject<{ x: number; y: number } | null>;
 }
 
 const ListCursorContext = createContext<ListCursorContextValue | null>(null);
@@ -95,8 +97,10 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const focusedIdRef = useRef<string | null>(null);
   const pendingScrollRef = useRef<string | null>(null);
+  const listStackRef = useRef<Array<MutableRefObject<ListRegistration>>>([]);
   const listSourceRef = useRef<MutableRefObject<ListRegistration> | null>(null);
   const detailSourceRef = useRef<MutableRefObject<Card | null> | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const chordRef = useRef<ChordState | null>(null);
   const popoverRef = useRef<PopoverControls>({
     quickAddOpen: false,
@@ -301,11 +305,18 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
     setFocusedCardId(cardId);
   }, []);
   const attachList = useCallback((source: MutableRefObject<ListRegistration>) => {
+    const nextStack = listStackRef.current.filter((entry) => entry !== source);
+    nextStack.push(source);
+    listStackRef.current = nextStack;
     listSourceRef.current = source;
   }, []);
   const detachList = useCallback((source: MutableRefObject<ListRegistration>) => {
-    if (listSourceRef.current === source) {
-      listSourceRef.current = null;
+    const stack = listStackRef.current;
+    const wasTop = stack.length > 0 && stack[stack.length - 1] === source;
+    const nextStack = stack.filter((entry) => entry !== source);
+    listStackRef.current = nextStack;
+    if (wasTop) {
+      listSourceRef.current = nextStack[nextStack.length - 1] ?? null;
       pendingScrollRef.current = null;
       setFocusedCardId(null);
     }
@@ -336,6 +347,7 @@ export function ListCursorProvider({ children }: { children: ReactNode }) {
       openCardStateRef,
       kanbanRef,
       boardFilterRef,
+      lastPointerRef,
     }),
     [attachDetail, attachList, detachDetail, detachList, focusCard, focusedCardId, hoverCard],
   );
@@ -401,17 +413,24 @@ export function useCardCursor(cardId: string): {
   rowProps: {
     'data-card-row': string;
     'data-list-cursor'?: 'true';
-    onMouseEnter: () => void;
+    onMouseMove: (event: ReactMouseEvent<HTMLElement>) => void;
   };
 } {
-  const { focusedCardId, hoverCard } = useListKeyboardNav();
+  const { focusedCardId, hoverCard, lastPointerRef } = useListKeyboardNav();
   const focused = focusedCardId === cardId;
   return {
     focused,
     rowProps: {
       'data-card-row': cardId,
       ...(focused ? { 'data-list-cursor': 'true' as const } : {}),
-      onMouseEnter: () => hoverCard(cardId),
+      onMouseMove: (event) => {
+        const last = lastPointerRef.current;
+        if (last && last.x === event.clientX && last.y === event.clientY) {
+          return;
+        }
+        lastPointerRef.current = { x: event.clientX, y: event.clientY };
+        hoverCard(cardId);
+      },
     },
   };
 }

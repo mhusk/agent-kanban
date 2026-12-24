@@ -140,7 +140,7 @@ export function DescriptionField({
 
   const openLinkEditor = () => {
     const current = editorRef.current;
-    if (!current) {
+    if (!current || current.isDestroyed) {
       return;
     }
     const { from, to } = current.state.selection;
@@ -153,7 +153,7 @@ export function DescriptionField({
 
   const applyLink = (href: string) => {
     const current = editorRef.current;
-    if (!current) {
+    if (!current || current.isDestroyed) {
       return;
     }
     const trimmed = href.trim();
@@ -177,11 +177,15 @@ export function DescriptionField({
   };
 
   useEffect(() => {
-    if (!editor) {
+    if (!editor || editor.isDestroyed) {
       return;
     }
     const show = () => setFocused(true);
     const hide = ({ event }: { event: FocusEvent }) => {
+      if (editor.isDestroyed) {
+        setFocused(false);
+        return;
+      }
       const next = event.relatedTarget;
       const group = editor.view.dom.closest('[data-inline-editor="open"]');
       if (next instanceof Node && group?.contains(next)) {
@@ -191,14 +195,18 @@ export function DescriptionField({
     };
     editor.on('focus', show);
     editor.on('blur', hide);
-    editor.commands.focus('end');
+    if (!editor.isDestroyed) {
+      editor.commands.focus('end');
+    }
     return () => {
-      editor.off('focus', show);
-      editor.off('blur', hide);
+      if (!editor.isDestroyed) {
+        editor.off('focus', show);
+        editor.off('blur', hide);
+      }
     };
   }, [editor]);
 
-  if (!editor) {
+  if (!editor || editor.isDestroyed) {
     return null;
   }
 
@@ -219,7 +227,9 @@ export function DescriptionField({
           onCancel={() => {
             setLinkDraft(null);
             setLinkError(null);
-            editor.commands.focus();
+            if (!editor.isDestroyed) {
+              editor.commands.focus();
+            }
           }}
         />
       ) : null}
