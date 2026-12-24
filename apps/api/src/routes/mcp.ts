@@ -20,7 +20,14 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
 
   const buildProtectedResourceMetadata = (req: Request) => {
     const config = configOverride ?? getConfig();
-    const origin = resolvePublicOrigin(req);
+    if (config.authMode === 'workos' && config.workosAuthkitDomain && !config.publicAppOrigin) {
+      throw new AppError(
+        500,
+        'AUTH_MISCONFIGURED',
+        'PUBLIC_APP_ORIGIN must be configured for WorkOS MCP OAuth',
+      );
+    }
+    const origin = resolvePublicOrigin(req, config);
     const authorizationServer =
       config.authMode === 'workos' && config.workosAuthkitDomain
         ? config.workosAuthkitDomain
@@ -69,7 +76,7 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
     baseAuthMiddleware(req, res, (err?: unknown) => {
       if (err instanceof AppError && err.statusCode === 401) {
         const config = configOverride ?? getConfig();
-        const origin = (config.publicAppOrigin ?? resolvePublicOrigin(req)).replace(/\/+$/, '');
+        const origin = resolvePublicOrigin(req, config);
         res.setHeader(
           'WWW-Authenticate',
           `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
@@ -98,7 +105,7 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
       const server = createMcpServer(auth, {
         headerAgentName: req.header('x-agent-name'),
         householdTimezone: config.householdTimezone,
-        publicOrigin: resolvePublicOrigin(req),
+        publicOrigin: resolvePublicOrigin(req, config),
         requestId: req.requestId,
       });
       const transport = new StreamableHTTPServerTransport({
