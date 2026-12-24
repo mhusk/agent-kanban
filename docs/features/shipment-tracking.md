@@ -2,7 +2,7 @@
 
 A card can store up to 10 packages. Adding a package also creates a Ship24 tracker when the monthly cap allows it. Ship24 pushes updates to `POST /webhooks/ship24`. A daily poll refreshes trackers that have not synced in about 24 hours.
 
-After deploy, set Ship24's Webhook URL to `https://<FIREBASE_PROJECT_ID>.web.app/webhooks/ship24`. `SHIP24_API_KEY` and `SHIP24_WEBHOOK_SECRET` must already exist in Secret Manager. The API key is bound to `api` and `pollShip24`. The webhook secret is bound only to `ship24Webhook`.
+After deploy, set Ship24's Webhook URL to `https://<FIREBASE_PROJECT_ID>.web.app/webhooks/ship24`. `SHIP24_API_KEY` and `SHIP24_WEBHOOK_SECRET` must already exist in Secret Manager. The API key is bound to `api` and `dailyMaintenance`. The webhook secret is bound to `api`, which serves `POST /webhooks/ship24` via the Firebase Hosting rewrite.
 
 ## Fields
 
@@ -43,6 +43,6 @@ Use it when a shipping or tracking email arrives for a purchase that already has
 
 `POST https://api.ship24.com/public/v1/trackers` runs after a package is saved. A known carrier sends `us-post`, `ups`, or `fedex`. A Firestore counter `ship24Usage/{YYYY-MM}` (UTC) stops new trackers after 10 in that month. Over the cap, or when the call fails, the package stays on the card with `trackingState` `untracked` or `error`. Removing a package does not delete the Ship24 tracker.
 
-The webhook checks `Authorization: Bearer <SHIP24_WEBHOOK_SECRET>` and answers `401` otherwise. Empty or test bodies answer `200`. Updates are matched through `shipmentIndex` by tracker id or tracking number. A later ETA, an exception, or a failed attempt adds one comment per event. The same event does not comment twice. Stored priority is not changed. `pollShip24` runs once a day (`15 9 * * *` UTC) and refreshes at most 10 active, undelivered trackers whose `lastSyncedAt` is older than 24 hours.
+The webhook checks `Authorization: Bearer <SHIP24_WEBHOOK_SECRET>` and answers `401` otherwise. Empty or test bodies answer `200`. Updates are matched through `shipmentIndex` by tracker id or tracking number. A later ETA, an exception, or a failed attempt adds one comment per event. The same event does not comment twice. Stored priority is not changed. The daily poll runs inside `dailyMaintenance` once a day (`0 8 * * *` UTC) and refreshes at most 10 active, undelivered trackers whose `lastSyncedAt` is older than 24 hours.
 
 Firestore rules stay deny-all for client SDK access. The lookup and counter are single-document reads, so no composite index is required.

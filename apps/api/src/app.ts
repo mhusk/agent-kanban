@@ -15,13 +15,16 @@ import {
   handleEmulatorStoragePut,
   isStorageEmulatorTransferEnabled,
 } from './handlers/attachments.js';
+import { handleShip24Webhook, type Ship24WebhookDeps } from './handlers/ship24Webhook.js';
 import { isExpectedClientError, logCaughtError } from './lib/errorLog.js';
 import { AppError, parseWithSchema, type ErrorResponseBody } from './lib/errors.js';
+import { getDb } from './lib/firebase.js';
 import {
   createRequestLogMiddleware,
   readMcpRequest,
   resolveRequestRoute,
 } from './lib/requestLog.js';
+import { readBoundSecret, ship24WebhookSecret } from './lib/ship24Secrets.js';
 import { createAgentConnectionsRouter } from './routes/agentConnections.js';
 import { createAnalyticsRouter } from './routes/analytics.js';
 import { createCardsRouter } from './routes/cards.js';
@@ -33,6 +36,7 @@ import { createPushRouter } from './routes/push.js';
 import { createSubscriptionsRouter } from './routes/subscriptions.js';
 import { createTagsRouter } from './routes/tags.js';
 import { createUsersRouter } from './routes/users.js';
+import { applyShip24Snapshot } from './services/ship24Sync.js';
 
 export { AppError, parseWithSchema };
 export type { ErrorResponseBody };
@@ -196,7 +200,11 @@ export const errorHandler: ErrorRequestHandler = (
   res.status(500).json(body);
 };
 
-export function createApp(configOverride?: AppConfig): Application {
+export interface CreateAppOptions {
+  ship24Webhook?: Ship24WebhookDeps;
+}
+
+export function createApp(configOverride?: AppConfig, options: CreateAppOptions = {}): Application {
   const config = configOverride ?? getConfig();
   assertEmulatorAuthAllowed(config);
 
@@ -221,6 +229,23 @@ export function createApp(configOverride?: AppConfig): Application {
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+
+  app.post('/webhooks/ship24', (req: Request, res: Response, next: NextFunction) => {
+    const webhookDeps: Ship24WebhookDeps = options.ship24Webhook ?? {
+      readSecret: () => readBoundSecret(ship24WebhookSecret),
+      apply: async (snapshot) => {
+        await applyShip24Snapshot(getDb(), snapshot);
+      },
+    };
+    void handleShip24Webhook(
+      {
+        header: (name) => req.get(name),
+        body: req.body,
+      },
+      res,
+      webhookDeps,
+    ).catch(next);
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({

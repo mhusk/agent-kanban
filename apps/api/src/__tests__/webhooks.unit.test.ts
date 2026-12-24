@@ -258,10 +258,10 @@ describe('Webhook filter matcher & HMAC signing', () => {
 });
 
 describe('webhook retry sweep', () => {
-  it('runs every 5 minutes and leaves the 1-minute first backoff in place', () => {
+  it('runs every 15 minutes inside scanDueCards and removes separate scheduled/webhook functions', () => {
     expect(RETRY_BACKOFF_MINUTES).toEqual([1, 5, 15, 60]);
-    expect(WEBHOOK_RETRY_SWEEP_MINUTES).toBe(5);
-    expect(WEBHOOK_RETRY_SCHEDULE).toBe('every 5 minutes');
+    expect(WEBHOOK_RETRY_SWEEP_MINUTES).toBe(15);
+    expect(WEBHOOK_RETRY_SCHEDULE).toBe('every 15 minutes');
 
     const failedAt = new Date('2026-06-01T12:00:00.000Z');
     expect(computeNextRetryIso(1, failedAt)).toBe('2026-06-01T12:01:00.000Z');
@@ -269,6 +269,11 @@ describe('webhook retry sweep', () => {
     const indexPath = fileURLToPath(new URL('../index.ts', import.meta.url));
     const indexSource = readFileSync(indexPath, 'utf8');
     expect(indexSource).toContain('schedule: WEBHOOK_RETRY_SCHEDULE');
+    expect(indexSource).toContain("cpu: 'gcf_gen1'");
+    expect(indexSource).not.toContain('export const retryWebhooks');
+    expect(indexSource).not.toContain('export const pollShip24');
+    expect(indexSource).not.toContain('export const ship24Webhook');
     expect(indexSource).not.toContain('every 1 minutes');
+    expect(indexSource).not.toContain('every 5 minutes');
   });
 });

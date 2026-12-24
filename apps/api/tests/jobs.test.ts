@@ -140,8 +140,21 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
     expect(doneRes.status).toBe(201);
     const doneCardId = doneRes.data.card.id;
 
-    // Run 1 -> emits due_soon for Card 1 & 3, overdue for Card 2, zero for Card 4
+    // Card 5: far-future dated card -> skipped by the lookahead query bound
+    const farFutureRes = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Far future dated card',
+        due: '2026-07-30',
+        dueHasTime: false,
+      },
+    });
+    expect(farFutureRes.status).toBe(201);
+
+    // Run 1 -> emits due_soon for Card 1 & 3, overdue for Card 2, zero for Card 4, skips Card 5
     const pass1 = await runDueScanner(scanNow, 'America/New_York', { db });
+    expect(pass1.scanned).toBe(3);
     expect(pass1.dueSoonEmitted).toBe(2);
     expect(pass1.overdueEmitted).toBe(1);
 
@@ -394,6 +407,26 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
       updatedAt: thirtyOneDaysAgo,
     });
 
+    const oneDayAhead = new Date(maintenanceNow.getTime() + 86_400_000).toISOString();
+    await db.collection('idempotencyKeys').doc('idem-expired-1').set({
+      scope: 'POST /api/cards',
+      ownerUserId: 'user-alex',
+      key: 'expired-key',
+      status: 201,
+      body: {},
+      createdAt: thirtyOneDaysAgo,
+      expiresAt: oneDayAgo,
+    });
+    await db.collection('idempotencyKeys').doc('idem-fresh-1').set({
+      scope: 'POST /api/cards',
+      ownerUserId: 'user-alex',
+      key: 'fresh-key',
+      status: 201,
+      body: {},
+      createdAt: maintenanceNow.toISOString(),
+      expiresAt: oneDayAhead,
+    });
+
     const exportedPrefixes: string[] = [];
     const summary = await runDailyMaintenance(maintenanceNow, {
       db,
@@ -407,6 +440,7 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
     expect(summary.archivedCount).toBe(1);
     expect(summary.prunedEventsCount).toBeGreaterThanOrEqual(1);
     expect(summary.prunedDeliveriesCount).toBe(1);
+    expect(summary.prunedIdempotencyKeysCount).toBe(1);
     expect(summary.backupOutputUri).toBe('gs://example-agent-kanban-backups/firestore/2026-08-20');
     expect(exportedPrefixes).toEqual(['gs://example-agent-kanban-backups/firestore/2026-08-20']);
 
@@ -438,6 +472,8 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
     expect((await db.collection('webhookDeliveries').doc('del-old-pending').get()).exists).toBe(
       true,
     );
+    expect((await db.collection('idempotencyKeys').doc('idem-expired-1').get()).exists).toBe(false);
+    expect((await db.collection('idempotencyKeys').doc('idem-fresh-1').get()).exists).toBe(true);
 
     // Running without backupBucket skips backup cleanly
     const noBackupSummary = await runDailyMaintenance(maintenanceNow, {

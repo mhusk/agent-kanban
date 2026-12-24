@@ -42,12 +42,12 @@ This guide captures the manual provisioning steps and real-world gotchas for dep
    - `Cloud Build Editor` (`roles/cloudbuild.builds.editor`)
    - `Service Usage Consumer` (`roles/serviceusage.serviceUsageConsumer`)
    - `Secret Manager Admin` (`roles/secretmanager.admin`) *(allows CI `firebase deploy` to grant functions access to `WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, and `SHIP24_WEBHOOK_SECRET`)*
-   - `Cloud Scheduler Admin` (`roles/cloudscheduler.admin`) *(required to create/update scheduled v2 functions: `retryWebhooks`, `scanDueCards`, `dailyMaintenance`, `pollShip24`)*
+   - `Cloud Scheduler Admin` (`roles/cloudscheduler.admin`) *(required to create/update scheduled v2 functions: `scanDueCards` and `dailyMaintenance`)*
    - `Security Reviewer` (`roles/iam.securityReviewer`) *(recommended — allows CI `firebase deploy` to verify project IAM bindings without granting IAM write access)*
 6. Generate a JSON key, store it **outside** the repository while configuring GitHub Secrets and bootstrapping users, and delete the local file once finished.
 7. Grant the Cloud Functions v2 runtime identity (your project's default Compute Engine service account) these roles in IAM:
    - `Service Account Token Creator` (`roles/iam.serviceAccountTokenCreator`) — required for `getSignedUrl()` to sign GCS upload/download URLs on attachment endpoints.
-   - `Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`) on `WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, and `SHIP24_WEBHOOK_SECRET`. `ship24Webhook` is a public HTTPS function; Ship24 authenticates with the webhook secret.
+   - `Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`) on `WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, and `SHIP24_WEBHOOK_SECRET`. `POST /webhooks/ship24` is served by `api` (via the Firebase Hosting rewrite); Ship24 authenticates with the webhook secret.
    - `Eventarc Event Receiver` (`roles/eventarc.eventReceiver`) — required for the Firestore trigger `onEventCreated`.
    - `Cloud Run Invoker` (`roles/run.invoker`) — required for Eventarc and Cloud Scheduler to invoke 2nd Gen functions.
 8. Verify Google-managed service agents (check **Include Google-provided role grants** at the top of **IAM & Admin → IAM**, or click **Grant access**):
@@ -72,6 +72,17 @@ This guide captures the manual provisioning steps and real-world gotchas for dep
    rm /tmp/cors.json
    ```
    *(Check your exact Storage bucket URI in Firebase Console → Storage — older projects use `<FIREBASE_PROJECT_ID>.appspot.com` while newer projects use `<FIREBASE_PROJECT_ID>.firebasestorage.app`. Do **not** apply CORS to internal Cloud Functions source/upload buckets such as `gs://gcf-v2-uploads-...`, or browser uploads from the PWA will still fail CORS.)*
+
+### Cost & Cleanup Hygiene
+
+- **Artifact Registry (`gcf-artifacts`):** Set an active (non-Dry Run) 1-day cleanup policy so old Cloud Functions container images do not accumulate past the 0.5 GB free tier:
+  ```bash
+  firebase functions:artifacts:setpolicy --project <FIREBASE_PROJECT_ID> --location us-central1 --days 1 --force
+  ```
+  In Google Cloud Console → **Artifact Registry → Repositories → `gcf-artifacts` → Edit**, verify the cleanup policy is set to **Delete artifacts** (not **Dry run**) and that **Vulnerability scanning** is **Disabled**.
+- **Secret Manager:** Free tier covers **6 active secret versions** per billing account. After rotating or replacing any secret value (`WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, `SHIP24_WEBHOOK_SECRET`), disable or destroy superseded versions.
+- **Backup bucket lifecycle (`BACKUP_BUCKET`):** If `BACKUP_BUCKET` is configured, add a 14–30 day object deletion lifecycle policy on the GCS bucket so daily Firestore exports do not grow indefinitely.
+- **Cloud Scheduler:** Keeping scheduled work in two functions (`scanDueCards` and `dailyMaintenance`) stays within Cloud Scheduler's 3 free jobs per billing account.
 
 ### Cloud Functions v2 First-Deploy Gotchas
 
@@ -251,12 +262,13 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 | `subscriptions` | `ownerUserId` ASC, `active` ASC |
 | `webhookDeliveries` | `status` ASC, `nextAttemptAt` ASC |
 
-`retryWebhooks` runs every 5 minutes. It queries `webhookDeliveries` where `status == pending` and
-`nextAttemptAt <= now`, which is the composite above. The slower sweep does not add a Firestore index, a
-secret, or an IAM role. Backoff stays 1, 5, 15, and 60 minutes (max 5 attempts). A due delivery waits for
-the next sweep, at most 5 minutes after `nextAttemptAt`, so the first retry can run up to about 6 minutes
-after the failed attempt. Cloud Scheduler picks up the new cadence on the next Functions deploy
-(`cloudscheduler.jobs.update`; the Scheduler Admin role is already listed above).
+`scanDueCards` runs every 15 minutes and sweeps webhook retries alongside due-card checks. It queries
+`webhookDeliveries` where `status == pending` and `nextAttemptAt <= now`, which is the composite above.
+Consolidating the sweep does not add a Firestore index, a secret, or an IAM role. Backoff stays 1, 5, 15,
+and 60 minutes (max 5 attempts). A due delivery waits for the next sweep, at most 15 minutes after
+`nextAttemptAt`, so the first retry can run up to about 16 minutes after the failed attempt. Cloud Scheduler
+picks up the consolidated schedule on the next Functions deploy (`cloudscheduler.jobs.update`; the Scheduler
+Admin role is already listed above).
 
 v1.1 uses the `deferUntil` index. `scanDueCards` queries non-archived cards whose `deferUntil` has elapsed, clears it, and emits `card.unsnoozed`. Until that index shows **Enabled** in Firebase Console → Firestore → Indexes, the query fails with `FAILED_PRECONDITION`.
 

@@ -283,9 +283,21 @@ async function emitCheckBackDueOnce(params: {
   });
 }
 
+export const DUE_SCAN_LOOKAHEAD_DAYS = 4;
+
+/**
+ * Computes an inclusive ISO upper bound for the `due` scan query.
+ * Four days safely covers the 2-day due-soon window across all IANA timezones
+ * (UTC-12 to UTC+14), DST transitions, date-only `YYYY-MM-DD`, legacy midnight UTC,
+ * and explicit-offset timestamps while skipping far-future dated cards.
+ */
+export function computeDueScanUpperBoundIso(now: Date): string {
+  return new Date(now.getTime() + DUE_SCAN_LOOKAHEAD_DAYS * 86_400_000).toISOString();
+}
+
 /**
  * Wakes elapsed snoozes, releases elapsed blocked follow-ups, then scans open
- * non-archived cards with a `due` value.
+ * non-archived cards with a `due` value within the lookahead window.
  * Emits `card.due_soon` (within 2 days) and `card.overdue` (past due) at most once
  * per due cycle. Deferred cards skip `card.due_soon` until they wake, and still
  * emit `card.overdue` when actually overdue.
@@ -339,10 +351,12 @@ export async function runDueScanner(
     }
   }
 
+  const dueUpperBoundIso = computeDueScanUpperBoundIso(now);
   const snap = await db
     .collection('cards')
     .where('archived', '==', false)
     .where('due', '>', '')
+    .where('due', '<=', dueUpperBoundIso)
     .get();
 
   let scanned = 0;

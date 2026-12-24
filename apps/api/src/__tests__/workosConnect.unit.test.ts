@@ -710,6 +710,57 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       reenableAgentConnectionHandler(ALEX_AUTH, 'conn-oauth-1', { db: fake.db }),
     ).rejects.toMatchObject({ statusCode: 409, code: 'HANDLE_IN_USE' });
   });
+
+  it('skips Firestore transactions on steady-state throttled and revoked OAuth checks', async () => {
+    const fake = createFakeFirestore({
+      users: { [ALEX_USER.id]: { ...ALEX_USER } },
+    });
+    const txSpy = vi.spyOn(fake.db, 'runTransaction');
+    let nowMs = Date.parse('2026-12-23T10:00:00.000Z');
+    const now = () => new Date(nowMs);
+    const clientId = 'client_fast_path_01';
+
+    await resolveOrCreateOAuthConnection({
+      db: fake.db,
+      user: ALEX_USER,
+      clientId,
+      sessionId: 'sid_active',
+      config: { workosApiKey: null },
+      now,
+    });
+    expect(txSpy).toHaveBeenCalledTimes(1);
+
+    txSpy.mockClear();
+    nowMs += 60_000;
+    const steady = await resolveOrCreateOAuthConnection({
+      db: fake.db,
+      user: ALEX_USER,
+      clientId,
+      sessionId: 'sid_active',
+      config: { workosApiKey: null },
+      now,
+    });
+    expect(steady.lastUsedAt).toBe('2026-12-23T10:00:00.000Z');
+    expect(txSpy).not.toHaveBeenCalled();
+
+    await revokeAgentConnectionHandler(ALEX_AUTH, steady.id, {
+      db: fake.db,
+      config: { workosApiKey: null },
+    });
+    txSpy.mockClear();
+
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_active',
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+    expect(txSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe('MCP discovery routes', () => {
