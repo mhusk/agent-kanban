@@ -3,7 +3,7 @@
  */
 import { Editor } from '@tiptap/react';
 import { describe, expect, it } from 'vitest';
-import { descriptionEditorExtensions } from '../components/DescriptionEditor.js';
+import { descriptionEditorExtensions } from '../components/DescriptionField.js';
 
 function typeText(editor: Editor, text: string) {
   for (const char of text) {

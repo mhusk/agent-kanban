@@ -4,7 +4,7 @@ import {
   computeRecurrenceDeferUntil,
   projectNextOccurrences,
   resolveDefaultLeadDays,
-} from '../index.js';
+} from '../server.js';
 
 describe('computeNextDueDate recurrence engine', () => {
   const NY = 'America/New_York';

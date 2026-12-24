@@ -1,13 +1,8 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  computeRecurrenceDeferUntil,
-  type Activity,
-  type AgentConnection,
-  type Card,
-  type Event,
-} from '@agent-kanban/shared';
+import { type Activity, type AgentConnection, type Card, type Event } from '@agent-kanban/shared';
+import { computeRecurrenceDeferUntil } from '@agent-kanban/shared/server';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';

@@ -1,12 +1,6 @@
 import { z } from 'zod';
-import {
-  isCardDeferred,
-  projectNextOccurrences,
-  resolveDefaultLeadDays,
-  type Card,
-  type PublicCard,
-  type Recurrence,
-} from '@agent-kanban/shared';
+import { isCardDeferred, type Card, type PublicCard, type Recurrence } from '@agent-kanban/shared';
+import { projectNextOccurrences, resolveDefaultLeadDays } from '@agent-kanban/shared/server';
 import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';

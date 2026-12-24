@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { APP_NAME, type Card, type User } from '@agent-kanban/shared';
 import {
@@ -17,15 +17,6 @@ import { useAppAuth } from '../lib/auth.js';
 import { useDesktopBoardMode, type DesktopViewPreference } from '../hooks/useDesktopBoardMode.js';
 import { readBackgroundLocation } from '../lib/boardNavigation.js';
 import { moveKanbanFocus, type KanbanNavigation } from '../lib/kanbanBoard.js';
-import { ActivePage } from '../pages/ActivePage.js';
-import { CardDetailPage } from '../pages/CardDetailPage.js';
-import { DonePage } from '../pages/DonePage.js';
-import { KanbanBoardPage } from '../pages/KanbanBoardPage.js';
-import { AnalyticsPage } from '../pages/AnalyticsPage.js';
-import { SchedulePage } from '../pages/SchedulePage.js';
-import { SettingsPage } from '../pages/SettingsPage.js';
-import { TodoPage } from '../pages/TodoPage.js';
-import { CardDetailDrawer } from './CardDetailDrawer.js';
 import { Select } from './Select.js';
 import {
   useGlobalShortcuts,
@@ -37,15 +28,70 @@ import { ListCursorProvider, useListKeyboardNav } from '../hooks/useListKeyboard
 import { analyticsEntryMode } from '../lib/analyticsUi.js';
 import { resolveActionCards, type QuickEditKind } from '../lib/shortcuts.js';
 import { OfflineBanner } from './OfflineBanner.js';
-import { CommandPalette, type BoardPaletteAction } from './CommandPalette.js';
-import { QuickActionPopover } from './QuickActionPopover.js';
-import { QuickAddModal } from './QuickAddModal.js';
+import type { BoardPaletteAction } from './CommandPalette.js';
 import { ShortcutChromeProvider } from './ShortcutChrome.js';
-import { AnalyticsDialog } from './AnalyticsDialog.js';
-import { ScheduleDialog } from './ScheduleDialog.js';
-import { SettingsDialog } from './SettingsDialog.js';
-import { ShortcutsHelpModal } from './ShortcutsHelpModal.js';
 import { ToastProvider } from './ToastProvider.js';
+
+const ActivePage = lazy(() =>
+  import('../pages/ActivePage.js').then((module) => ({ default: module.ActivePage })),
+);
+const CardDetailPage = lazy(() =>
+  import('../pages/CardDetailPage.js').then((module) => ({ default: module.CardDetailPage })),
+);
+const DonePage = lazy(() =>
+  import('../pages/DonePage.js').then((module) => ({ default: module.DonePage })),
+);
+const KanbanBoardPage = lazy(() =>
+  import('../pages/KanbanBoardPage.js').then((module) => ({ default: module.KanbanBoardPage })),
+);
+const AnalyticsPage = lazy(() =>
+  import('../pages/AnalyticsPage.js').then((module) => ({ default: module.AnalyticsPage })),
+);
+const SchedulePage = lazy(() =>
+  import('../pages/SchedulePage.js').then((module) => ({ default: module.SchedulePage })),
+);
+const SettingsPage = lazy(() =>
+  import('../pages/SettingsPage.js').then((module) => ({ default: module.SettingsPage })),
+);
+const TodoPage = lazy(() =>
+  import('../pages/TodoPage.js').then((module) => ({ default: module.TodoPage })),
+);
+const CardDetailDrawer = lazy(() =>
+  import('./CardDetailDrawer.js').then((module) => ({ default: module.CardDetailDrawer })),
+);
+const CommandPalette = lazy(() =>
+  import('./CommandPalette.js').then((module) => ({ default: module.CommandPalette })),
+);
+const QuickActionPopover = lazy(() =>
+  import('./QuickActionPopover.js').then((module) => ({ default: module.QuickActionPopover })),
+);
+const QuickAddModal = lazy(() =>
+  import('./QuickAddModal.js').then((module) => ({ default: module.QuickAddModal })),
+);
+const AnalyticsDialog = lazy(() =>
+  import('./AnalyticsDialog.js').then((module) => ({ default: module.AnalyticsDialog })),
+);
+const ScheduleDialog = lazy(() =>
+  import('./ScheduleDialog.js').then((module) => ({ default: module.ScheduleDialog })),
+);
+const SettingsDialog = lazy(() =>
+  import('./SettingsDialog.js').then((module) => ({ default: module.SettingsDialog })),
+);
+const ShortcutsHelpModal = lazy(() =>
+  import('./ShortcutsHelpModal.js').then((module) => ({ default: module.ShortcutsHelpModal })),
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      className="flex flex-1 items-center justify-center py-12"
+      role="status"
+      aria-label="Loading"
+    >
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-slate-300 border-t-sky-600" />
+    </div>
+  );
+}
 
 interface TabConfig {
   to: string;
@@ -434,36 +480,40 @@ function AppShellLayout({ user }: AppShellProps) {
               : 'mx-auto w-full max-w-xl flex-1 px-4 pt-6 pb-[calc(6rem+var(--safe-area-bottom))]'
           }
         >
-          <Routes location={routeLocation}>
-            <Route
-              path="/"
-              element={
-                view === 'board' ? <KanbanBoardPage user={user} /> : <TodoPage user={user} />
-              }
-            />
-            <Route path="/active" element={<ActivePage user={user} />} />
-            <Route
-              path="/schedule"
-              element={view === 'board' ? <KanbanBoardPage user={user} /> : <SchedulePage />}
-            />
-            <Route
-              path="/analytics"
-              element={view === 'board' ? <KanbanBoardPage user={user} /> : <AnalyticsPage />}
-            />
-            <Route path="/done" element={<DonePage user={user} />} />
-            <Route
-              path="/settings"
-              element={
-                view === 'board' ? <KanbanBoardPage user={user} /> : <SettingsPage user={user} />
-              }
-            />
-            <Route path="/cards/:id" element={<CardDetailPage user={user} />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-          {drawerOpen ? (
-            <Routes>
-              <Route path="/cards/:id" element={<CardDetailDrawer user={user} />} />
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Routes location={routeLocation}>
+              <Route
+                path="/"
+                element={
+                  view === 'board' ? <KanbanBoardPage user={user} /> : <TodoPage user={user} />
+                }
+              />
+              <Route path="/active" element={<ActivePage user={user} />} />
+              <Route
+                path="/schedule"
+                element={view === 'board' ? <KanbanBoardPage user={user} /> : <SchedulePage />}
+              />
+              <Route
+                path="/analytics"
+                element={view === 'board' ? <KanbanBoardPage user={user} /> : <AnalyticsPage />}
+              />
+              <Route path="/done" element={<DonePage user={user} />} />
+              <Route
+                path="/settings"
+                element={
+                  view === 'board' ? <KanbanBoardPage user={user} /> : <SettingsPage user={user} />
+                }
+              />
+              <Route path="/cards/:id" element={<CardDetailPage user={user} />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+          </Suspense>
+          {drawerOpen ? (
+            <Suspense fallback={null}>
+              <Routes>
+                <Route path="/cards/:id" element={<CardDetailDrawer user={user} />} />
+              </Routes>
+            </Suspense>
           ) : null}
 
           {boardViewActive ? null : (
@@ -484,58 +534,86 @@ function AppShellLayout({ user }: AppShellProps) {
           </button>
         ) : null}
 
-        <QuickAddModal
-          open={quickAddOpen}
-          onClose={() => setQuickAddOpen(false)}
-          currentUser={user}
-          users={usersQuery.data ?? [user]}
-        />
-        <ShortcutsHelpModal open={cheatsheetOpen} onClose={() => setCheatsheetOpen(false)} />
-        <ScheduleDialog open={scheduleOpen} onClose={closeSchedule} />
-        <AnalyticsDialog open={analyticsOpen} onClose={closeAnalytics} />
-        <SettingsDialog
-          open={settingsOpen}
-          onClose={closeSettings}
-          user={user}
-          onEscapeRef={settingsEscapeRef}
-        />
-        <CommandPalette
-          open={paletteOpen}
-          onClose={() => setPaletteOpen(false)}
-          onNavigate={openAppPath}
-          onQuickAdd={() => setQuickAddOpen(true)}
-          onQuickEdit={(kind) => {
-            const list = cursor.listSourceRef.current?.current ?? null;
-            const cards = resolveActionCards({
-              listCards: list?.cards ?? null,
-              selectedIds: list?.selectedIds ?? [],
-              focusedCardId: cursor.focusedIdRef.current,
-              detailCard: cursor.detailSourceRef.current?.current ?? null,
-            });
-            if (cards.length === 0) {
-              return;
-            }
-            openQuickEdit(kind, cards);
-          }}
-          onInstant={(action) => instantActionRef.current(action)}
-          onBoard={(action) => {
-            runBoardPaletteAction(action, {
-              isDesktop,
-              toggleView,
-              focusCard: cursor.focusCard,
-              focusedCardId: cursor.focusedIdRef.current,
-              kanban: cursor.kanbanRef.current?.current ?? null,
-              boardFilters: cursor.boardFilterRef.current?.current ?? null,
-            });
-          }}
-        />
-        <QuickActionPopover
-          kind={quickEdit}
-          cards={editCards}
-          users={usersQuery.data ?? [user]}
-          onClose={closeQuickEdit}
-          onCards={setEditCards}
-        />
+        {quickAddOpen ? (
+          <Suspense fallback={null}>
+            <QuickAddModal
+              open={quickAddOpen}
+              onClose={() => setQuickAddOpen(false)}
+              currentUser={user}
+              users={usersQuery.data ?? [user]}
+            />
+          </Suspense>
+        ) : null}
+        {cheatsheetOpen ? (
+          <Suspense fallback={null}>
+            <ShortcutsHelpModal open={cheatsheetOpen} onClose={() => setCheatsheetOpen(false)} />
+          </Suspense>
+        ) : null}
+        {scheduleOpen ? (
+          <Suspense fallback={null}>
+            <ScheduleDialog open={scheduleOpen} onClose={closeSchedule} />
+          </Suspense>
+        ) : null}
+        {analyticsOpen ? (
+          <Suspense fallback={null}>
+            <AnalyticsDialog open={analyticsOpen} onClose={closeAnalytics} />
+          </Suspense>
+        ) : null}
+        {settingsOpen ? (
+          <Suspense fallback={null}>
+            <SettingsDialog
+              open={settingsOpen}
+              onClose={closeSettings}
+              user={user}
+              onEscapeRef={settingsEscapeRef}
+            />
+          </Suspense>
+        ) : null}
+        {paletteOpen ? (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={paletteOpen}
+              onClose={() => setPaletteOpen(false)}
+              onNavigate={openAppPath}
+              onQuickAdd={() => setQuickAddOpen(true)}
+              onQuickEdit={(kind) => {
+                const list = cursor.listSourceRef.current?.current ?? null;
+                const cards = resolveActionCards({
+                  listCards: list?.cards ?? null,
+                  selectedIds: list?.selectedIds ?? [],
+                  focusedCardId: cursor.focusedIdRef.current,
+                  detailCard: cursor.detailSourceRef.current?.current ?? null,
+                });
+                if (cards.length === 0) {
+                  return;
+                }
+                openQuickEdit(kind, cards);
+              }}
+              onInstant={(action) => instantActionRef.current(action)}
+              onBoard={(action) => {
+                runBoardPaletteAction(action, {
+                  isDesktop,
+                  toggleView,
+                  focusCard: cursor.focusCard,
+                  focusedCardId: cursor.focusedIdRef.current,
+                  kanban: cursor.kanbanRef.current?.current ?? null,
+                  boardFilters: cursor.boardFilterRef.current?.current ?? null,
+                });
+              }}
+            />
+          </Suspense>
+        ) : null}
+        {quickEdit !== null ? (
+          <Suspense fallback={null}>
+            <QuickActionPopover
+              kind={quickEdit}
+              cards={editCards}
+              users={usersQuery.data ?? [user]}
+              onClose={closeQuickEdit}
+              onCards={setEditCards}
+            />
+          </Suspense>
+        ) : null}
 
         {view === 'list' ? (
           <nav

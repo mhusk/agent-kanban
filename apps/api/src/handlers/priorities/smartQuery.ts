@@ -3,11 +3,11 @@ import {
   isCardDeferred,
   isDueSoon,
   isOverdue,
-  projectNextOccurrences,
   resolveEffectiveDueInstant,
   type PublicCard,
   type SmartQueryType,
 } from '@agent-kanban/shared';
+import { projectNextOccurrences } from '@agent-kanban/shared/server';
 import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';

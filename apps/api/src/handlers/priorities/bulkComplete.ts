@@ -1,12 +1,14 @@
 import {
   BulkCompleteCardsSchema,
   CardSchema,
-  applyRecurringChecklistReset,
-  computeRecurrenceDeferUntil,
   type Card,
   type Checklist,
   type PublicCard,
 } from '@agent-kanban/shared';
+import {
+  applyRecurringChecklistReset,
+  computeRecurrenceDeferUntil,
+} from '@agent-kanban/shared/server';
 import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';

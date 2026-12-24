@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { SortableContext, type SortingStrategy } from '@dnd-kit/sortable';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,9 +29,12 @@ import {
   SortableCardRow,
   idsToCards,
 } from '../components/KanbanColumn.js';
-import { QuickAddModal } from '../components/QuickAddModal.js';
 import { useOpenQuickEdit } from '../components/ShortcutChrome.js';
 import { useToast } from '../components/ToastProvider.js';
+
+const QuickAddModal = lazy(() =>
+  import('../components/QuickAddModal.js').then((module) => ({ default: module.QuickAddModal })),
+);
 import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { useKanbanKeyboardNav } from '../hooks/useKanbanKeyboardNav.js';
@@ -913,16 +916,18 @@ export function KanbanBoardPage({ user }: { user: User }) {
       />
 
       {moreOptions ? (
-        <QuickAddModal
-          open
-          onClose={() => setMoreOptions(null)}
-          currentUser={user}
-          users={users}
-          initialTitle={moreOptions.title}
-          initialStatus={moreOptions.status}
-          initialTags={moreOptions.tags}
-          initialAssignedUserIds={moreOptions.assignedUserIds}
-        />
+        <Suspense fallback={null}>
+          <QuickAddModal
+            open
+            onClose={() => setMoreOptions(null)}
+            currentUser={user}
+            users={users}
+            initialTitle={moreOptions.title}
+            initialStatus={moreOptions.status}
+            initialTags={moreOptions.tags}
+            initialAssignedUserIds={moreOptions.assignedUserIds}
+          />
+        </Suspense>
       ) : null}
       <BoardFilterPopover
         open={filterOpen}

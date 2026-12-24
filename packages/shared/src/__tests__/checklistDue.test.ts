@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Checklist, ChecklistItem } from '../schemas/card.js';
+import { applyChecklistDueRollup, earliestOpenChecklistDue } from '../utils/checklistDue.js';
 import {
-  applyChecklistDueRollup,
   applyRecurringChecklistReset,
-  earliestOpenChecklistDue,
   shiftChecklistItemDates,
-} from '../utils/checklistDue.js';
+} from '../utils/recurringChecklist.js';
 
 function item(id: string, due: string | null, checked = false, declined = false): ChecklistItem {
   return { id, text: id, checked, declined, due };
