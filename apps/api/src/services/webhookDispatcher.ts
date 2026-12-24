@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import type { Firestore } from 'firebase-admin/firestore';
+import { Agent } from 'undici';
 import {
   EventSchema,
   normalizeTag,
@@ -11,7 +13,11 @@ import { getConfig, type AppConfig } from '../config.js';
 import { toPublicSubscription } from '../handlers/subscriptions.js';
 import { decryptSecret } from '../lib/crypto.js';
 import { getDb } from '../lib/firebase.js';
-import { webhookDeliveryRefusal, type WebhookHostResolver } from '../lib/webhookDestination.js';
+import {
+  normalizeWebhookHostname,
+  resolveVerifiedWebhookDestination,
+  type WebhookHostResolver,
+} from '../lib/webhookDestination.js';
 
 export const WEBHOOK_TIMEOUT_MS = 5000;
 export const MAX_DELIVERY_ATTEMPTS = 5;
@@ -229,6 +235,57 @@ export function computeNextRetryIso(attemptCount: number, now: Date): string | n
   return new Date(now.getTime() + backoffMinutes * 60_000).toISOString();
 }
 
+export function createPinnedWebhookDispatcher(
+  expectedHost: string,
+  addresses: readonly string[],
+): Agent {
+  const entries = addresses
+    .map((address) => ({ address, family: isIP(address) }))
+    .filter(
+      (entry): entry is { address: string; family: 4 | 6 } =>
+        entry.family === 4 || entry.family === 6,
+    );
+
+  return new Agent({
+    connect: {
+      lookup(hostname, options, callback) {
+        const normalized = normalizeWebhookHostname(hostname);
+        if (normalized !== expectedHost) {
+          const err = Object.assign(
+            new Error(`Unexpected hostname "${hostname}" during pinned webhook delivery`),
+            { code: 'ENOTFOUND' },
+          );
+          callback(err, '', 4);
+          return;
+        }
+
+        const requestedFamily =
+          typeof options === 'object' && options !== null ? options.family : undefined;
+        const filtered =
+          requestedFamily === 4 || requestedFamily === 6
+            ? entries.filter((entry) => entry.family === requestedFamily)
+            : entries;
+
+        if (filtered.length === 0) {
+          const err = Object.assign(new Error(`No pinned IP address available for "${hostname}"`), {
+            code: 'ENOTFOUND',
+          });
+          callback(err, '', 4);
+          return;
+        }
+
+        if (typeof options === 'object' && options !== null && options.all === true) {
+          callback(null, filtered);
+          return;
+        }
+
+        const first = filtered[0]!;
+        callback(null, first.address, first.family);
+      },
+    },
+  });
+}
+
 export async function deliverWebhookOnce(params: {
   event: Event;
   subscription: Pick<Subscription, 'id' | 'webhookUrl' | 'authType'>;
@@ -278,25 +335,36 @@ export async function deliverWebhookOnce(params: {
   const fetchImpl = params.fetchFn ?? fetch;
   const logger = params.logger ?? console;
 
+  let pinnedDispatcher: Agent | undefined;
   try {
-    const refusal = await webhookDeliveryRefusal(params.subscription.webhookUrl, {
+    const destination = await resolveVerifiedWebhookDestination(params.subscription.webhookUrl, {
       allowLoopbackHttp: params.allowLoopbackHttp === true,
       resolveHost: params.resolveHost,
     });
-    if (refusal !== null) {
+    if (!destination.ok) {
       logger.warn(
-        `Webhook delivery refused for subscription "${params.subscription.id}": ${refusal}`,
+        `Webhook delivery refused for subscription "${params.subscription.id}": ${destination.refusal}`,
       );
-      return { ok: false, error: refusal.slice(0, 500) };
+      return { ok: false, error: destination.refusal.slice(0, 500) };
     }
 
-    const response = await fetchImpl(params.subscription.webhookUrl, {
+    const requestInit: RequestInit = {
       method: 'POST',
       headers,
       body: rawBody,
       redirect: 'manual',
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-    });
+    };
+
+    if (destination.addresses.length > 0) {
+      const expectedHost = normalizeWebhookHostname(
+        new URL(params.subscription.webhookUrl).hostname,
+      );
+      pinnedDispatcher = createPinnedWebhookDispatcher(expectedHost, destination.addresses);
+      requestInit.dispatcher = pinnedDispatcher as unknown as RequestInit['dispatcher'];
+    }
+
+    const response = await fetchImpl(params.subscription.webhookUrl, requestInit);
 
     if (response.status >= 300 && response.status < 400) {
       const reason = `Webhook delivery refused: destination returned HTTP ${response.status} redirect, which is not followed. Point the subscription at the final https URL.`;
@@ -308,6 +376,7 @@ export async function deliverWebhookOnce(params: {
     }
 
     if (response.ok) {
+      await response.body?.cancel()?.catch(() => undefined);
       return { ok: true, statusCode: response.status };
     }
 
@@ -326,6 +395,10 @@ export async function deliverWebhookOnce(params: {
       ok: false,
       error: message.slice(0, 500),
     };
+  } finally {
+    if (pinnedDispatcher) {
+      await pinnedDispatcher.close().catch(() => undefined);
+    }
   }
 }
 

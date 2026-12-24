@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
+import { Agent } from 'undici';
 import { describe, expect, it, vi } from 'vitest';
 import type { Event, Subscription } from '@agent-kanban/shared';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -11,7 +13,11 @@ import {
   webhookDeliveryRefusal,
   webhookUrlSyntaxRefusal,
 } from '../lib/webhookDestination.js';
-import { deliverWebhookOnce, dispatchEventWebhooks } from '../services/webhookDispatcher.js';
+import {
+  createPinnedWebhookDispatcher,
+  deliverWebhookOnce,
+  dispatchEventWebhooks,
+} from '../services/webhookDispatcher.js';
 import type { AuthContext } from '../types/express.js';
 
 const SECRET = 'test-webhook-secret-123456';
@@ -147,6 +153,16 @@ describe('public webhook host classification', () => {
     ['::ffff:100.64.0.1', 'mapped CGNAT'],
     ['::ffff:224.0.0.1', 'mapped multicast'],
     ['::ffff:0.0.0.0', 'mapped unspecified'],
+    ['::127.0.0.1', 'IPv4-compatible loopback'],
+    ['::169.254.169.254', 'IPv4-compatible link-local'],
+    ['::8.8.8.8', 'IPv4-compatible range'],
+    ['::ffff:0:127.0.0.1', 'IPv4-translated loopback'],
+    ['::ffff:0:169.254.169.254', 'IPv4-translated link-local'],
+    ['::ffff:0:8.8.8.8', 'IPv4-translated range'],
+    ['2001:0:4136:e378:8000:63bf:3fff:fdd2', 'Teredo'],
+    ['2001:0:4136:e378:8000:63bf:f7f7:f7f7', 'Teredo range'],
+    ['2001:2::1', 'benchmarking'],
+    ['2001:10::1', 'ORCHID'],
     ['2002:a9fe:a9fe::', '6to4 link-local'],
     ['64:ff9b::a9fe:a9fe', 'NAT64 link-local'],
     ['64:ff9b:1::a00:1', 'NAT64 private'],
@@ -170,6 +186,10 @@ describe('public webhook host classification', () => {
       'https://[fe80::1]/hook',
       'https://[::ffff:169.254.169.254]/hook',
       'https://[::ffff:10.1.2.3]/hook',
+      'https://[::127.0.0.1]/hook',
+      'https://[::169.254.169.254]/hook',
+      'https://[::ffff:0:127.0.0.1]/hook',
+      'https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/hook',
       'https://[2002:a9fe:a9fe::]/hook',
       'https://2130706433/hook',
       'https://0x7f000001/hook',
@@ -255,6 +275,28 @@ describe('public webhook host classification', () => {
         },
       }),
     ).resolves.toMatch(/not a public internet address/);
+
+    for (const url of [
+      'https://[::127.0.0.1]/hook',
+      'https://[::169.254.169.254]/hook',
+      'https://[::ffff:0:127.0.0.1]/hook',
+      'https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/hook',
+    ]) {
+      expect(await webhookDeliveryRefusal(url)).toMatch(/Webhook URL rejected:/);
+    }
+
+    for (const resolvedIp of [
+      '::127.0.0.1',
+      '::169.254.169.254',
+      '::ffff:0:127.0.0.1',
+      '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+    ]) {
+      expect(
+        await webhookDeliveryRefusal('https://hooks.example.test/hook', {
+          resolveHost: async () => [resolvedIp],
+        }),
+      ).toMatch(/resolved to non-public address/);
+    }
   });
 });
 
@@ -271,6 +313,10 @@ describe('subscription webhook URL validation', () => {
     ['link-local', 'https://169.254.169.254/latest'],
     ['IPv6 loopback', 'https://[::1]/hook'],
     ['IPv4-mapped private', 'https://[::ffff:192.168.1.1]/hook'],
+    ['IPv4-compatible loopback', 'https://[::127.0.0.1]/hook'],
+    ['IPv4-compatible link-local', 'https://[::169.254.169.254]/hook'],
+    ['IPv4-translated loopback', 'https://[::ffff:0:127.0.0.1]/hook'],
+    ['Teredo IPv6', 'https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/hook'],
     ['localhost', 'https://localhost/hook'],
     ['.local name', 'https://printer.local/hook'],
     ['.internal name', 'https://metadata.google.internal/hook'],
@@ -548,6 +594,102 @@ describe('webhook delivery refusal', () => {
     expect(failed.ok).toBe(false);
     expect(failed.error).toBe('HTTP 500: unavailable');
     expect(failed.error).not.toMatch(/redirect/);
+  });
+
+  it('pins validated DNS addresses with an undici Agent dispatcher and closes it after delivery', async () => {
+    let lookupCount = 0;
+    const resolveHost = async () => (++lookupCount === 1 ? ['93.184.216.34'] : ['127.0.0.1']);
+    let capturedDispatcher: unknown;
+    const fetchFn = vi.fn(async (_url: unknown, init?: RequestInit & { dispatcher?: unknown }) => {
+      capturedDispatcher = init?.dispatcher;
+      return {
+        ok: true,
+        status: 200,
+        body: { cancel: vi.fn(async () => undefined) },
+        text: async () => '',
+      };
+    });
+
+    const result = await deliverWebhookOnce({
+      event: EVENT,
+      subscription,
+      secret: SECRET,
+      now,
+      fetchFn: fetchFn as unknown as typeof fetch,
+      resolveHost,
+      logger: { warn: vi.fn() },
+    });
+
+    expect(result).toEqual({ ok: true, statusCode: 200 });
+    expect(lookupCount).toBe(1);
+    expect(fetchFn).toHaveBeenCalledWith(
+      subscription.webhookUrl,
+      expect.objectContaining({
+        method: 'POST',
+        redirect: 'manual',
+        dispatcher: expect.any(Agent),
+      }),
+    );
+    expect(capturedDispatcher).toBeInstanceOf(Agent);
+    expect((capturedDispatcher as Agent).closed).toBe(true);
+
+    // Also verify the dispatcher is closed when fetch throws.
+    let failingDispatcher: unknown;
+    const throwingFetch = vi.fn(
+      async (_url: unknown, init?: RequestInit & { dispatcher?: unknown }) => {
+        failingDispatcher = init?.dispatcher;
+        throw new Error('socket hang up');
+      },
+    );
+    const failedResult = await deliverWebhookOnce({
+      event: EVENT,
+      subscription,
+      secret: SECRET,
+      now,
+      fetchFn: throwingFetch as unknown as typeof fetch,
+      resolveHost: async () => ['93.184.216.34'],
+      logger: { warn: vi.fn() },
+    });
+    expect(failedResult).toEqual({ ok: false, error: 'socket hang up' });
+    expect(failingDispatcher).toBeInstanceOf(Agent);
+    expect((failingDispatcher as Agent).closed).toBe(true);
+  });
+
+  it('pinned dispatcher routes real fetch traffic to the validated IP while preserving Host', async () => {
+    let seenHost: string | undefined;
+    const server = http.createServer((req, res) => {
+      seenHost = req.headers.host;
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected TCP server address');
+    }
+
+    const dispatcher = createPinnedWebhookDispatcher('pinned.example.test', ['127.0.0.1']);
+    try {
+      const response = await fetch(`http://pinned.example.test:${address.port}/hook`, {
+        method: 'POST',
+        body: '{}',
+        dispatcher: dispatcher as unknown as RequestInit['dispatcher'],
+      });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('ok');
+      expect(seenHost).toBe(`pinned.example.test:${address.port}`);
+
+      await expect(
+        fetch(`http://other.example.test:${address.port}/hook`, {
+          method: 'POST',
+          body: '{}',
+          dispatcher: dispatcher as unknown as RequestInit['dispatcher'],
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await dispatcher.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it('allows emulator loopback delivery and skips DNS', async () => {
