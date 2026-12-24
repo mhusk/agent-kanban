@@ -2,12 +2,8 @@ import http from 'node:http';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  computeNextDueDate,
-  computeRecurrenceDeferUntil,
-  type PublicCard as Card,
-  type Recurrence,
-} from '@agent-kanban/shared';
+import { type PublicCard as Card, type Recurrence } from '@agent-kanban/shared';
+import { computeNextDueDate, computeRecurrenceDeferUntil } from '@agent-kanban/shared/server';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT ?? 'demo-agent-kanban';

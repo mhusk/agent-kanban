@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyRecurringChecklistReset } from '../utils/checklistDue.js';
+import { applyRecurringChecklistReset } from '../utils/recurringChecklist.js';
 import {
   CHECKLIST_MARKS_CONFLICT_MESSAGE,
   clearChecklistItemMarks,
