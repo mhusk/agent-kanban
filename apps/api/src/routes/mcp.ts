@@ -30,7 +30,7 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
       resource: resolveMcpResourceUri(origin, config.publicAppOrigin),
       authorization_servers: [authorizationServer],
       bearer_methods_supported: ['header'],
-      scopes_supported: ['openid', 'profile', 'email'],
+      scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
     };
   };
 
@@ -68,7 +68,8 @@ export function createMcpRouter(configOverride?: AppConfig): Router {
   const requireMcpAuth = (req: Request, res: Response, next: NextFunction): void => {
     baseAuthMiddleware(req, res, (err?: unknown) => {
       if (err instanceof AppError && err.statusCode === 401) {
-        const origin = resolvePublicOrigin(req);
+        const config = configOverride ?? getConfig();
+        const origin = (config.publicAppOrigin ?? resolvePublicOrigin(req)).replace(/\/+$/, '');
         res.setHeader(
           'WWW-Authenticate',
           `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,

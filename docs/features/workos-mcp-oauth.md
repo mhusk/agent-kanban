@@ -20,7 +20,7 @@ Replace the single-client, in-app Gemini OAuth broker (`/oauth/*`, `MCP_OAUTH_*`
      - `resource`: `resolveMcpResourceUri(origin, config.publicAppOrigin)` (`<origin>/mcp`)
      - `authorization_servers`: `[config.workosAuthkitDomain]` when in `workos` mode with `WORKOS_AUTHKIT_DOMAIN` set (otherwise falls back to `WORKOS_ISSUER` or the emulator issuer)
      - `bearer_methods_supported`: `['header']`
-     - `scopes_supported`: `['openid', 'profile', 'email']`
+     - `scopes_supported`: `['openid', 'profile', 'email', 'offline_access']` (`offline_access` ensures WorkOS AuthKit returns a refresh token when clients request `openid` from Protected Resource Metadata)
    - `GET /.well-known/oauth-authorization-server` proxies `${WORKOS_AUTHKIT_DOMAIN}/.well-known/oauth-authorization-server` (60s in-memory cache, `Cache-Control: no-store`, 5s upstream timeout) for older MCP clients that look up authorization server metadata on the MCP server origin.
 3. **Retire the bespoke in-app Gemini broker.**
    - Remove `apps/api/src/lib/mcpOauth.ts`, `apps/api/src/routes/mcpOauth.ts`, `apps/api/src/services/mcpOauthAccess.ts`, `apps/api/src/services/mcpOauthFlow.ts`, `apps/api/src/services/mcpOauthStore.ts`, and `apps/api/src/__tests__/mcpOauth.test.ts`.
