@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SortableContext, type SortingStrategy } from '@dnd-kit/sortable';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +15,7 @@ import { ListFilter } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BoardFilterPopover } from '../components/BoardFilterPopover.js';
 import { BulkActionBar, SelectModeButton } from '../components/BulkActionBar.js';
-import { cardRowSelection } from '../components/CardRow.js';
+import { type CardRowSelection } from '../components/CardRow.js';
 import { CardSearchField } from '../components/FilterBar.js';
 import {
   KanbanBoardDnd,
@@ -61,6 +61,7 @@ import {
   resolvePersonFilterUser,
   resolveQuickAddFilterDefaults,
   serializeBoardFiltersToSearchParams,
+  type BoardFilterCounts,
   type BoardFilters,
 } from '../lib/boardFilters.js';
 import { readBackgroundLocation } from '../lib/boardNavigation.js';
@@ -83,6 +84,7 @@ import { completeMessage, completeUndoUpdates, resolveActionCards } from '../lib
 import { collectAvailableTags } from '../lib/tagPicker.js';
 
 const TOP_TODO_LIMIT = 5;
+const EMPTY_BOARD_FILTER_COUNTS: BoardFilterCounts = { people: {}, tags: {} };
 
 interface MoreOptionsDraft {
   title: string;
@@ -128,7 +130,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const navigate = useNavigate();
   const background = readBackgroundLocation(location.state);
   const filterLocation = background ?? location;
-  const linkState = { backgroundLocation: filterLocation };
+  const linkState = useMemo(() => ({ backgroundLocation: filterLocation }), [filterLocation]);
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
   const showToast = useToast();
@@ -293,8 +295,11 @@ export function KanbanBoardPage({ user }: { user: User }) {
     });
   }, [cardsQuery.data, includeArchivedDone, now, showSnoozed]);
   const filterCounts = useMemo(
-    () => computeBoardFilterCounts(countableCards, filters, users, user.id, availableTags),
-    [availableTags, countableCards, filters, user.id, users],
+    () =>
+      filterOpen
+        ? computeBoardFilterCounts(countableCards, filters, users, user.id, availableTags)
+        : EMPTY_BOARD_FILTER_COUNTS,
+    [availableTags, countableCards, filterOpen, filters, user.id, users],
   );
   const quickAddDefaults = useMemo(
     () => resolveQuickAddFilterDefaults(filters, users, user.id),
@@ -303,7 +308,10 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const personLabel = personFilterLabel(resolvePersonFilterUser(filters.person, users, user.id));
   const todoSplit = useMemo(() => splitPinnedTopFive(filtered.todo), [filtered.todo]);
   const todoExpanded = showRemainingTodos || filtersActive;
-  const visibleTodo = todoExpanded ? [...todoSplit.above, ...todoSplit.remaining] : todoSplit.above;
+  const visibleTodo = useMemo(
+    () => (todoExpanded ? [...todoSplit.above, ...todoSplit.remaining] : todoSplit.above),
+    [todoExpanded, todoSplit.above, todoSplit.remaining],
+  );
   const boardGroups = useMemo(
     () =>
       buildKanbanGroups({
@@ -327,14 +335,17 @@ export function KanbanBoardPage({ user }: { user: User }) {
       .querySelector(`[data-card-row="${CSS.escape(cardId)}"]`)
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [boardGroups, reorderAnnouncement]);
-  const visibleCards = [
-    ...visibleTodo,
-    ...filtered.doing,
-    ...filtered.blocked,
-    ...filtered.done,
-    ...(showSnoozed ? filtered.snoozed : []),
-  ];
-  const orderedIds = visibleCards.map((card) => card.id);
+  const visibleCards = useMemo(
+    () => [
+      ...visibleTodo,
+      ...filtered.doing,
+      ...filtered.blocked,
+      ...filtered.done,
+      ...(showSnoozed ? filtered.snoozed : []),
+    ],
+    [filtered.blocked, filtered.doing, filtered.done, filtered.snoozed, showSnoozed, visibleTodo],
+  );
+  const orderedIds = useMemo(() => visibleCards.map((card) => card.id), [visibleCards]);
   const kanbanColumns = useMemo<KanbanColumnSlice[]>(() => {
     const columns: KanbanColumnSlice[] = [
       { id: 'todo', cardIds: visibleTodo.map((card) => card.id) },
@@ -357,7 +368,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
       showSnoozed,
     ]),
   );
-  const { focusedCardId } = useRegisterListCursor({
+  const { focusedIdRef } = useRegisterListCursor({
     orderedIds,
     cards: visibleCards,
     selectedIds: selection.selectedIds,
@@ -365,10 +376,16 @@ export function KanbanBoardPage({ user }: { user: User }) {
     clearSelection: selection.clearSelection,
   });
 
-  const selectedCards = selection.selectedIds.flatMap((id) => {
-    const card = visibleCards.find((candidate) => candidate.id === id);
-    return card ? [card] : [];
-  });
+  const selectedCards = useMemo(() => {
+    if (selection.selectedIds.length === 0) {
+      return [];
+    }
+    const byId = new Map(visibleCards.map((card) => [card.id, card]));
+    return selection.selectedIds.flatMap((id) => {
+      const card = byId.get(id);
+      return card ? [card] : [];
+    });
+  }, [selection.selectedIds, visibleCards]);
 
   const createMutation = useMutation({
     mutationFn: async (input: { title: string; status: CardStatus }) => {
@@ -403,7 +420,31 @@ export function KanbanBoardPage({ user }: { user: User }) {
     }
   };
 
-  const selectionFor = (cardId: string) => cardRowSelection(selection, cardId);
+  const selectionCacheRef = useRef<Map<string, CardRowSelection>>(new Map());
+  const revealCheckbox = selection.selectMode || selection.selectedCount > 0;
+  const selectionFor = useCallback(
+    (cardId: string): CardRowSelection => {
+      const selected = selection.isSelected(cardId);
+      const cached = selectionCacheRef.current.get(cardId);
+      if (
+        cached &&
+        cached.selected === selected &&
+        cached.revealCheckbox === revealCheckbox &&
+        cached.selectMode === selection.selectMode
+      ) {
+        return cached;
+      }
+      const next: CardRowSelection = {
+        selected,
+        revealCheckbox,
+        selectMode: selection.selectMode,
+        onToggle: (shiftKey: boolean) => selection.toggleCard(cardId, shiftKey),
+      };
+      selectionCacheRef.current.set(cardId, next);
+      return next;
+    },
+    [revealCheckbox, selection],
+  );
 
   const commitFilters = (next: BoardFilters, baseSearch: string) => {
     const params = serializeBoardFiltersToSearchParams(
@@ -625,6 +666,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
   };
 
   const moveCards = (direction: 'left' | 'right') => {
+    const focusedCardId = focusedIdRef.current;
     const cards = resolveActionCards({
       listCards: visibleCards,
       selectedIds: selection.selectedIds,
@@ -644,6 +686,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
   };
 
   const reorderCard = (direction: 'up' | 'down') => {
+    const focusedCardId = focusedIdRef.current;
     if (!focusedCardId || moveBusyRef.current) {
       return;
     }
@@ -955,6 +998,7 @@ function useDesktopSearchSlot(): HTMLElement | null {
 
 /** To-Do order is priority, so a drag inside the column does not shift siblings. */
 const todoListStrategy: SortingStrategy = () => null;
+const EMPTY_SORTABLE_IDS: string[] = [];
 
 function TodoColumnBody({
   above,
@@ -972,39 +1016,55 @@ function TodoColumnBody({
   lockExpanded?: boolean;
   onToggleExpanded: () => void;
   usersById: ReadonlyMap<string, User>;
-  selectionFor: (cardId: string) => ReturnType<typeof cardRowSelection>;
+  selectionFor: (cardId: string) => CardRowSelection;
   linkState: unknown;
 }) {
   const { projection, cardsById, draggingIds, draggingColumn } = useKanbanBoardDnd();
-  const serverCards = [...above, ...remaining];
-  const serverPinned = serverCards.filter((card) => card.pinned);
-  const serverUnpinned = serverCards.filter((card) => !card.pinned);
-  const keepDraggedCards = (server: readonly Card[], projected: Card[]): Card[] => {
-    if (draggingColumn !== 'todo') {
-      return projected;
-    }
-    const moving = new Set(draggingIds);
-    const stayed = server.filter(
-      (card) => moving.has(card.id) && !projected.some((item) => item.id === card.id),
+  const {
+    pinned,
+    visibleUnpinned,
+    topUnpinned,
+    restUnpinned,
+    pinnedSortableIds,
+    unpinnedSortableIds,
+    moving,
+  } = useMemo(() => {
+    const serverCards = [...above, ...remaining];
+    const serverPinned = serverCards.filter((card) => card.pinned);
+    const serverUnpinned = serverCards.filter((card) => !card.pinned);
+    const movingSet = new Set(draggingIds);
+    const keepDraggedCards = (server: readonly Card[], projected: Card[]): Card[] => {
+      if (draggingColumn !== 'todo') {
+        return projected;
+      }
+      const stayed = server.filter(
+        (card) => movingSet.has(card.id) && !projected.some((item) => item.id === card.id),
+      );
+      return stayed.length > 0 ? [...stayed, ...projected] : projected;
+    };
+    const nextPinned = keepDraggedCards(
+      serverPinned,
+      projection ? idsToCards(projection.groups['todo-pinned'], cardsById) : serverPinned,
     );
-    return stayed.length > 0 ? [...stayed, ...projected] : projected;
-  };
-  const pinned = keepDraggedCards(
-    serverPinned,
-    projection ? idsToCards(projection.groups['todo-pinned'], cardsById) : serverPinned,
-  );
-  const visibleUnpinned = keepDraggedCards(
-    serverUnpinned,
-    projection
-      ? idsToCards(projection.groups['todo-unpinned'], cardsById)
-      : expanded
-        ? serverUnpinned
-        : serverUnpinned.slice(0, TOP_TODO_LIMIT),
-  );
-  const topUnpinned = visibleUnpinned.slice(0, TOP_TODO_LIMIT);
-  const restUnpinned = expanded || projection ? visibleUnpinned.slice(TOP_TODO_LIMIT) : [];
-  const moving = new Set(draggingIds);
-  const sortableId = (card: Card) => !moving.has(card.id) || draggingColumn === 'todo';
+    const nextVisibleUnpinned = keepDraggedCards(
+      serverUnpinned,
+      projection
+        ? idsToCards(projection.groups['todo-unpinned'], cardsById)
+        : expanded
+          ? serverUnpinned
+          : serverUnpinned.slice(0, TOP_TODO_LIMIT),
+    );
+    const sortableId = (card: Card) => !movingSet.has(card.id) || draggingColumn === 'todo';
+    return {
+      pinned: nextPinned,
+      visibleUnpinned: nextVisibleUnpinned,
+      topUnpinned: nextVisibleUnpinned.slice(0, TOP_TODO_LIMIT),
+      restUnpinned: expanded || projection ? nextVisibleUnpinned.slice(TOP_TODO_LIMIT) : [],
+      pinnedSortableIds: nextPinned.filter(sortableId).map((card) => card.id),
+      unpinnedSortableIds: nextVisibleUnpinned.filter(sortableId).map((card) => card.id),
+      moving: movingSet,
+    };
+  }, [above, cardsById, draggingColumn, draggingIds, expanded, projection, remaining]);
   const row = (card: Card) =>
     moving.has(card.id) && draggingColumn !== 'todo' ? (
       <li
@@ -1024,7 +1084,7 @@ function TodoColumnBody({
 
   if (pinned.length === 0 && visibleUnpinned.length === 0) {
     return (
-      <SortableContext items={[]} strategy={todoListStrategy}>
+      <SortableContext items={EMPTY_SORTABLE_IDS} strategy={todoListStrategy}>
         <KanbanGroupFrame groupId="todo-unpinned">
           <p className="px-1 py-4 text-center text-xs text-slate-500">No cards</p>
         </KanbanGroupFrame>
@@ -1035,19 +1095,13 @@ function TodoColumnBody({
   return (
     <div className="space-y-2">
       {pinned.length > 0 ? (
-        <SortableContext
-          items={pinned.filter(sortableId).map((card) => card.id)}
-          strategy={todoListStrategy}
-        >
+        <SortableContext items={pinnedSortableIds} strategy={todoListStrategy}>
           <KanbanGroupFrame groupId="todo-pinned">
             <ul className="space-y-2">{pinned.map(row)}</ul>
           </KanbanGroupFrame>
         </SortableContext>
       ) : null}
-      <SortableContext
-        items={visibleUnpinned.filter(sortableId).map((card) => card.id)}
-        strategy={todoListStrategy}
-      >
+      <SortableContext items={unpinnedSortableIds} strategy={todoListStrategy}>
         <KanbanGroupFrame groupId="todo-unpinned" className="space-y-2">
           {topUnpinned.length > 0 ? <ul className="space-y-2">{topUnpinned.map(row)}</ul> : null}
           <div className="flex items-center gap-2 py-1 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">

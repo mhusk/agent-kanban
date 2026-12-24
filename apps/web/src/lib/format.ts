@@ -17,6 +17,18 @@ export interface DueMeta {
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+const SHORT_MONTH_DAY_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+});
+
+const SHORT_MONTH_DAY_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
@@ -59,9 +71,7 @@ export function formatDueMeta(
       label = 'Yesterday';
     } else {
       const displayDate = new Date(year, month - 1, day);
-      label = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(
-        displayDate,
-      );
+      label = SHORT_MONTH_DAY_FORMATTER.format(displayDate);
     }
 
     return {
@@ -81,12 +91,7 @@ export function formatDueMeta(
   const diffMs = dueMs - nowMs;
   const dueDate = new Date(dueMs);
 
-  const label = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(dueDate);
+  const label = SHORT_MONTH_DAY_TIME_FORMATTER.format(dueDate);
 
   return {
     label,
@@ -116,7 +121,7 @@ export function formatChecklistItemDue(due: string): string | null {
   ) {
     return null;
   }
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(displayDate);
+  return SHORT_MONTH_DAY_FORMATTER.format(displayDate);
 }
 
 export function getUserInitials(displayName: string): string {

@@ -1,4 +1,7 @@
 import {
+  memo,
+  useCallback,
+  useMemo,
   useState,
   type FormEvent,
   type HTMLAttributes,
@@ -163,7 +166,7 @@ export function KanbanGroupFrame({
   );
 }
 
-export function SortableCardRow({
+export const SortableCardRow = memo(function SortableCardRow({
   card,
   usersById,
   selection,
@@ -186,6 +189,21 @@ export function SortableCardRow({
       roleDescription: 'card',
     },
   });
+  const transformCss = isDragging ? undefined : CSS.Transform.toString(transform);
+  const transitionCss = reducedMotion ? undefined : transition;
+  const sortable = useMemo(
+    () => ({
+      setNodeRef,
+      style: {
+        transform: transformCss,
+        transition: transitionCss,
+      },
+      isDragging,
+      attributes,
+      listeners: listeners as HTMLAttributes<HTMLElement> | undefined,
+    }),
+    [attributes, isDragging, listeners, setNodeRef, transformCss, transitionCss],
+  );
   return (
     <CardRow
       card={card}
@@ -194,19 +212,10 @@ export function SortableCardRow({
       selection={selection}
       linkState={linkState}
       extra={extra}
-      sortable={{
-        setNodeRef,
-        style: {
-          transform: isDragging ? undefined : CSS.Transform.toString(transform),
-          transition: reducedMotion ? undefined : transition,
-        },
-        isDragging,
-        attributes,
-        listeners: listeners as HTMLAttributes<HTMLElement> | undefined,
-      }}
+      sortable={sortable}
     />
   );
-}
+});
 
 export function KanbanCardList({
   groupId,
@@ -226,10 +235,16 @@ export function KanbanCardList({
   showArchivedBadge?: boolean;
 }) {
   const { draggingIds, draggingColumn } = useKanbanBoardDnd();
-  const moving = new Set(draggingIds);
-  const displaced = (cardId: string) =>
-    moving.has(cardId) && draggingColumn !== columnForGroup(groupId);
-  const sortableIds = cards.filter((card) => !displaced(card.id)).map((card) => card.id);
+  const columnId = columnForGroup(groupId);
+  const moving = useMemo(() => new Set(draggingIds), [draggingIds]);
+  const displaced = useCallback(
+    (cardId: string) => moving.has(cardId) && draggingColumn !== columnId,
+    [columnId, draggingColumn, moving],
+  );
+  const sortableIds = useMemo(
+    () => cards.filter((card) => !displaced(card.id)).map((card) => card.id),
+    [cards, displaced],
+  );
   return (
     <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
       <KanbanGroupFrame groupId={groupId} droppable={false}>

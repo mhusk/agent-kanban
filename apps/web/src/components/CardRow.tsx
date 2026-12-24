@@ -1,4 +1,10 @@
-import type { CSSProperties, HTMLAttributes, MouseEvent, ReactNode } from 'react';
+import {
+  memo,
+  type CSSProperties,
+  type HTMLAttributes,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import type { Card, User } from '@agent-kanban/shared';
 import { Check, MessageSquare, Pin } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
@@ -111,7 +117,7 @@ function handleSelectionRowClick(
   selection.onToggle(event.shiftKey);
 }
 
-export function CardRow({
+export const CardRow = memo(function CardRow({
   card,
   usersById,
   showArchivedBadge = false,
@@ -304,4 +310,4 @@ export function CardRow({
       {extra}
     </Root>
   );
-}
+});
