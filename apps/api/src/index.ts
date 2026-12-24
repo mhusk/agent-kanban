@@ -1,3 +1,4 @@
+import type { Application } from 'express';
 import { defineSecret } from 'firebase-functions/params';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { onRequest } from 'firebase-functions/v2/https';
@@ -5,13 +6,11 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { EventSchema, type Event } from '@agent-kanban/shared';
 import { createApp } from './app.js';
 import { getConfig } from './config.js';
-import { handleShip24Webhook } from './handlers/ship24Webhook.js';
 import { logCaughtError, safeLogId } from './lib/errorLog.js';
-import { getDb } from './lib/firebase.js';
-import { readBoundSecret, ship24ApiKey, ship24WebhookSecret } from './lib/ship24Secrets.js';
+import { ship24ApiKey, ship24WebhookSecret } from './lib/ship24Secrets.js';
 import { runDailyMaintenance } from './jobs/dailyMaintenance.js';
 import { runDueScanner } from './jobs/dueScanner.js';
-import { applyShip24Snapshot, runShip24Poll } from './services/ship24Sync.js';
+import { runShip24Poll } from './services/ship24Sync.js';
 import {
   dispatchEventWebhooks,
   processDueWebhookRetries,
@@ -25,7 +24,15 @@ const vapidPrivateKey = defineSecret('VAPID_PRIVATE_KEY');
 // Validate environment configuration & strict emulator auth guard at startup.
 getConfig();
 
-const app = createApp();
+// Lazily build Express so scheduled and event-triggered functions in this bundle
+// do not pay router construction overhead on cold start.
+let cachedApp: Application | null = null;
+function getApiApp(): Application {
+  if (cachedApp === null) {
+    cachedApp = createApp();
+  }
+  return cachedApp;
+}
 
 export const api = onRequest(
   {
@@ -35,33 +42,10 @@ export const api = onRequest(
     // Two instances cover the web UI and agents, including an overlapping cold start.
     // No minimum is set, so the function still scales to zero.
     maxInstances: 2,
-    secrets: [webhookEncryptionKey, vapidPrivateKey, ship24ApiKey],
+    secrets: [webhookEncryptionKey, vapidPrivateKey, ship24ApiKey, ship24WebhookSecret],
   },
-  app,
-);
-
-export const ship24Webhook = onRequest(
-  {
-    region: 'us-central1',
-    memory: '256MiB',
-    maxInstances: 2,
-    invoker: 'public',
-    secrets: [ship24WebhookSecret],
-  },
-  async (req, res) => {
-    await handleShip24Webhook(
-      {
-        header: (name) => req.get(name),
-        body: req.body,
-      },
-      res,
-      {
-        readSecret: () => readBoundSecret(ship24WebhookSecret),
-        apply: async (snapshot) => {
-          await applyShip24Snapshot(getDb(), snapshot);
-        },
-      },
-    );
+  (req, res) => {
+    getApiApp()(req, res);
   },
 );
 
@@ -88,6 +72,9 @@ export const onEventCreated = onDocumentCreated(
     document: 'events/{eventId}',
     region: 'us-central1',
     memory: '256MiB',
+    cpu: 'gcf_gen1',
+    concurrency: 1,
+    maxInstances: 2,
     secrets: [webhookEncryptionKey, vapidPrivateKey],
   },
   async (snapEvent) => {
@@ -108,50 +95,112 @@ export const onEventCreated = onDocumentCreated(
   },
 );
 
-export const retryWebhooks = onSchedule(
+export interface QuarterHourMaintenanceDeps {
+  scanDue?: (now: Date) => Promise<unknown>;
+  retryWebhooks?: (now: Date) => Promise<unknown>;
+  logError?: (context: string, error: unknown) => void;
+}
+
+export async function runQuarterHourMaintenance(
+  now: Date = new Date(),
+  deps: QuarterHourMaintenanceDeps = {},
+): Promise<void> {
+  const scanDue = deps.scanDue ?? ((at) => runDueScanner(at));
+  const retryWebhooks = deps.retryWebhooks ?? ((at) => processDueWebhookRetries(at));
+  const logError = deps.logError ?? logCaughtError;
+  let hasError = false;
+  let firstError: unknown = null;
+
+  try {
+    await scanDue(now);
+  } catch (error) {
+    logError('Due card scan failed', error);
+    hasError = true;
+    firstError = error;
+  }
+
+  try {
+    await retryWebhooks(now);
+  } catch (error) {
+    logError('Webhook retry sweep failed', error);
+    if (!hasError) {
+      hasError = true;
+      firstError = error;
+    }
+  }
+
+  if (hasError) {
+    throw firstError;
+  }
+}
+
+export const scanDueCards = onSchedule(
   {
     schedule: WEBHOOK_RETRY_SCHEDULE,
     region: 'us-central1',
     memory: '256MiB',
+    cpu: 'gcf_gen1',
+    concurrency: 1,
+    maxInstances: 1,
     secrets: [webhookEncryptionKey],
   },
   async () => {
-    await processDueWebhookRetries(new Date());
+    await runQuarterHourMaintenance(new Date());
   },
 );
 
-export const scanDueCards = onSchedule(
-  {
-    schedule: 'every 15 minutes',
-    region: 'us-central1',
-    memory: '256MiB',
-  },
-  async () => {
-    await runDueScanner(new Date());
-  },
-);
+export interface DailyJobsDeps {
+  runMaintenance?: (now: Date) => Promise<unknown>;
+  pollShip24?: (now: Date) => Promise<unknown>;
+  logError?: (context: string, error: unknown) => void;
+}
 
-export const pollShip24 = onSchedule(
-  {
-    schedule: '15 9 * * *',
-    timeZone: 'UTC',
-    region: 'us-central1',
-    memory: '256MiB',
-    timeoutSeconds: 180,
-    secrets: [ship24ApiKey],
-  },
-  async () => {
-    await runShip24Poll(new Date());
-  },
-);
+export async function runDailyJobs(
+  now: Date = new Date(),
+  deps: DailyJobsDeps = {},
+): Promise<void> {
+  const runMaintenance = deps.runMaintenance ?? ((at) => runDailyMaintenance(at));
+  const pollShip24 = deps.pollShip24 ?? ((at) => runShip24Poll(at));
+  const logError = deps.logError ?? logCaughtError;
+  let hasError = false;
+  let firstError: unknown = null;
+
+  try {
+    await runMaintenance(now);
+  } catch (error) {
+    logError('Daily maintenance failed', error);
+    hasError = true;
+    firstError = error;
+  }
+
+  try {
+    await pollShip24(now);
+  } catch (error) {
+    logError('Ship24 poll failed', error);
+    if (!hasError) {
+      hasError = true;
+      firstError = error;
+    }
+  }
+
+  if (hasError) {
+    throw firstError;
+  }
+}
 
 export const dailyMaintenance = onSchedule(
   {
     schedule: '0 8 * * *',
+    timeZone: 'UTC',
     region: 'us-central1',
     memory: '256MiB',
+    cpu: 'gcf_gen1',
+    concurrency: 1,
+    maxInstances: 1,
+    timeoutSeconds: 180,
+    secrets: [ship24ApiKey],
   },
   async () => {
-    await runDailyMaintenance(new Date());
+    await runDailyJobs(new Date());
   },
 );

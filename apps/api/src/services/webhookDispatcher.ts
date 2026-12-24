@@ -18,10 +18,10 @@ export const MAX_DELIVERY_ATTEMPTS = 5;
 export const RETRY_BACKOFF_MINUTES = [1, 5, 15, 60] as const;
 
 /**
- * How often `retryWebhooks` loads due `webhookDeliveries`.
+ * How often `scanDueCards` runs due-card scans and loads due `webhookDeliveries`.
  * A row waits until the next sweep after `nextAttemptAt`, at most this many minutes.
  */
-export const WEBHOOK_RETRY_SWEEP_MINUTES = 5;
+export const WEBHOOK_RETRY_SWEEP_MINUTES = 15;
 export const WEBHOOK_RETRY_SCHEDULE = `every ${WEBHOOK_RETRY_SWEEP_MINUTES} minutes`;
 
 const FIRESTORE_IN_CHUNK_SIZE = 30;

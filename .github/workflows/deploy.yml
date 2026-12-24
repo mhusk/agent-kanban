@@ -87,43 +87,133 @@ jobs:
       - name: Checkout repository
         if: steps.secrets.outputs.configured == 'true'
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine deploy targets
+        id: targets
+        if: steps.secrets.outputs.configured == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          deploy_functions=false
+          deploy_hosting=false
+          deploy_firestore_rules=false
+          deploy_firestore_indexes=false
+          deploy_storage=false
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] \
+            || [ -z "$BEFORE_SHA" ] \
+            || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] \
+            || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            deploy_functions=true
+            deploy_hosting=true
+            deploy_firestore_rules=true
+            deploy_firestore_indexes=true
+            deploy_storage=true
+          else
+            changed_files="$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")"
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                firebase.json|.github/workflows/deploy.yml)
+                  deploy_functions=true
+                  deploy_hosting=true
+                  deploy_firestore_rules=true
+                  deploy_firestore_indexes=true
+                  deploy_storage=true
+                  ;;
+                packages/shared/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig.base.json)
+                  deploy_functions=true
+                  deploy_hosting=true
+                  ;;
+                apps/api/*)
+                  deploy_functions=true
+                  ;;
+                apps/web/*)
+                  deploy_hosting=true
+                  ;;
+                firebase/firestore.rules)
+                  deploy_firestore_rules=true
+                  ;;
+                firebase/firestore.indexes.json)
+                  deploy_firestore_indexes=true
+                  ;;
+                firebase/storage.rules)
+                  deploy_storage=true
+                  ;;
+              esac
+            done <<< "$changed_files"
+          fi
+
+          only_parts=()
+          [ "$deploy_firestore_rules" = "true" ] && only_parts+=("firestore:rules")
+          [ "$deploy_firestore_indexes" = "true" ] && only_parts+=("firestore:indexes")
+          [ "$deploy_storage" = "true" ] && only_parts+=("storage")
+          [ "$deploy_functions" = "true" ] && only_parts+=("functions")
+          [ "$deploy_hosting" = "true" ] && only_parts+=("hosting")
+
+          only="$(IFS=,; echo "${only_parts[*]:-}")"
+          has_targets=false
+          if [ -n "$only" ]; then
+            has_targets=true
+          else
+            echo "::notice::Skipping Firebase deploy because no deployable paths changed."
+          fi
+
+          {
+            echo "has_targets=$has_targets"
+            echo "functions=$deploy_functions"
+            echo "hosting=$deploy_hosting"
+            echo "only=$only"
+          } >> "$GITHUB_OUTPUT"
+          echo "Deploy targets: ${only:-<none>}"
 
       - name: Setup pnpm
-        if: steps.secrets.outputs.configured == 'true'
+        if: steps.secrets.outputs.configured == 'true' && (steps.targets.outputs.functions == 'true' || steps.targets.outputs.hosting == 'true')
         uses: pnpm/action-setup@v4
         with:
           version: 11
 
       - name: Setup Node.js 22
-        if: steps.secrets.outputs.configured == 'true'
+        if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ (steps.targets.outputs.functions == 'true' || steps.targets.outputs.hosting == 'true') && 'pnpm' || '' }}
 
       - name: Install dependencies
-        if: steps.secrets.outputs.configured == 'true'
+        if: steps.secrets.outputs.configured == 'true' && (steps.targets.outputs.functions == 'true' || steps.targets.outputs.hosting == 'true')
         run: pnpm install --frozen-lockfile
 
       # Same pin as CI. The deploy job does not start emulators, but it must not float onto 16 while verify stays on 15.
       - name: Install Firebase CLI
-        if: steps.secrets.outputs.configured == 'true'
+        if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true'
         run: npm install -g firebase-tools@15.40.0
 
       - name: Build production bundles
-        if: steps.secrets.outputs.configured == 'true'
+        if: steps.secrets.outputs.configured == 'true' && (steps.targets.outputs.functions == 'true' || steps.targets.outputs.hosting == 'true')
         env:
+          DEPLOY_FUNCTIONS: ${{ steps.targets.outputs.functions }}
+          DEPLOY_HOSTING: ${{ steps.targets.outputs.hosting }}
           VITE_AUTH_MODE: workos
           VITE_WORKOS_CLIENT_ID: ${{ secrets.VITE_WORKOS_CLIENT_ID }}
           VITE_WORKOS_API_HOSTNAME: ${{ secrets.VITE_WORKOS_API_HOSTNAME }}
           VITE_WORKOS_PERSIST_SESSION: ${{ vars.VITE_WORKOS_PERSIST_SESSION }}
         run: |
           pnpm --filter @agent-kanban/shared build
-          pnpm --filter @agent-kanban/api build
-          pnpm --filter @agent-kanban/web build
+          if [ "$DEPLOY_FUNCTIONS" = "true" ]; then
+            pnpm --filter @agent-kanban/api build
+          fi
+          if [ "$DEPLOY_HOSTING" = "true" ]; then
+            pnpm --filter @agent-kanban/web build
+          fi
 
       - name: Prepare Cloud Functions deployment manifest and runtime env
-        if: steps.secrets.outputs.configured == 'true'
+        if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.functions == 'true'
         env:
           HOUSEHOLD_TIMEZONE: ${{ secrets.HOUSEHOLD_TIMEZONE }}
           WORKOS_CLIENT_ID: ${{ secrets.VITE_WORKOS_CLIENT_ID }}
@@ -171,11 +261,12 @@ jobs:
             fs.writeFileSync("apps/api/.env", envContent, { mode: 0o600 });
           '
 
-      - name: Deploy Firestore, Storage, Functions, and Hosting
-        if: steps.secrets.outputs.configured == 'true'
+      - name: Deploy selected Firebase targets
+        if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true'
         env:
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DEPLOY_ONLY: ${{ steps.targets.outputs.only }}
         run: |
           CREDS_FILE="$RUNNER_TEMP/firebase-service-account.json"
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CREDS_FILE"
@@ -183,7 +274,7 @@ jobs:
           export GOOGLE_APPLICATION_CREDENTIALS="$CREDS_FILE"
           firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
-            --only firestore:rules,firestore:indexes,storage,functions,hosting \
+            --only "$DEPLOY_ONLY" \
             --non-interactive \
             --force
 

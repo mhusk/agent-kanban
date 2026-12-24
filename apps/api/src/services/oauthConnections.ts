@@ -82,10 +82,77 @@ export interface ResolveOrCreateOAuthConnectionInput {
   ) => Promise<WorkosAuthorizedApplication | null>;
 }
 
+interface PlanExistingOAuthInput {
+  clientId: string;
+  sessionId: string | null;
+  incomingClientInfo: string | null;
+  nowIso: string;
+  nowMs: number;
+}
+
+function planExistingOAuthConnectionUpdate(
+  data: Record<string, unknown>,
+  input: PlanExistingOAuthInput,
+): Record<string, unknown> {
+  const { clientId, sessionId, incomingClientInfo, nowIso, nowMs } = input;
+  const revokedSids = readStringArray(data.revokedSids);
+  const currentSessionId = readNullableString(data.oauthSessionId);
+  const isRevoked = data.revoked === true;
+  const platformUserEdited = data.platformUserEdited === true;
+  const storedClientInfoName = readNullableString(data.clientInfoName);
+  const storedWorkosAppName = readNullableString(data.workosAppName);
+  const storedLastUsedAt = readNullableString(data.lastUsedAt);
+  const currentPlatform =
+    typeof data.platform === 'string' && data.platform.trim().length > 0
+      ? data.platform.trim()
+      : deriveOauthHarnessPlatformName({ clientId });
+
+  if (sessionId !== null && revokedSids.includes(sessionId)) {
+    throw new AppError(401, 'CONNECTION_REVOKED', 'OAuth connection has been disconnected');
+  }
+
+  const updates: Record<string, unknown> = {};
+
+  if (isRevoked) {
+    const isFreshConsent =
+      sessionId !== null && sessionId !== currentSessionId && !revokedSids.includes(sessionId);
+    if (!isFreshConsent) {
+      throw new AppError(401, 'CONNECTION_REVOKED', 'OAuth connection has been disconnected');
+    }
+    updates.revoked = false;
+    updates.revokedUpstream = false;
+    updates.oauthSessionId = sessionId;
+  } else if (sessionId !== null && sessionId !== currentSessionId) {
+    updates.oauthSessionId = sessionId;
+  }
+
+  if (incomingClientInfo !== null && incomingClientInfo !== storedClientInfoName) {
+    updates.clientInfoName = incomingClientInfo;
+    if (!platformUserEdited && storedWorkosAppName === null) {
+      const upgradedPlatform = deriveOauthHarnessPlatformName({
+        workosAppName: null,
+        clientInfoName: incomingClientInfo,
+        clientId,
+      });
+      if (upgradedPlatform !== currentPlatform) {
+        updates.platform = upgradedPlatform;
+      }
+    }
+  }
+
+  const hasOtherUpdates = Object.keys(updates).length > 0;
+  if (hasOtherUpdates || shouldUpdateLastUsed(storedLastUsedAt, nowMs)) {
+    updates.lastUsedAt = nowIso;
+  }
+
+  return updates;
+}
+
 /**
  * Atomically resolves or creates a user's personal `authType: 'oauth'` agent
  * connection for a WorkOS Connect client ID.
  * - Rejects revoked consent `sid` values immediately with `401 CONNECTION_REVOKED`.
+ * - Short-circuits steady-state reads when no metadata or `lastUsedAt` update is due.
  * - Auto-reactivates a disconnected row when a fresh consent `sid` arrives,
  *   preserving user-edited `platform`, `defaultAgentName`, and `handle`.
  * - Never calls external HTTP inside the Firestore transaction.
@@ -100,10 +167,25 @@ export async function resolveOrCreateOAuthConnection(
   const nowMs = nowDate.getTime();
   const docId = oauthConnectionDocId(user.id, clientId);
   const connRef = db.collection('agentConnections').doc(docId);
+  const planInput: PlanExistingOAuthInput = {
+    clientId,
+    sessionId,
+    incomingClientInfo,
+    nowIso,
+    nowMs,
+  };
 
-  // Best-effort lookup before entering the Firestore transaction so no external
-  // HTTP runs inside a retryable transaction callback.
+  // Best-effort lookup before entering the Firestore transaction so steady-state
+  // throttled reads avoid a second read/transaction and no HTTP runs in a transaction.
   const preCheck = await connRef.get();
+  if (preCheck.exists) {
+    const preData = preCheck.data() ?? {};
+    const preUpdates = planExistingOAuthConnectionUpdate(preData, planInput);
+    if (Object.keys(preUpdates).length === 0) {
+      return parsePublicConnection(preCheck.id, preData);
+    }
+  }
+
   let workosApp: WorkosAuthorizedApplication | null = null;
   if (!preCheck.exists && config.workosApiKey && user.workosUserId) {
     const findFn = input.findWorkosAppFn ?? findUserAuthorizedApplicationByClientId;
@@ -151,56 +233,7 @@ export async function resolveOrCreateOAuthConnection(
     }
 
     const data = snap.data() ?? {};
-    const revokedSids = readStringArray(data.revokedSids);
-    const currentSessionId = readNullableString(data.oauthSessionId);
-    const isRevoked = data.revoked === true;
-    const platformUserEdited = data.platformUserEdited === true;
-    const storedClientInfoName = readNullableString(data.clientInfoName);
-    const storedWorkosAppName = readNullableString(data.workosAppName);
-    const storedLastUsedAt = readNullableString(data.lastUsedAt);
-    const currentPlatform =
-      typeof data.platform === 'string' && data.platform.trim().length > 0
-        ? data.platform.trim()
-        : deriveOauthHarnessPlatformName({ clientId });
-
-    if (sessionId !== null && revokedSids.includes(sessionId)) {
-      throw new AppError(401, 'CONNECTION_REVOKED', 'OAuth connection has been disconnected');
-    }
-
-    const updates: Record<string, unknown> = {};
-
-    if (isRevoked) {
-      const isFreshConsent =
-        sessionId !== null && sessionId !== currentSessionId && !revokedSids.includes(sessionId);
-      if (!isFreshConsent) {
-        throw new AppError(401, 'CONNECTION_REVOKED', 'OAuth connection has been disconnected');
-      }
-      updates.revoked = false;
-      updates.revokedUpstream = false;
-      updates.oauthSessionId = sessionId;
-    } else if (sessionId !== null && sessionId !== currentSessionId) {
-      updates.oauthSessionId = sessionId;
-    }
-
-    if (incomingClientInfo !== null && incomingClientInfo !== storedClientInfoName) {
-      updates.clientInfoName = incomingClientInfo;
-      if (!platformUserEdited && storedWorkosAppName === null) {
-        const upgradedPlatform = deriveOauthHarnessPlatformName({
-          workosAppName: null,
-          clientInfoName: incomingClientInfo,
-          clientId,
-        });
-        if (upgradedPlatform !== currentPlatform) {
-          updates.platform = upgradedPlatform;
-        }
-      }
-    }
-
-    const hasOtherUpdates = Object.keys(updates).length > 0;
-    if (hasOtherUpdates || shouldUpdateLastUsed(storedLastUsedAt, nowMs)) {
-      updates.lastUsedAt = nowIso;
-    }
-
+    const updates = planExistingOAuthConnectionUpdate(data, planInput);
     if (Object.keys(updates).length === 0) {
       return parsePublicConnection(snap.id, data);
     }

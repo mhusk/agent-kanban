@@ -26,6 +26,7 @@ export interface DailyMaintenanceResult {
   archivedCount: number;
   prunedEventsCount: number;
   prunedDeliveriesCount: number;
+  prunedIdempotencyKeysCount: number;
   backupOutputUri: string | null;
 }
 
@@ -94,7 +95,7 @@ async function defaultExportFirestoreBackup(outputUriPrefix: string): Promise<vo
 /**
  * Performs daily housekeeping:
  * 1. Auto-archives non-recurring `done` cards older than `AUTO_ARCHIVE_DAYS` (default 30).
- * 2. Prunes `events` and completed `webhookDeliveries` older than 30 days.
+ * 2. Prunes `events` and completed `webhookDeliveries` older than 30 days, plus expired `idempotencyKeys`.
  * 3. Triggers Firestore managed export to `gs://<BACKUP_BUCKET>/firestore/<YYYY-MM-DD>` if configured.
  */
 export async function runDailyMaintenance(
@@ -188,6 +189,15 @@ export async function runDailyMaintenance(
     .map((doc) => doc.ref);
   const prunedDeliveriesCount = await batchDeleteRefs(db, completedDeliveryRefs);
 
+  const expiredIdempotencySnap = await db
+    .collection('idempotencyKeys')
+    .where('expiresAt', '<', nowIso)
+    .get();
+  const prunedIdempotencyKeysCount = await batchDeleteRefs(
+    db,
+    expiredIdempotencySnap.docs.map((doc) => doc.ref),
+  );
+
   // 3. Managed Firestore export when BACKUP_BUCKET is configured
   let backupOutputUri: string | null = null;
   if (backupBucket !== null && backupBucket.trim().length > 0) {
@@ -201,6 +211,7 @@ export async function runDailyMaintenance(
     archivedCount,
     prunedEventsCount,
     prunedDeliveriesCount,
+    prunedIdempotencyKeysCount,
     backupOutputUri,
   };
 }
