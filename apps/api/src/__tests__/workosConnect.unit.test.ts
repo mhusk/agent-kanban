@@ -747,7 +747,7 @@ describe('MCP discovery routes', () => {
         resource: MCP_RESOURCE,
         authorization_servers: [AUTHKIT_DOMAIN],
         bearer_methods_supported: ['header'],
-        scopes_supported: ['openid', 'profile', 'email'],
+        scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
       });
 
       const asRes = await originalFetch(
@@ -756,6 +756,16 @@ describe('MCP discovery routes', () => {
       expect(asRes.status).toBe(200);
       expect(asRes.headers.get('cache-control')).toContain('no-store');
       expect(await asRes.json()).toEqual(mockMetadata);
+
+      const unauthMcpRes = await originalFetch(`http://127.0.0.1:${port}/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      });
+      expect(unauthMcpRes.status).toBe(401);
+      expect(unauthMcpRes.headers.get('www-authenticate')).toBe(
+        'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource"',
+      );
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.close((err) => (err ? reject(err) : resolve())),

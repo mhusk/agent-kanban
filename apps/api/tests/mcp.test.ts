@@ -108,7 +108,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(metadata.resource).toMatch(/\/mcp$/);
     expect(metadata.authorization_servers.length).toBeGreaterThan(0);
     expect(metadata.bearer_methods_supported).toEqual(['header']);
-    expect(metadata.scopes_supported).toEqual(['openid', 'profile', 'email']);
+    expect(metadata.scopes_supported).toEqual(['openid', 'profile', 'email', 'offline_access']);
 
     const unauthPost = await fetch(`${BASE_URL}/mcp`, {
       method: 'POST',
