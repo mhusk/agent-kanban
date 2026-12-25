@@ -146,7 +146,7 @@ export function createDevAuthRouter(config: AppConfig = getConfig()): Router {
         const sid = input.oauthSessionId ?? `sid_emu_${crypto.randomUUID()}`;
         const audience =
           input.audience ??
-          resolveMcpResourceUri(resolvePublicOrigin(req), liveConfig.publicAppOrigin);
+          resolveMcpResourceUri(resolvePublicOrigin(req, liveConfig), liveConfig.publicAppOrigin);
         const token = await signEmulatorMcpOauthToken(
           {
             sub,

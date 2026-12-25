@@ -100,13 +100,41 @@ export function assertEmulatorAuthAllowed(
   }
 }
 
-function parsePublicAppOrigin(raw: string | undefined): string | null {
+export function parsePublicAppOrigin(raw: string | undefined): string | null {
   const trimmed = optionalEnv(raw);
   if (trimmed === null) {
     return null;
   }
-  const stripped = trimmed.replace(/\/+$/, '');
-  return stripped.length > 0 ? stripped : null;
+
+  if (trimmed.includes('?') || trimmed.includes('#')) {
+    throw new Error('Invalid PUBLIC_APP_ORIGIN. Query strings and fragments are not allowed.');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `Invalid PUBLIC_APP_ORIGIN "${trimmed}". Expected an absolute HTTP(S) origin URL.`,
+    );
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `Invalid PUBLIC_APP_ORIGIN "${trimmed}". Expected an http:// or https:// origin URL.`,
+    );
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new Error('Invalid PUBLIC_APP_ORIGIN. Credentials are not allowed.');
+  }
+  if (parsed.search.length > 0 || parsed.hash.length > 0) {
+    throw new Error('Invalid PUBLIC_APP_ORIGIN. Query strings and fragments are not allowed.');
+  }
+  if (parsed.pathname !== '/' && parsed.pathname !== '') {
+    throw new Error('Invalid PUBLIC_APP_ORIGIN. Expected an origin without a path.');
+  }
+
+  return parsed.origin;
 }
 
 export function isPushConfigured(

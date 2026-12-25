@@ -471,8 +471,19 @@ export function createMcpAuthMiddleware(options: AuthMiddlewareOptions = {}): Re
 
         const unverifiedIssuer = readUnverifiedIssuer(token);
         if (isConnectTokenIssuer(unverifiedIssuer, config)) {
+          if (
+            config.authMode === 'workos' &&
+            config.workosAuthkitDomain &&
+            !config.publicAppOrigin
+          ) {
+            throw new AppError(
+              500,
+              'AUTH_MISCONFIGURED',
+              'PUBLIC_APP_ORIGIN must be configured for WorkOS MCP OAuth',
+            );
+          }
           const expectedAudience = resolveMcpResourceUri(
-            resolvePublicOrigin(req),
+            resolvePublicOrigin(req, config),
             config.publicAppOrigin,
           );
           const identity = await verifyConnectFn(token, expectedAudience, config);

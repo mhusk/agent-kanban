@@ -60,11 +60,11 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
       const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
-      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const config = configOverride ?? getConfig();
       const result = await createCardHandler(auth, req.body, {
         idempotencyKey,
-        publicOrigin: resolvePublicOrigin(req),
-        householdTimezone,
+        publicOrigin: resolvePublicOrigin(req, config),
+        householdTimezone: config.householdTimezone,
       });
       sendIdempotent(res, result);
     }),
