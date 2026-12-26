@@ -22,10 +22,11 @@ import {
   parseWorkosAuthkitDomain,
   resolveMcpResourceUri,
 } from '../lib/workosConnect.js';
-import { verifyWorkosConnectJwt } from '../middleware/auth.js';
+import { createMcpAuthMiddleware, verifyWorkosConnectJwt } from '../middleware/auth.js';
 import {
   LAST_USED_THROTTLE_MS,
   resolveOrCreateOAuthConnection,
+  stripInternalAgentConnectionFields,
 } from '../services/oauthConnections.js';
 import {
   clearMetadataCacheForTests,
@@ -422,6 +423,7 @@ describe('verifyWorkosConnectJwt', () => {
         aud: MCP_RESOURCE,
         client_id: 'https://antigravity.google/oauth/client.json',
         sid: 'sid_123',
+        iat: 1_798_020_000,
         email: 'Alex@Example.Test',
         email_verified: true,
       },
@@ -439,14 +441,16 @@ describe('verifyWorkosConnectJwt', () => {
       emailVerified: true,
       clientId: 'https://antigravity.google/oauth/client.json',
       sessionId: 'sid_123',
+      issuedAtMs: 1_798_020_000_000,
     });
   });
 
-  it('rejects sub_profile ai_agent, missing client_id, and verifier failures', async () => {
+  it('rejects sub_profile ai_agent, missing client_id, missing/invalid iat, and verifier failures', async () => {
     jwtVerifyMock.mockResolvedValueOnce({
       payload: {
         sub: 'workos_user_alex',
         client_id: 'client_a',
+        iat: 1_798_020_000,
         sub_profile: 'ai_agent',
       },
     });
@@ -455,7 +459,21 @@ describe('verifyWorkosConnectJwt', () => {
     ).rejects.toMatchObject({ statusCode: 401, code: 'INVALID_TOKEN' });
 
     jwtVerifyMock.mockResolvedValueOnce({
-      payload: { sub: 'workos_user_alex' },
+      payload: { sub: 'workos_user_alex', iat: 1_798_020_000 },
+    });
+    await expect(
+      verifyWorkosConnectJwt('jwt-token', MCP_RESOURCE, workosConfig()),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'INVALID_TOKEN' });
+
+    jwtVerifyMock.mockResolvedValueOnce({
+      payload: { sub: 'workos_user_alex', client_id: 'client_a' },
+    });
+    await expect(
+      verifyWorkosConnectJwt('jwt-token', MCP_RESOURCE, workosConfig()),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'INVALID_TOKEN' });
+
+    jwtVerifyMock.mockResolvedValueOnce({
+      payload: { sub: 'workos_user_alex', client_id: 'client_a', iat: Number.NaN },
     });
     await expect(
       verifyWorkosConnectJwt('jwt-token', MCP_RESOURCE, workosConfig()),
@@ -484,6 +502,8 @@ describe('verifyWorkosConnectJwt', () => {
     const ok = await verifyWorkosConnectJwt(token, 'http://127.0.0.1:5001/mcp', emuConfig);
     expect(ok.clientId).toBe('client_mcp_harness');
     expect(ok.sessionId).toBe('sid_emu_1');
+    expect(Number.isFinite(ok.issuedAtMs)).toBe(true);
+    expect(ok.issuedAtMs).toBeGreaterThan(0);
     expect(EMULATOR_MCP_OAUTH_ISSUER).toMatch(/^https:\/\//);
 
     await expect(
@@ -501,12 +521,15 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
     const now = () => new Date(nowMs);
     const clientId = 'client_dcr_harness_01';
 
+    const sid1IssuedAtMs = nowMs;
+
     // 1. First request without clientInfo.name uses shortened fallback
     const created = await resolveOrCreateOAuthConnection({
       db: fake.db,
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_1',
+      issuedAtMs: sid1IssuedAtMs,
       config: { workosApiKey: null },
       now,
     });
@@ -521,6 +544,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_1',
+      issuedAtMs: sid1IssuedAtMs,
       config: { workosApiKey: null },
       now,
     });
@@ -533,6 +557,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_1',
+      issuedAtMs: sid1IssuedAtMs,
       clientInfoName: 'antigravity',
       config: { workosApiKey: null },
       now,
@@ -546,6 +571,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_1',
+      issuedAtMs: sid1IssuedAtMs,
       config: { workosApiKey: null },
       now,
     });
@@ -563,6 +589,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_1',
+      issuedAtMs: sid1IssuedAtMs,
       clientInfoName: 'antigravity-v2',
       config: { workosApiKey: null },
       now,
@@ -576,13 +603,19 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       rotateAgentConnectionHandler(ALEX_AUTH, created.id, { db: fake.db, now }),
     ).rejects.toMatchObject({ statusCode: 400, code: 'NOT_API_KEY_CONNECTION' });
 
-    // 7. Local disconnect records sid_1 in revokedSids and rejects immediately
+    // 7. Local disconnect records sid_1 in revokedSids and revokedAt, and rejects immediately
+    nowMs += 5_000;
     const disconnected = await revokeAgentConnectionHandler(ALEX_AUTH, created.id, {
       db: fake.db,
       config: { workosApiKey: null },
+      now,
     });
     expect(disconnected.connection.revoked).toBe(true);
     expect(disconnected.connection.revokedUpstream).toBe(false);
+    expect('revokedAt' in disconnected.connection).toBe(false);
+    expect(fake.readDoc('agentConnections', created.id)?.revokedAt).toBe(
+      new Date(nowMs).toISOString(),
+    );
 
     await expect(
       resolveOrCreateOAuthConnection({
@@ -590,25 +623,29 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
         user: ALEX_USER,
         clientId,
         sessionId: 'sid_1',
+        issuedAtMs: sid1IssuedAtMs,
         config: { workosApiKey: null },
         now,
       }),
     ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
 
-    // 8. Re-enable restores access when not revoked upstream
+    // 8. Re-enable clears revokedAt and restores access when not revoked upstream
     const reenabled = await reenableAgentConnectionHandler(ALEX_AUTH, created.id, { db: fake.db });
     expect(reenabled.connection.revoked).toBe(false);
+    expect(fake.readDoc('agentConnections', created.id)?.revokedAt).toBeNull();
     const afterReenable = await resolveOrCreateOAuthConnection({
       db: fake.db,
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_1',
+      issuedAtMs: sid1IssuedAtMs,
       config: { workosApiKey: null },
       now,
     });
     expect(afterReenable.platform).toBe('My Antigravity');
 
     // 9. Disconnect with WORKOS_API_KEY revokes upstream and blocks local re-enable
+    nowMs += 5_000;
     const findWorkosAppFn = vi.fn().mockResolvedValue({
       applicationId: 'conn_app_xyz',
       clientId,
@@ -620,6 +657,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       config: { workosApiKey: 'workos_api_key_placeholder' },
       findWorkosAppFn,
       revokeWorkosAppFn,
+      now,
     });
     expect(findWorkosAppFn).toHaveBeenCalledTimes(1);
     expect(revokeWorkosAppFn).toHaveBeenCalledWith(
@@ -633,12 +671,15 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       reenableAgentConnectionHandler(ALEX_AUTH, created.id, { db: fake.db }),
     ).rejects.toMatchObject({ statusCode: 400, code: 'REVOKED_UPSTREAM' });
 
-    // 10. Fresh consent sid auto-reactivates preserving custom fields; old sid stays blocked
+    // 10. Fresh consent sid issued strictly after revokedAt auto-reactivates preserving custom fields; old sid stays blocked
+    nowMs += 2_000;
+    const sid2IssuedAtMs = nowMs;
     const reactivated = await resolveOrCreateOAuthConnection({
       db: fake.db,
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_2',
+      issuedAtMs: sid2IssuedAtMs,
       config: { workosApiKey: null },
       now,
     });
@@ -654,6 +695,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
         user: ALEX_USER,
         clientId,
         sessionId: 'sid_1',
+        issuedAtMs: sid1IssuedAtMs,
         config: { workosApiKey: null },
         now,
       }),
@@ -720,11 +762,13 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
     const now = () => new Date(nowMs);
     const clientId = 'client_fast_path_01';
 
+    const activeIssuedAtMs = nowMs;
     await resolveOrCreateOAuthConnection({
       db: fake.db,
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_active',
+      issuedAtMs: activeIssuedAtMs,
       config: { workosApiKey: null },
       now,
     });
@@ -737,6 +781,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
       user: ALEX_USER,
       clientId,
       sessionId: 'sid_active',
+      issuedAtMs: activeIssuedAtMs,
       config: { workosApiKey: null },
       now,
     });
@@ -746,6 +791,7 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
     await revokeAgentConnectionHandler(ALEX_AUTH, steady.id, {
       db: fake.db,
       config: { workosApiKey: null },
+      now,
     });
     txSpy.mockClear();
 
@@ -755,11 +801,302 @@ describe('OAuth connection lifecycle (auto-create, naming, disconnect, re-enable
         user: ALEX_USER,
         clientId,
         sessionId: 'sid_active',
+        issuedAtMs: activeIssuedAtMs,
         config: { workosApiKey: null },
         now,
       }),
     ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
     expect(txSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects prior multi-session tokens after revocation and only reactivates when iat > revokedAt', async () => {
+    const fake = createFakeFirestore({
+      users: { [ALEX_USER.id]: { ...ALEX_USER } },
+    });
+    let nowMs = Date.parse('2026-12-23T10:00:00.000Z');
+    const now = () => new Date(nowMs);
+    const clientId = 'client_multisession_01';
+
+    // 1. Session 1 connects at T0
+    const sidOldIssuedAtMs = nowMs;
+    const conn = await resolveOrCreateOAuthConnection({
+      db: fake.db,
+      user: ALEX_USER,
+      clientId,
+      sessionId: 'sid_old_1',
+      issuedAtMs: sidOldIssuedAtMs,
+      config: { workosApiKey: null },
+      now,
+    });
+
+    // 2. Session 2 overwrites oauthSessionId at T1
+    nowMs = Date.parse('2026-12-23T10:01:00.000Z');
+    const sidNewIssuedAtMs = nowMs;
+    await resolveOrCreateOAuthConnection({
+      db: fake.db,
+      user: ALEX_USER,
+      clientId,
+      sessionId: 'sid_new_2',
+      issuedAtMs: sidNewIssuedAtMs,
+      config: { workosApiKey: null },
+      now,
+    });
+
+    // 3. Human revokes connection at T2 (with sub-second precision)
+    nowMs = Date.parse('2026-12-23T10:02:00.400Z');
+    await revokeAgentConnectionHandler(ALEX_AUTH, conn.id, {
+      db: fake.db,
+      config: { workosApiKey: null },
+      now,
+    });
+
+    // 4. Both sid_new_2 and sid_old_1 are rejected with 401 CONNECTION_REVOKED
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_new_2',
+        issuedAtMs: sidNewIssuedAtMs,
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_old_1',
+        issuedAtMs: sidOldIssuedAtMs,
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    // 5. Same-second token (iat truncated to 10:02:00.000Z <= 10:02:00.400Z) and missing issuedAtMs are also rejected
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_same_second',
+        issuedAtMs: Date.parse('2026-12-23T10:02:00.000Z'),
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_missing_iat',
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    // Connection must still be revoked
+    expect(fake.readDoc('agentConnections', conn.id)?.revoked).toBe(true);
+
+    // 6. Fresh consent token issued strictly after revokedAt (10:02:01.000Z > 10:02:00.400Z) auto-reactivates
+    nowMs = Date.parse('2026-12-23T10:02:01.000Z');
+    const sidFreshIssuedAtMs = nowMs;
+    const reactivated = await resolveOrCreateOAuthConnection({
+      db: fake.db,
+      user: ALEX_USER,
+      clientId,
+      sessionId: 'sid_fresh_3',
+      issuedAtMs: sidFreshIssuedAtMs,
+      config: { workosApiKey: null },
+      now,
+    });
+    expect(reactivated.revoked).toBe(false);
+    expect(reactivated.revokedUpstream).toBe(false);
+    expect('revokedAt' in reactivated).toBe(false);
+
+    // 7. Even after reactivation, pre-revocation sid_old_1 remains rejected on steady-state checks
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_old_1',
+        issuedAtMs: sidOldIssuedAtMs,
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    // stripInternalAgentConnectionFields omits revokedAt
+    expect(
+      stripInternalAgentConnectionFields({ id: 'c1', revokedAt: '2026-12-23T10:02:00.400Z' }),
+    ).toEqual({
+      id: 'c1',
+    });
+  });
+
+  it('blocks prior-session replay end-to-end through createMcpAuthMiddleware after revocation', async () => {
+    const actualJose = await vi.importActual<typeof import('jose')>('jose');
+    jwtVerifyMock.mockImplementation(actualJose.jwtVerify);
+
+    const fake = createFakeFirestore({
+      users: { [ALEX_USER.id]: { ...ALEX_USER } },
+    });
+    const emuConfig = readConfig({ AUTH_MODE: 'emulator', NODE_ENV: 'test' });
+    const audience = 'http://127.0.0.1:5001/mcp';
+    const clientId = 'client_middleware_replay_01';
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const jwtSidOld = await signEmulatorMcpOauthToken(
+      {
+        sub: ALEX_USER.workosUserId!,
+        email: ALEX_USER.email,
+        clientId,
+        sid: 'sid_old_1',
+        audience,
+        issuedAt: nowSec - 120,
+      },
+      emuConfig,
+    );
+    const jwtSidNew = await signEmulatorMcpOauthToken(
+      {
+        sub: ALEX_USER.workosUserId!,
+        email: ALEX_USER.email,
+        clientId,
+        sid: 'sid_new_2',
+        audience,
+        issuedAt: nowSec - 60,
+      },
+      emuConfig,
+    );
+    const jwtSidFresh = await signEmulatorMcpOauthToken(
+      {
+        sub: ALEX_USER.workosUserId!,
+        email: ALEX_USER.email,
+        clientId,
+        sid: 'sid_fresh_3',
+        audience,
+        issuedAt: nowSec + 5,
+      },
+      emuConfig,
+    );
+
+    const middleware = createMcpAuthMiddleware({
+      getConfigFn: () => emuConfig,
+      getDbFn: () => fake.db,
+    });
+
+    const runMiddleware = (token: string) => {
+      const req = {
+        protocol: 'http',
+        body: {},
+        header: (name: string) => {
+          const lower = name.toLowerCase();
+          if (lower === 'authorization') return `Bearer ${token}`;
+          if (lower === 'host') return '127.0.0.1:5001';
+          return undefined;
+        },
+        auth: undefined as AuthContext | undefined,
+      };
+      return new Promise<{ err: unknown; auth: AuthContext | undefined }>((resolve) => {
+        middleware(req as never, {} as never, (err?: unknown) => resolve({ err, auth: req.auth }));
+      });
+    };
+
+    const first = await runMiddleware(jwtSidOld);
+    expect(first.err).toBeUndefined();
+    const connectionId = first.auth?.connectionId;
+    expect(connectionId).toBeTruthy();
+
+    const second = await runMiddleware(jwtSidNew);
+    expect(second.err).toBeUndefined();
+
+    await revokeAgentConnectionHandler(ALEX_AUTH, connectionId!, {
+      db: fake.db,
+      config: { workosApiKey: null },
+      now: () => new Date(nowSec * 1000),
+    });
+
+    const replayOld = await runMiddleware(jwtSidOld);
+    expect(replayOld.err).toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+    expect(fake.readDoc('agentConnections', connectionId!)?.revoked).toBe(true);
+
+    const replayNew = await runMiddleware(jwtSidNew);
+    expect(replayNew.err).toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    const fresh = await runMiddleware(jwtSidFresh);
+    expect(fresh.err).toBeUndefined();
+    expect(fake.readDoc('agentConnections', connectionId!)?.revoked).toBe(false);
+  });
+
+  it('preserves backward compatibility for legacy revoked records lacking revokedAt', async () => {
+    const clientId = 'client_legacy_revoked';
+    const docId = oauthConnectionDocId(ALEX_USER.id, clientId);
+    const fake = createFakeFirestore({
+      users: { [ALEX_USER.id]: { ...ALEX_USER } },
+      agentConnections: {
+        [docId]: {
+          id: docId,
+          ownerUserId: ALEX_USER.id,
+          platform: 'Legacy Harness',
+          defaultAgentName: null,
+          handle: null,
+          authType: 'oauth',
+          keyPrefix: null,
+          oauthClientId: clientId,
+          oauthApplicationId: null,
+          oauthSessionId: 'sid_legacy_1',
+          revokedSids: ['sid_legacy_1'],
+          lastUsedAt: '2026-12-23T10:00:00.000Z',
+          revokedUpstream: false,
+          revoked: true,
+          rotatedAt: null,
+          createdAt: '2026-12-23T10:00:00.000Z',
+        },
+      },
+    });
+    const now = () => new Date('2026-12-23T10:05:00.000Z');
+
+    // Revoked sid still blocked
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_legacy_1',
+        issuedAtMs: Date.parse('2026-12-23T10:05:00.000Z'),
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    // Missing issuedAtMs blocked even when revokedAt is absent
+    await expect(
+      resolveOrCreateOAuthConnection({
+        db: fake.db,
+        user: ALEX_USER,
+        clientId,
+        sessionId: 'sid_legacy_2',
+        config: { workosApiKey: null },
+        now,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401, code: 'CONNECTION_REVOKED' });
+
+    // Fresh consent sid with valid issuedAtMs can reactivate legacy record
+    const reactivated = await resolveOrCreateOAuthConnection({
+      db: fake.db,
+      user: ALEX_USER,
+      clientId,
+      sessionId: 'sid_legacy_2',
+      issuedAtMs: Date.parse('2026-12-23T10:05:00.000Z'),
+      config: { workosApiKey: null },
+      now,
+    });
+    expect(reactivated.revoked).toBe(false);
   });
 });
 

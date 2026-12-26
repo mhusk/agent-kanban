@@ -31,6 +31,7 @@ export interface EmulatorMcpOauthTokenClaims {
   sid?: string;
   audience: string;
   subProfile?: string;
+  issuedAt?: number;
   expiresIn?: string;
 }
 
@@ -209,7 +210,7 @@ export async function signEmulatorMcpOauthToken(
     .setSubject(claims.sub)
     .setIssuer(EMULATOR_MCP_OAUTH_ISSUER)
     .setAudience(claims.audience)
-    .setIssuedAt()
+    .setIssuedAt(claims.issuedAt)
     .setExpirationTime(claims.expiresIn ?? '1h')
     .sign(privateKey);
 }

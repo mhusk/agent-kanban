@@ -234,6 +234,7 @@ export async function resolveAllowlistedUser(
 export interface VerifiedConnectJwtIdentity extends VerifiedJwtIdentity {
   clientId: string;
   sessionId: string | null;
+  issuedAtMs: number;
 }
 
 /**
@@ -290,6 +291,11 @@ export async function verifyWorkosConnectJwt(
 
   const rawSid = typeof payload.sid === 'string' ? payload.sid.trim() : '';
   const sessionId = rawSid.length > 0 ? rawSid : null;
+  const rawIat = payload.iat;
+  if (typeof rawIat !== 'number' || !Number.isFinite(rawIat) || rawIat <= 0) {
+    throw new AppError(401, 'INVALID_TOKEN', 'Authentication token is missing issued-at claim');
+  }
+  const issuedAtMs = Math.floor(rawIat) * 1000;
   const emailVerified = payload.email_verified === true;
   const rawEmail = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : null;
   const email = rawEmail && rawEmail.length > 0 ? rawEmail : null;
@@ -300,6 +306,7 @@ export async function verifyWorkosConnectJwt(
     emailVerified,
     clientId,
     sessionId,
+    issuedAtMs,
   };
 }
 
@@ -494,6 +501,7 @@ export function createMcpAuthMiddleware(options: AuthMiddlewareOptions = {}): Re
             user,
             clientId: identity.clientId,
             sessionId: identity.sessionId,
+            issuedAtMs: identity.issuedAtMs,
             clientInfoName,
             config,
           });
