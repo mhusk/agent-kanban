@@ -72,11 +72,19 @@ export function trackingErrorMessage(error: unknown): string {
   return SHIP24_TRACKER_ERROR_REASON;
 }
 
-export function trackerIndexId(trackerId: string): string {
+export function trackerIndexId(trackerId: string, cardId: string): string {
+  return `id_${trackerId}__${cardId}`;
+}
+
+export function trackingNumberIndexId(trackingNumber: string, cardId: string): string {
+  return `tn_${trackingNumber}__${cardId}`;
+}
+
+function legacyTrackerIndexId(trackerId: string): string {
   return `id_${trackerId}`;
 }
 
-export function trackingNumberIndexId(trackingNumber: string): string {
+function legacyTrackingNumberIndexId(trackingNumber: string): string {
   return `tn_${trackingNumber}`;
 }
 
@@ -220,13 +228,37 @@ export async function attachShip24Tracker(
   }
 }
 
-export async function deleteShipmentIndex(db: Firestore, shipment: Shipment): Promise<void> {
-  const batch = db.batch();
-  batch.delete(db.collection(INDEX_COLLECTION).doc(trackingNumberIndexId(shipment.trackingNumber)));
+export async function deleteShipmentIndex(
+  db: Firestore,
+  cardId: string,
+  shipment: Shipment,
+): Promise<void> {
+  const scopedRefs = [
+    db.collection(INDEX_COLLECTION).doc(trackingNumberIndexId(shipment.trackingNumber, cardId)),
+  ];
+  const legacyRefs = [
+    db.collection(INDEX_COLLECTION).doc(legacyTrackingNumberIndexId(shipment.trackingNumber)),
+  ];
   if (shipment.trackerId !== null) {
-    batch.delete(db.collection(INDEX_COLLECTION).doc(trackerIndexId(shipment.trackerId)));
+    scopedRefs.push(
+      db.collection(INDEX_COLLECTION).doc(trackerIndexId(shipment.trackerId, cardId)),
+    );
+    legacyRefs.push(db.collection(INDEX_COLLECTION).doc(legacyTrackerIndexId(shipment.trackerId)));
   }
-  await batch.commit();
+
+  await db.runTransaction(async (tx) => {
+    const legacySnaps = await Promise.all(legacyRefs.map((ref) => tx.get(ref)));
+    for (const ref of scopedRefs) {
+      tx.delete(ref);
+    }
+    for (let index = 0; index < legacyRefs.length; index += 1) {
+      const snap = legacySnaps[index];
+      const ref = legacyRefs[index];
+      if (snap?.exists && ref !== undefined && snap.data()?.cardId === cardId) {
+        tx.delete(ref);
+      }
+    }
+  });
 }
 
 export interface ApplyShip24Deps {
@@ -239,13 +271,52 @@ export async function applyShip24Snapshot(
   snapshot: Ship24Snapshot,
   deps: ApplyShip24Deps = {},
 ): Promise<'applied' | 'missing' | 'noop'> {
-  const located = await locateShipment(db, snapshot);
-  if (located === null) {
+  const locations = await locateShipments(db, snapshot);
+  if (locations.length === 0) {
     return 'missing';
   }
   const now = deps.now ?? new Date();
   const timeZone = deps.timeZone ?? getConfig().householdTimezone;
 
+  let applied = false;
+  let nooped = false;
+  let firstError: unknown = null;
+
+  for (const located of locations) {
+    try {
+      const result = await applyShip24SnapshotToCard(db, located, snapshot, now, timeZone);
+      if (result === 'applied') {
+        applied = true;
+      } else if (result === 'noop') {
+        nooped = true;
+      }
+    } catch (error) {
+      if (firstError === null) {
+        firstError = error;
+      }
+      logCaughtError('Ship24 snapshot fan-out failed for card', error);
+    }
+  }
+
+  if (firstError !== null) {
+    throw firstError;
+  }
+  if (applied) {
+    return 'applied';
+  }
+  if (nooped) {
+    return 'noop';
+  }
+  return 'missing';
+}
+
+async function applyShip24SnapshotToCard(
+  db: Firestore,
+  located: { cardId: string; trackingNumber: string },
+  snapshot: Ship24Snapshot,
+  now: Date,
+  timeZone: string,
+): Promise<'applied' | 'missing' | 'noop'> {
   const outcome = await db.runTransaction(async (tx) => {
     const cardRef = db.collection('cards').doc(located.cardId);
     const snap = await tx.get(cardRef);
@@ -261,6 +332,16 @@ export async function applyShip24Snapshot(
     if (shipment === undefined) {
       return { kind: 'missing' as const };
     }
+
+    const legacyRefs = [
+      db.collection(INDEX_COLLECTION).doc(legacyTrackingNumberIndexId(shipment.trackingNumber)),
+    ];
+    if (shipment.trackerId !== null) {
+      legacyRefs.push(
+        db.collection(INDEX_COLLECTION).doc(legacyTrackerIndexId(shipment.trackerId)),
+      );
+    }
+    const legacySnaps = await Promise.all(legacyRefs.map((ref) => tx.get(ref)));
 
     const nowIso = nextMonotonicIso(existing.updatedAt, now);
     const plan = planShipmentSync(shipment, snapshot, nowIso);
@@ -351,6 +432,17 @@ export async function applyShip24Snapshot(
 
     tx.set(cardRef, nextCard);
     writeShipmentIndex(tx, db, nextCard.id, plan.shipment);
+    for (let index = 0; index < legacyRefs.length; index += 1) {
+      const legacySnap = legacySnaps[index];
+      const legacyRef = legacyRefs[index];
+      if (
+        legacySnap?.exists &&
+        legacyRef !== undefined &&
+        legacySnap.data()?.cardId === nextCard.id
+      ) {
+        tx.delete(legacyRef);
+      }
+    }
     return {
       kind: 'applied' as const,
       complete: plan.complete,
@@ -368,7 +460,7 @@ export async function applyShip24Snapshot(
       systemAuth(outcome.card),
       outcome.card.id,
       { note: `Delivered: ${outcome.trackingNumber}` },
-      { now: () => now, householdTimezone: timeZone },
+      { db, now: () => now, householdTimezone: timeZone },
     );
   } catch (error) {
     logCaughtError('Ship24 delivery completion failed', error);
@@ -398,7 +490,7 @@ export async function runShip24Poll(
   const client = deps.client ?? createShip24Client(apiKey);
   const cutoff = now.getTime() - STALE_MS;
   const snap = await db.collection(INDEX_COLLECTION).where('active', '==', true).limit(40).get();
-  const stale = snap.docs
+  const sortedStale = snap.docs
     .map((doc) => ({ id: doc.id, data: doc.data() }))
     .filter((row) => {
       const trackerId = row.data.trackerId;
@@ -416,15 +508,24 @@ export async function runShip24Poll(
       const leftMs = Date.parse(String(left.data.lastSyncedAt ?? ''));
       const rightMs = Date.parse(String(right.data.lastSyncedAt ?? ''));
       return (Number.isFinite(leftMs) ? leftMs : 0) - (Number.isFinite(rightMs) ? rightMs : 0);
-    })
-    .slice(0, POLL_HTTP_LIMIT);
+    });
 
-  let refreshed = 0;
-  for (const row of stale) {
+  const seenTrackers = new Set<string>();
+  const staleTrackerIds: string[] = [];
+  for (const row of sortedStale) {
     const trackerId = row.data.trackerId;
-    if (typeof trackerId !== 'string') {
+    if (typeof trackerId !== 'string' || seenTrackers.has(trackerId)) {
       continue;
     }
+    seenTrackers.add(trackerId);
+    staleTrackerIds.push(trackerId);
+    if (staleTrackerIds.length >= POLL_HTTP_LIMIT) {
+      break;
+    }
+  }
+
+  let refreshed = 0;
+  for (const trackerId of staleTrackerIds) {
     try {
       const snapshot = await client.getTrackerResults(trackerId);
       if (snapshot === null) {
@@ -439,7 +540,7 @@ export async function runShip24Poll(
       logCaughtError('Ship24 poll refresh failed', error);
     }
   }
-  return { checked: stale.length, refreshed };
+  return { checked: staleTrackerIds.length, refreshed };
 }
 
 async function readMonthCount(db: Firestore, now: Date): Promise<number> {
@@ -487,7 +588,7 @@ function countFromSnap(snap: DocumentSnapshot): number {
 async function writeNumberIndex(db: Firestore, cardId: string, shipment: Shipment): Promise<void> {
   await db
     .collection(INDEX_COLLECTION)
-    .doc(trackingNumberIndexId(shipment.trackingNumber))
+    .doc(trackingNumberIndexId(shipment.trackingNumber, cardId))
     .set(indexRecord(cardId, shipment), { merge: true });
 }
 
@@ -499,16 +600,20 @@ function writeShipmentIndex(
 ): void {
   const record = indexRecord(cardId, shipment);
   tx.set(
-    db.collection(INDEX_COLLECTION).doc(trackingNumberIndexId(shipment.trackingNumber)),
+    db.collection(INDEX_COLLECTION).doc(trackingNumberIndexId(shipment.trackingNumber, cardId)),
     record,
     {
       merge: true,
     },
   );
   if (shipment.trackerId !== null) {
-    tx.set(db.collection(INDEX_COLLECTION).doc(trackerIndexId(shipment.trackerId)), record, {
-      merge: true,
-    });
+    tx.set(
+      db.collection(INDEX_COLLECTION).doc(trackerIndexId(shipment.trackerId, cardId)),
+      record,
+      {
+        merge: true,
+      },
+    );
   }
 }
 
@@ -564,28 +669,75 @@ async function patchShipment(
   });
 }
 
-async function locateShipment(
+const LOCATE_LIMIT = 50;
+
+async function locateShipments(
   db: Firestore,
   snapshot: Ship24Snapshot,
-): Promise<{ cardId: string; trackingNumber: string } | null> {
-  if (snapshot.trackerId !== null) {
-    const byTracker = await db
-      .collection(INDEX_COLLECTION)
-      .doc(trackerIndexId(snapshot.trackerId))
-      .get();
-    const located = readLocation(byTracker.data());
-    if (located !== null) {
-      return located;
+): Promise<Array<{ cardId: string; trackingNumber: string }>> {
+  const indexCollection = db.collection(INDEX_COLLECTION);
+  const matched = new Map<string, { cardId: string; trackingNumber: string }>();
+  const addData = (data: unknown): void => {
+    const location = readLocation(data);
+    if (location !== null) {
+      matched.set(`${location.cardId}\0${location.trackingNumber}`, location);
     }
+  };
+
+  const tasks: Array<Promise<void>> = [];
+
+  if (snapshot.trackerId !== null) {
+    const trackerId = snapshot.trackerId;
+    tasks.push(
+      indexCollection
+        .where('trackerId', '==', trackerId)
+        .limit(LOCATE_LIMIT)
+        .get()
+        .then((snap) => {
+          for (const doc of snap.docs) {
+            addData(doc.data());
+          }
+        }),
+    );
+    tasks.push(
+      indexCollection
+        .doc(legacyTrackerIndexId(trackerId))
+        .get()
+        .then((snap) => {
+          if (snap.exists) {
+            addData(snap.data());
+          }
+        }),
+    );
   }
+
   if (snapshot.trackingNumber !== null) {
-    const byNumber = await db
-      .collection(INDEX_COLLECTION)
-      .doc(trackingNumberIndexId(snapshot.trackingNumber))
-      .get();
-    return readLocation(byNumber.data());
+    const trackingNumber = snapshot.trackingNumber;
+    tasks.push(
+      indexCollection
+        .where('trackingNumber', '==', trackingNumber)
+        .limit(LOCATE_LIMIT)
+        .get()
+        .then((snap) => {
+          for (const doc of snap.docs) {
+            addData(doc.data());
+          }
+        }),
+    );
+    tasks.push(
+      indexCollection
+        .doc(legacyTrackingNumberIndexId(trackingNumber))
+        .get()
+        .then((snap) => {
+          if (snap.exists) {
+            addData(snap.data());
+          }
+        }),
+    );
   }
-  return null;
+
+  await Promise.all(tasks);
+  return [...matched.values()];
 }
 
 function readLocation(data: unknown): {
