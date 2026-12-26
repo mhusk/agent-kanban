@@ -178,7 +178,7 @@ export async function removeCardShipmentHandler(
 
   if (removed !== null) {
     try {
-      await deleteShipmentIndex(db, removed);
+      await deleteShipmentIndex(db, cardId, removed);
     } catch (error) {
       logCaughtError('Shipment index delete failed', error);
     }
