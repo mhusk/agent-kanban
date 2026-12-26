@@ -1336,13 +1336,15 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     });
     expect(allowedAfterReenable.status).toBe(200);
 
-    // 7. Disconnect again -> fresh consent sid auto-reactivates preserving custom metadata; old sid stays 401
+    // 7. Disconnect again -> fresh consent sid issued after revocation auto-reactivates preserving custom metadata; old sid stays 401
     const disconnectAgain = await fetch(`${BASE_URL}/api/agent-connections/${agConn!.id}`, {
       method: 'DELETE',
       headers: { authorization: `Bearer ${alexToken}` },
     });
     expect(disconnectAgain.status).toBe(200);
 
+    // JWT `iat` has 1-second resolution; wait until the next second so fresh consent has iat > revokedAt.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
     const freshAgToken = await mintOauthToken('alex', 'client_dcr_antigravity_01', 'sid_ag_2');
     const agClientFresh = await connectNamed(freshAgToken, 'antigravity');
     const freshComment = await agClientFresh.callTool({
