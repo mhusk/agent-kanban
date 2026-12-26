@@ -18,6 +18,7 @@ export function stripInternalAgentConnectionFields(
     hashedKey: _hashedKey,
     oauthSessionId: _oauthSessionId,
     revokedSids: _revokedSids,
+    revokedAt: _revokedAt,
     platformUserEdited: _platformUserEdited,
     clientInfoName: _clientInfoName,
     workosAppName: _workosAppName,
@@ -56,6 +57,17 @@ function readNullableString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function parseRevokedAtMs(value: unknown): number | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    return Number.POSITIVE_INFINITY;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+}
+
 function shouldUpdateLastUsed(existingIso: string | null, nowMs: number): boolean {
   if (existingIso === null) {
     return true;
@@ -72,6 +84,7 @@ export interface ResolveOrCreateOAuthConnectionInput {
   user: User;
   clientId: string;
   sessionId: string | null;
+  issuedAtMs?: number | null;
   clientInfoName?: string | null;
   config: Pick<AppConfig, 'workosApiKey'>;
   now?: () => Date;
@@ -85,6 +98,7 @@ export interface ResolveOrCreateOAuthConnectionInput {
 interface PlanExistingOAuthInput {
   clientId: string;
   sessionId: string | null;
+  issuedAtMs: number | null;
   incomingClientInfo: string | null;
   nowIso: string;
   nowMs: number;
@@ -94,9 +108,10 @@ function planExistingOAuthConnectionUpdate(
   data: Record<string, unknown>,
   input: PlanExistingOAuthInput,
 ): Record<string, unknown> {
-  const { clientId, sessionId, incomingClientInfo, nowIso, nowMs } = input;
+  const { clientId, sessionId, issuedAtMs, incomingClientInfo, nowIso, nowMs } = input;
   const revokedSids = readStringArray(data.revokedSids);
   const currentSessionId = readNullableString(data.oauthSessionId);
+  const revokedAtMs = parseRevokedAtMs(data.revokedAt);
   const isRevoked = data.revoked === true;
   const platformUserEdited = data.platformUserEdited === true;
   const storedClientInfoName = readNullableString(data.clientInfoName);
@@ -111,11 +126,20 @@ function planExistingOAuthConnectionUpdate(
     throw new AppError(401, 'CONNECTION_REVOKED', 'OAuth connection has been disconnected');
   }
 
+  if (revokedAtMs !== null && (issuedAtMs === null || issuedAtMs <= revokedAtMs)) {
+    throw new AppError(401, 'CONNECTION_REVOKED', 'OAuth connection has been disconnected');
+  }
+
   const updates: Record<string, unknown> = {};
 
   if (isRevoked) {
+    const isIssuedAfterRevocation =
+      issuedAtMs !== null && (revokedAtMs === null || issuedAtMs > revokedAtMs);
     const isFreshConsent =
-      sessionId !== null && sessionId !== currentSessionId && !revokedSids.includes(sessionId);
+      sessionId !== null &&
+      sessionId !== currentSessionId &&
+      !revokedSids.includes(sessionId) &&
+      isIssuedAfterRevocation;
     if (!isFreshConsent) {
       throw new AppError(401, 'CONNECTION_REVOKED', 'OAuth connection has been disconnected');
     }
@@ -161,6 +185,10 @@ export async function resolveOrCreateOAuthConnection(
   input: ResolveOrCreateOAuthConnectionInput,
 ): Promise<AgentConnection> {
   const { db, user, clientId, sessionId, config } = input;
+  const issuedAtMs =
+    typeof input.issuedAtMs === 'number' && Number.isFinite(input.issuedAtMs)
+      ? input.issuedAtMs
+      : null;
   const incomingClientInfo = readNullableString(input.clientInfoName);
   const nowDate = (input.now ?? (() => new Date()))();
   const nowIso = nowDate.toISOString();
@@ -170,6 +198,7 @@ export async function resolveOrCreateOAuthConnection(
   const planInput: PlanExistingOAuthInput = {
     clientId,
     sessionId,
+    issuedAtMs,
     incomingClientInfo,
     nowIso,
     nowMs,
@@ -224,6 +253,7 @@ export async function resolveOrCreateOAuthConnection(
         ...connection,
         oauthSessionId: sessionId,
         revokedSids: [],
+        revokedAt: null,
         platformUserEdited: false,
         clientInfoName: incomingClientInfo,
         workosAppName,

@@ -326,6 +326,7 @@ export async function revokeAgentConnectionHandler(
   const connectionId = parseWithSchema(EntityIdSchema, rawConnectionId, 'Invalid connection ID');
   const db = deps.db ?? getDb();
   const config = deps.config ?? getConfig();
+  const nowIso = (deps.now ?? (() => new Date()))().toISOString();
   const connRef = db.collection('agentConnections').doc(connectionId);
 
   const localResult = await db.runTransaction(async (tx) => {
@@ -349,8 +350,13 @@ export async function revokeAgentConnectionHandler(
     if (!existing.revoked) {
       updates.revoked = true;
     }
-    if (existing.authType === 'oauth' && currentSid !== null) {
-      updates.revokedSids = nextRevokedSids;
+    if (existing.authType === 'oauth') {
+      if (currentSid !== null) {
+        updates.revokedSids = nextRevokedSids;
+      }
+      if (!existing.revoked || typeof data.revokedAt !== 'string' || data.revokedAt.trim() === '') {
+        updates.revokedAt = nowIso;
+      }
     }
 
     if (Object.keys(updates).length > 0) {
@@ -474,6 +480,7 @@ export async function reenableAgentConnectionHandler(
     tx.update(connRef, {
       revoked: false,
       revokedSids: nextRevokedSids,
+      revokedAt: null,
     });
 
     const updated = AgentConnectionSchema.parse({
