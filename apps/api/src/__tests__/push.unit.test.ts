@@ -1,3 +1,7 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns';
+import https from 'node:https';
+import net from 'node:net';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Event, EventType } from '@agent-kanban/shared';
 import { write } from 'firebase-functions/logger';
@@ -14,15 +18,18 @@ import {
   buildPushPlanForEvent,
   buildServerDeclarativePushPayload,
   clearVapidHeaderCache,
+  createPinnedPushAgent,
   dispatchEventPush,
   formatPushTopic,
   getCachedVapidAuthorizationHeader,
   getPushConfig,
   hashPushEndpoint,
   MAX_WEB_PUSH_PAYLOAD_BYTES,
+  PUSH_TIMEOUT_MS,
   readPushErrorDetails,
   sendTestPush,
   upsertPushSubscription,
+  type PushSendOptions,
 } from '../services/webPush.js';
 
 function makeEvent(partial: Partial<Event> & { type: EventType }): Event {
@@ -673,6 +680,217 @@ describe('Web Push endpoint SSRF protection', () => {
       unreadCount: 1,
     });
   });
+
+  it('passes a DNS-pinned https.Agent and explicit timeout to sendPushFn and destroys the agent', async () => {
+    const config = makeConfiguredPushConfig();
+    const stored = makeStoredSubRecord('https://web.push.apple.com/sub/pinned-1');
+    const destroySpy = vi.spyOn(https.Agent.prototype, 'destroy');
+
+    try {
+      const { db } = createFakePushDb([stored]);
+      let capturedOptions: PushSendOptions | undefined;
+      const sendPushFn = vi.fn(
+        async (_sub: unknown, _payload: string, options: PushSendOptions) => {
+          capturedOptions = options;
+          return { statusCode: 201 };
+        },
+      );
+
+      const result = await sendTestPush(
+        { userId: 'user-alex' },
+        {
+          db,
+          config,
+          sendPushFn,
+          resolveHost: async () => ['17.57.145.10'],
+        },
+      );
+
+      expect(result).toEqual({ sent: 1, failed: 0, removed: 0, unreadCount: 1 });
+      expect(capturedOptions?.agent).toBeInstanceOf(https.Agent);
+      expect((capturedOptions?.agent as https.Agent & { keepAlive?: boolean }).keepAlive).toBe(
+        false,
+      );
+      expect(capturedOptions?.timeout).toBe(PUSH_TIMEOUT_MS);
+      expect(destroySpy.mock.instances).toContain(capturedOptions?.agent);
+
+      // Verify the pinned agent is also destroyed when sendPushFn throws.
+      destroySpy.mockClear();
+      const { db: dbFail } = createFakePushDb([stored]);
+      let failingAgent: https.Agent | undefined;
+      const throwingSendPushFn = vi.fn(
+        async (_sub: unknown, _payload: string, options: PushSendOptions) => {
+          failingAgent = options.agent;
+          throw new Error('Socket timeout');
+        },
+      );
+
+      const failedResult = await sendTestPush(
+        { userId: 'user-alex' },
+        {
+          db: dbFail,
+          config,
+          sendPushFn: throwingSendPushFn,
+          resolveHost: async () => ['17.57.145.10'],
+          logger: { warn: vi.fn(), error: vi.fn() },
+        },
+      );
+
+      expect(failedResult).toEqual({ sent: 0, failed: 1, removed: 0, unreadCount: 1 });
+      expect(failingAgent).toBeInstanceOf(https.Agent);
+      expect(destroySpy.mock.instances).toContain(failingAgent);
+    } finally {
+      destroySpy.mockRestore();
+    }
+  });
+
+  it('pins lookups in createPinnedPushAgent for single and all modes and rejects mismatched hostnames', async () => {
+    type AgentWithLookup = https.Agent & {
+      options: {
+        lookup?: (
+          hostname: string,
+          options: dns.LookupOptions | number,
+          callback: (
+            err: NodeJS.ErrnoException | null,
+            address: string | dns.LookupAddress[],
+            family?: number,
+          ) => void,
+        ) => void;
+      };
+    };
+
+    const dualAgent = createPinnedPushAgent('rebind.example.test', [
+      '93.184.216.34',
+      '2001:4860:4860::8888',
+    ]) as AgentWithLookup;
+    const ipv4OnlyAgent = createPinnedPushAgent('ipv4.example.test', [
+      '93.184.216.34',
+    ]) as AgentWithLookup;
+
+    const invokeLookup = (
+      agent: AgentWithLookup,
+      hostname: string,
+      options: dns.LookupOptions | number,
+    ) =>
+      new Promise<{
+        err: NodeJS.ErrnoException | null;
+        address: string | dns.LookupAddress[];
+        family?: number;
+      }>((resolve) => {
+        expect(agent.options.lookup).toBeTypeOf('function');
+        agent.options.lookup!(hostname, options, (err, address, family) => {
+          resolve({ err, address, family });
+        });
+      });
+
+    try {
+      const allResult = await invokeLookup(dualAgent, 'REBIND.EXAMPLE.TEST.', { all: true });
+      expect(allResult.err).toBeNull();
+      expect(allResult.address).toEqual([
+        { address: '93.184.216.34', family: 4 },
+        { address: '2001:4860:4860::8888', family: 6 },
+      ]);
+
+      const singleResult = await invokeLookup(dualAgent, 'rebind.example.test', {});
+      expect(singleResult.err).toBeNull();
+      expect(singleResult.address).toBe('93.184.216.34');
+      expect(singleResult.family).toBe(4);
+
+      const v6Result = await invokeLookup(dualAgent, 'rebind.example.test', { family: 6 });
+      expect(v6Result.err).toBeNull();
+      expect(v6Result.address).toBe('2001:4860:4860::8888');
+      expect(v6Result.family).toBe(6);
+
+      const mismatchResult = await invokeLookup(dualAgent, 'other.example.test', { all: true });
+      expect(mismatchResult.err).toBeInstanceOf(Error);
+      expect(mismatchResult.err?.code).toBe('ENOTFOUND');
+
+      const missingFamilyResult = await invokeLookup(ipv4OnlyAgent, 'ipv4.example.test', {
+        family: 6,
+      });
+      expect(missingFamilyResult.err).toBeInstanceOf(Error);
+      expect(missingFamilyResult.err?.code).toBe('ENOTFOUND');
+    } finally {
+      dualAgent.destroy();
+      ipv4OnlyAgent.destroy();
+    }
+  });
+
+  it('blocks a simulated TOCTOU DNS rebind where resolveHost returns a public IP while dns.lookup returns 127.0.0.1', async () => {
+    let loopbackConnections = 0;
+    const loopbackServer = net.createServer((socket) => {
+      loopbackConnections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => loopbackServer.listen(0, '127.0.0.1', resolve));
+    const serverAddress = loopbackServer.address();
+    if (!serverAddress || typeof serverAddress === 'string') {
+      throw new Error('Expected TCP server address');
+    }
+
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    const endpoint = `https://rebind.example.test:${serverAddress.port}/inert-push-canary`;
+    const stored: FakePushDocRecord = {
+      id: hashPushEndpoint(endpoint),
+      data: {
+        id: hashPushEndpoint(endpoint),
+        ownerUserId: 'user-alex',
+        endpoint,
+        p256dh: ecdh.getPublicKey().toString('base64url'),
+        auth: crypto.randomBytes(16).toString('base64url'),
+        expirationTime: null,
+        createdAt: '2026-06-01T12:00:00.000Z',
+        updatedAt: '2026-06-01T12:00:00.000Z',
+      },
+    };
+
+    const { db } = createFakePushDb([stored]);
+    const config = makeConfiguredPushConfig();
+    const logger = { warn: vi.fn(), error: vi.fn() };
+    const dnsLookupSpy = vi.spyOn(dns, 'lookup').mockImplementation(((
+      _hostname: string,
+      optionsOrCb: unknown,
+      maybeCb?: unknown,
+    ) => {
+      const callback = (typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb) as (
+        err: NodeJS.ErrnoException | null,
+        address: string | dns.LookupAddress[],
+        family?: number,
+      ) => void;
+      const all =
+        typeof optionsOrCb === 'object' &&
+        optionsOrCb !== null &&
+        (optionsOrCb as dns.LookupOptions).all === true;
+      if (all) {
+        callback(null, [{ address: '127.0.0.1', family: 4 }]);
+      } else {
+        callback(null, '127.0.0.1', 4);
+      }
+    }) as typeof dns.lookup);
+
+    try {
+      // Real sendNotification is used (no mock sendPushFn).
+      // Pre-flight resolveHost returns a public IP, while unpinned dns.lookup rebinds to 127.0.0.1.
+      const result = await sendTestPush(
+        { userId: 'user-alex' },
+        {
+          db,
+          config,
+          resolveHost: async () => ['93.184.216.34'],
+          logger,
+        },
+      );
+
+      expect(loopbackConnections).toBe(0);
+      expect(dnsLookupSpy).not.toHaveBeenCalled();
+      expect(result.sent).toBe(0);
+      expect(result.failed).toBe(1);
+    } finally {
+      dnsLookupSpy.mockRestore();
+      await new Promise<void>((resolve) => loopbackServer.close(() => resolve()));
+    }
+  }, 15_000);
 
   it('sanitizes push delivery error details and avoids logging raw upstream response bodies verbatim', () => {
     expect(
