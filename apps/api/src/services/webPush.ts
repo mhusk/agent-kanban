@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import https from 'node:https';
+import { isIP } from 'node:net';
 import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { getVapidHeaders, sendNotification } from 'web-push';
 import {
@@ -16,7 +18,8 @@ import { logCaughtError, redactLogText, safeLogId } from '../lib/errorLog.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import {
-  webhookDeliveryRefusal,
+  normalizeWebhookHostname,
+  resolveVerifiedWebhookDestination,
   webhookUrlSyntaxRefusal,
   type WebhookHostResolver,
 } from '../lib/webhookDestination.js';
@@ -28,6 +31,7 @@ export const PUSH_STATE_COLLECTION = 'pushState';
 export const DECLARATIVE_WEB_PUSH_MARKER = 8030 as const;
 export const MAX_WEB_PUSH_PAYLOAD_BYTES = 3993;
 export const PUSH_TTL_SECONDS = 86400;
+export const PUSH_TIMEOUT_MS = 5000;
 export const VAPID_JWT_LIFETIME_SECONDS = 12 * 60 * 60;
 export const VAPID_JWT_REFRESH_MARGIN_SECONDS = 60 * 60;
 
@@ -61,6 +65,8 @@ export interface PushSendOptions {
   topic: string;
   contentEncoding: 'aes128gcm';
   headers: Record<string, string>;
+  agent?: https.Agent;
+  timeout?: number;
 }
 
 export interface PushSendResult {
@@ -558,6 +564,67 @@ export function readPushErrorDetails(error: unknown): {
   return { statusCode, apnsId, reason };
 }
 
+export function createPinnedPushAgent(
+  expectedHost: string,
+  addresses: readonly string[],
+): https.Agent {
+  const normalizedExpectedHost = normalizeWebhookHostname(expectedHost);
+  const entries = addresses
+    .map((address) => ({ address, family: isIP(address) }))
+    .filter(
+      (entry): entry is { address: string; family: 4 | 6 } =>
+        entry.family === 4 || entry.family === 6,
+    );
+
+  return new https.Agent({
+    keepAlive: false,
+    lookup(hostname, options, callback) {
+      const normalized = normalizeWebhookHostname(hostname);
+      if (normalized !== normalizedExpectedHost) {
+        const err = Object.assign(
+          new Error(`Unexpected hostname "${hostname}" during pinned push delivery`),
+          { code: 'ENOTFOUND' },
+        );
+        callback(err, '', 4);
+        return;
+      }
+
+      const rawFamily =
+        typeof options === 'number'
+          ? options
+          : typeof options === 'object' && options !== null
+            ? options.family
+            : undefined;
+      const requestedFamily =
+        rawFamily === 4 || rawFamily === 'IPv4'
+          ? 4
+          : rawFamily === 6 || rawFamily === 'IPv6'
+            ? 6
+            : undefined;
+      const filtered =
+        requestedFamily === 4 || requestedFamily === 6
+          ? entries.filter((entry) => entry.family === requestedFamily)
+          : entries;
+
+      if (filtered.length === 0) {
+        const err = Object.assign(new Error(`No pinned IP address available for "${hostname}"`), {
+          code: 'ENOTFOUND',
+        });
+        callback(err, '', 4);
+        return;
+      }
+
+      if (typeof options === 'object' && options !== null && options.all === true) {
+        callback(null, filtered);
+        return;
+      }
+
+      const first = filtered[0]!;
+      callback(null, first.address, first.family);
+    },
+  });
+}
+
 async function deliverToSubscriptions(params: {
   db: Firestore;
   config: AppConfig;
@@ -636,26 +703,28 @@ async function deliverToSubscriptions(params: {
         return;
       }
 
-      const deliveryRefusal = await webhookDeliveryRefusal(sub.endpoint, {
+      const destination = await resolveVerifiedWebhookDestination(sub.endpoint, {
         allowLoopbackHttp: false,
         resolveHost: params.resolveHost,
       });
-      if (deliveryRefusal !== null) {
-        if (deliveryRefusal.includes('resolved to non-public address')) {
+      if (!destination.ok) {
+        if (destination.refusal.includes('resolved to non-public address')) {
           params.logger.warn(
-            `Push delivery refused for doc "${safeLogId(docSnap.id) ?? 'unknown'}", deleting: ${deliveryRefusal}`,
+            `Push delivery refused for doc "${safeLogId(docSnap.id) ?? 'unknown'}", deleting: ${destination.refusal}`,
           );
           await docSnap.ref.delete();
           removed += 1;
         } else {
           params.logger.warn(
-            `Push delivery refused for doc "${safeLogId(docSnap.id) ?? 'unknown'}": ${deliveryRefusal}`,
+            `Push delivery refused for doc "${safeLogId(docSnap.id) ?? 'unknown'}": ${destination.refusal}`,
           );
           failed += 1;
         }
         return;
       }
 
+      const expectedHost = normalizeWebhookHostname(new URL(sub.endpoint).hostname);
+      const pinnedAgent = createPinnedPushAgent(expectedHost, destination.addresses);
       try {
         const authorization = getCachedVapidAuthorizationHeader({
           endpoint: sub.endpoint,
@@ -679,6 +748,8 @@ async function deliverToSubscriptions(params: {
             headers: {
               Authorization: authorization,
             },
+            agent: pinnedAgent,
+            timeout: PUSH_TIMEOUT_MS,
           },
         );
         sent += 1;
@@ -705,6 +776,8 @@ async function deliverToSubscriptions(params: {
         params.logger.error(
           `Push delivery rejected (status=${details.statusCode ?? 'unknown'}, apns-id=${details.apnsId ?? 'none'}, reason=${details.reason})`,
         );
+      } finally {
+        pinnedAgent.destroy();
       }
     }),
   );
