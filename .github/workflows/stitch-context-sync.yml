@@ -1,0 +1,119 @@
+name: Stitch Context Sync
+
+on:
+  schedule:
+    # Weekly on Monday at 09:00 UTC
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Validate payloads and run static analysis without pushing live contexts to Stitch'
+        required: false
+        type: boolean
+        default: false
+      lookback_days:
+        description: 'Number of days of Cloud Logging and Cloud Monitoring telemetry to aggregate'
+        required: false
+        type: string
+        default: '7'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: stitch-context-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Weekly Telemetry & Static Analysis to Stitch Loop
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check GCP and Stitch credentials
+        id: config
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          GCP_SERVICE_ACCOUNT_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY || secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID || secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          auth_mode="none"
+          if [ -n "$GCP_WORKLOAD_IDENTITY_PROVIDER" ] && [ -n "$GCP_SERVICE_ACCOUNT" ]; then
+            auth_mode="wif"
+          elif [ -n "$GCP_SERVICE_ACCOUNT_KEY" ]; then
+            auth_mode="sa_key"
+          fi
+
+          if [ "$DRY_RUN" != "true" ] && [ -z "$STITCH_API_KEY" ]; then
+            echo "::error::STITCH_API_KEY secret is required for live Stitch context sync. Configure STITCH_API_KEY or run with dry_run=true."
+            exit 1
+          fi
+
+          if [ "$auth_mode" = "none" ] || [ -z "$GCP_PROJECT_ID" ]; then
+            echo "::notice::GCP credentials or GCP_PROJECT_ID/FIREBASE_PROJECT_ID not configured; live Cloud Logging and Cloud Monitoring queries will be skipped and static analysis snapshots will still be validated/synced."
+          fi
+
+          echo "auth_mode=$auth_mode" >> "$GITHUB_OUTPUT"
+          echo "has_project=$([ -n "$GCP_PROJECT_ID" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        id: gcp_auth_wif
+        if: steps.config.outputs.auth_mode == 'wif'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER || secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+
+      - name: Authenticate to Google Cloud (Service Account Key fallback)
+        id: gcp_auth_key
+        if: steps.config.outputs.auth_mode == 'sa_key'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY || secrets.FIREBASE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+
+      - name: Install and configure Stitch CLI
+        env:
+          STITCH_WORKSPACE_ID: ${{ vars.STITCH_WORKSPACE_ID || '2311aa2c-582e-46b9-a8ca-dd22975dab33' }}
+        run: |
+          set -euo pipefail
+          npm install -g @google/stitch
+          stitch enable loop
+          stitch config set workspace "$STITCH_WORKSPACE_ID"
+
+      - name: Collect telemetry and sync contexts to Stitch Loop
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          LOOKBACK_DAYS: ${{ inputs.lookback_days || '7' }}
+          STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
+          STITCH_WORKSPACE_ID: ${{ vars.STITCH_WORKSPACE_ID || '2311aa2c-582e-46b9-a8ca-dd22975dab33' }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID || secrets.FIREBASE_PROJECT_ID }}
+          GCP_ACCESS_TOKEN: ${{ steps.gcp_auth_wif.outputs.access_token || steps.gcp_auth_key.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          args=(
+            scripts/stitch-context-sync.mjs
+            --workspace "$STITCH_WORKSPACE_ID"
+            --days "$LOOKBACK_DAYS"
+          )
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          node "${args[@]}"

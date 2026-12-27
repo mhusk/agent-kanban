@@ -31,6 +31,9 @@ storage-debug.log*
 # Local secret files in any directory
 **/.secret.local
 
+# Stitch CLI local workspace config
+.stitch.json
+
 # Build outputs & caches
 dist/
 build/
