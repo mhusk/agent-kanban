@@ -19,12 +19,14 @@ export interface AppConfig {
   vapidPrivateKey: string | null;
   vapidSubject: string | null;
   publicAppOrigin: string | null;
+  authCacheTtlMs: number;
   isEmulator: boolean;
   isTest: boolean;
 }
 
 const DEFAULT_HOUSEHOLD_TIMEZONE = 'UTC';
 const DEFAULT_AUTO_ARCHIVE_DAYS = 30;
+export const DEFAULT_AUTH_CACHE_TTL_MS = 60_000;
 
 function optionalEnv(value: string | undefined): string | null {
   if (value === undefined) {
@@ -73,6 +75,25 @@ function parseAutoArchiveDays(raw: string | undefined): number {
   const parsed = Number.parseInt(trimmed, 10);
   if (!Number.isSafeInteger(parsed) || parsed < 1) {
     throw new Error(`Invalid AUTO_ARCHIVE_DAYS "${trimmed}". Expected an integer >= 1.`);
+  }
+  return parsed;
+}
+
+function parseAuthCacheTtlMs(raw: string | undefined, isEmulator: boolean): number {
+  const trimmed = optionalEnv(raw);
+  if (trimmed === null) {
+    // The Firebase Functions Emulator spawns multiple worker processes for
+    // concurrent requests (e.g. MCP GET + POST), so local in-process cache
+    // eviction on one worker does not reach sibling workers during integration
+    // tests. Default to 0 in the emulator unless explicitly overridden.
+    return isEmulator ? 0 : DEFAULT_AUTH_CACHE_TTL_MS;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid AUTH_CACHE_TTL_MS "${trimmed}". Expected a non-negative integer.`);
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`Invalid AUTH_CACHE_TTL_MS "${trimmed}". Expected an integer >= 0.`);
   }
   return parsed;
 }
@@ -171,6 +192,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     vapidPrivateKey: optionalEnv(env.VAPID_PRIVATE_KEY),
     vapidSubject: optionalEnv(env.VAPID_SUBJECT),
     publicAppOrigin: parsePublicAppOrigin(env.PUBLIC_APP_ORIGIN),
+    authCacheTtlMs: parseAuthCacheTtlMs(env.AUTH_CACHE_TTL_MS, isEmulator),
     isEmulator,
     isTest,
   };

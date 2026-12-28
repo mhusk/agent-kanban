@@ -15,6 +15,7 @@ import type { HandlerDeps } from './cards.js';
 
 import type { AppConfig } from '../config.js';
 import { getConfig } from '../config.js';
+import { evictAgentConnectionCache } from '../middleware/auth.js';
 import {
   MAX_REVOKED_SIDS,
   stripInternalAgentConnectionFields,
@@ -176,7 +177,7 @@ export async function updateAgentConnectionHandler(
   const db = deps.db ?? getDb();
   const connRef = db.collection('agentConnections').doc(connectionId);
 
-  return db.runTransaction(async (tx) => {
+  const { connection, hashedKey } = await db.runTransaction(async (tx) => {
     const snap = await tx.get(connRef);
     const data = snap.exists ? (snap.data() ?? {}) : null;
     if (!data || data.ownerUserId !== auth.userId) {
@@ -239,8 +240,20 @@ export async function updateAgentConnectionHandler(
 
     tx.update(connRef, updates);
 
-    return { connection: updated };
+    return {
+      connection: updated,
+      hashedKey: typeof data.hashedKey === 'string' ? data.hashedKey : null,
+    };
   });
+
+  evictAgentConnectionCache({
+    connectionId: connection.id,
+    hashedKey,
+    ownerUserId: connection.ownerUserId,
+    oauthClientId: connection.oauthClientId,
+  });
+
+  return { connection };
 }
 
 export async function rotateAgentConnectionHandler(
@@ -253,7 +266,7 @@ export async function rotateAgentConnectionHandler(
   const nowIso = (deps.now ?? (() => new Date()))().toISOString();
   const connRef = db.collection('agentConnections').doc(connectionId);
 
-  return db.runTransaction(async (tx) => {
+  const { connection, apiKey, oldHashedKey } = await db.runTransaction(async (tx) => {
     const snap = await tx.get(connRef);
     const data = snap.exists ? (snap.data() ?? {}) : null;
     if (!data || data.ownerUserId !== auth.userId) {
@@ -284,8 +297,19 @@ export async function rotateAgentConnectionHandler(
     return {
       connection: updated,
       apiKey: fullKey,
+      oldHashedKey: typeof data.hashedKey === 'string' ? data.hashedKey : null,
     };
   });
+
+  evictAgentConnectionCache({
+    connectionId: connection.id,
+    hashedKey: oldHashedKey,
+  });
+
+  return {
+    connection,
+    apiKey,
+  };
 }
 
 export interface RevokeAgentConnectionDeps extends HandlerDeps {
@@ -368,7 +392,17 @@ export async function revokeAgentConnectionHandler(
       revoked: true,
     });
 
-    return { connection: updated };
+    return {
+      connection: updated,
+      hashedKey: typeof data.hashedKey === 'string' ? data.hashedKey : null,
+    };
+  });
+
+  evictAgentConnectionCache({
+    connectionId: localResult.connection.id,
+    hashedKey: localResult.hashedKey,
+    ownerUserId: localResult.connection.ownerUserId,
+    oauthClientId: localResult.connection.oauthClientId,
   });
 
   // Upstream WorkOS revocation runs outside the Firestore transaction so local
@@ -406,7 +440,7 @@ export async function revokeAgentConnectionHandler(
     }
   }
 
-  return localResult;
+  return { connection: conn };
 }
 
 export async function reenableAgentConnectionHandler(
@@ -418,7 +452,7 @@ export async function reenableAgentConnectionHandler(
   const db = deps.db ?? getDb();
   const connRef = db.collection('agentConnections').doc(connectionId);
 
-  return db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(connRef);
     const data = snap.exists ? (snap.data() ?? {}) : null;
     if (!data || data.ownerUserId !== auth.userId) {
@@ -489,4 +523,12 @@ export async function reenableAgentConnectionHandler(
     });
     return { connection: updated };
   });
+
+  evictAgentConnectionCache({
+    connectionId: result.connection.id,
+    ownerUserId: result.connection.ownerUserId,
+    oauthClientId: result.connection.oauthClientId,
+  });
+
+  return result;
 }

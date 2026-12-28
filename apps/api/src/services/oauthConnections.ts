@@ -9,7 +9,7 @@ import {
 } from './workosConnectClient.js';
 
 export const MAX_REVOKED_SIDS = 50;
-export const LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
+export const LAST_USED_THROTTLE_MS = 15 * 60 * 1000;
 
 export function stripInternalAgentConnectionFields(
   rawData: Record<string, unknown>,
@@ -68,7 +68,11 @@ function parseRevokedAtMs(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
 }
 
-function shouldUpdateLastUsed(existingIso: string | null, nowMs: number): boolean {
+export function shouldUpdateLastUsed(
+  existingIso: string | null,
+  nowMs: number,
+  throttleMs: number = LAST_USED_THROTTLE_MS,
+): boolean {
   if (existingIso === null) {
     return true;
   }
@@ -76,7 +80,7 @@ function shouldUpdateLastUsed(existingIso: string | null, nowMs: number): boolea
   if (!Number.isFinite(existingMs)) {
     return true;
   }
-  return nowMs - existingMs >= LAST_USED_THROTTLE_MS;
+  return nowMs - existingMs >= throttleMs;
 }
 
 export interface ResolveOrCreateOAuthConnectionInput {
