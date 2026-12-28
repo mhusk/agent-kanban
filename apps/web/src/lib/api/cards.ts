@@ -59,43 +59,45 @@ export async function fetchCards(
   return CardSchema.array().parse(data.cards);
 }
 
-export async function searchCards(
+export interface CardSearchPage {
+  cards: Card[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export interface SearchCardsPageOptions {
+  archived?: 'true' | 'false' | 'all';
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+export async function searchCardsPage(
   getAccessToken: AccessTokenProvider,
   q: string,
-  archived: 'true' | 'false' | 'all' = 'false',
-  signal?: AbortSignal,
-): Promise<Card[]> {
-  const cards: Card[] = [];
-  const seenCursors = new Set<string>();
-  let cursor: string | undefined;
-  for (let page = 0; page < 50; page += 1) {
-    const params = new URLSearchParams({ q, archived });
-    if (cursor !== undefined) {
-      params.set('cursor', cursor);
-    }
-    const data = await apiRequest<{
-      cards: unknown;
-      hasMore?: boolean;
-      nextCursor?: string | null;
-    }>(`/api/cards/search?${params.toString()}`, {
-      getAccessToken,
-      signal,
-    });
-    cards.push(...CardSchema.array().parse(data.cards));
-    if (
-      data.hasMore !== true ||
-      typeof data.nextCursor !== 'string' ||
-      data.nextCursor.length === 0
-    ) {
-      break;
-    }
-    if (seenCursors.has(data.nextCursor)) {
-      break;
-    }
-    seenCursors.add(data.nextCursor);
-    cursor = data.nextCursor;
+  options: SearchCardsPageOptions = {},
+): Promise<CardSearchPage> {
+  const { archived = 'false', cursor, signal } = options;
+  const params = new URLSearchParams({ q, archived });
+  if (cursor !== undefined && cursor.length > 0) {
+    params.set('cursor', cursor);
   }
-  return cards;
+  const data = await apiRequest<{
+    cards: unknown;
+    hasMore?: boolean;
+    nextCursor?: string | null;
+  }>(`/api/cards/search?${params.toString()}`, {
+    getAccessToken,
+    signal,
+  });
+  const nextCursor =
+    data.hasMore === true && typeof data.nextCursor === 'string' && data.nextCursor.length > 0
+      ? data.nextCursor
+      : null;
+  return {
+    cards: CardSchema.array().parse(data.cards),
+    hasMore: nextCursor !== null,
+    nextCursor,
+  };
 }
 
 export async function fetchCard(

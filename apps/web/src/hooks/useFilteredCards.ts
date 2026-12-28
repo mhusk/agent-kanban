@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { Card, CardStatus, User } from '@agent-kanban/shared';
-import { fetchCards, fetchHouseholdUsers, searchCards } from '../lib/api.js';
+import { fetchCards, fetchHouseholdUsers, searchCardsPage } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import { flattenSearchPages, nextSearchPageParam } from '../lib/cardSearch.js';
 import { TAGS_QUERY_KEY, cardMatchesSelectedTag, collectAvailableTags } from '../lib/tagPicker.js';
 
 export function invalidateCardsAndTags(queryClient: QueryClient): Promise<void> {
@@ -72,6 +73,7 @@ export function useFilteredCards({
   }, [searchText]);
 
   const statusKey = statuses.join(',');
+  const isSearching = debouncedSearch.length > 0;
 
   const usersQuery = useQuery({
     queryKey: ['users'],
@@ -79,18 +81,9 @@ export function useFilteredCards({
     staleTime: 60_000,
   });
 
-  const cardsQuery = useQuery({
-    queryKey: [
-      'cards',
-      { status: statusKey, archived, includeAllArchivedStatuses, sort, q: debouncedSearch },
-    ],
+  const listQuery = useQuery({
+    queryKey: ['cards', { status: statusKey, archived, includeAllArchivedStatuses, sort }],
     queryFn: async ({ signal }) => {
-      if (debouncedSearch.length > 0) {
-        const searched = await searchCards(getAccessToken, debouncedSearch, archived, signal);
-        return searched.filter(
-          (card) => statuses.includes(card.status) || (includeAllArchivedStatuses && card.archived),
-        );
-      }
       if (includeAllArchivedStatuses) {
         const fetched = await fetchCards(
           getAccessToken,
@@ -112,12 +105,59 @@ export function useFilteredCards({
         signal,
       );
     },
+    enabled: !isSearching,
   });
+
+  const searchQuery = useInfiniteQuery({
+    queryKey: [
+      'cards',
+      'search',
+      { status: statusKey, archived, includeAllArchivedStatuses, sort, q: debouncedSearch },
+    ],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      searchCardsPage(getAccessToken, debouncedSearch, {
+        archived,
+        cursor: pageParam,
+        signal,
+      }),
+    getNextPageParam: nextSearchPageParam,
+    enabled: isSearching,
+  });
+
+  useEffect(() => {
+    if (
+      isSearching &&
+      searchQuery.hasNextPage &&
+      !searchQuery.isFetchingNextPage &&
+      !searchQuery.isError
+    ) {
+      void searchQuery.fetchNextPage();
+    }
+  }, [
+    isSearching,
+    searchQuery.fetchNextPage,
+    searchQuery.hasNextPage,
+    searchQuery.isError,
+    searchQuery.isFetchingNextPage,
+  ]);
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
-  const allStatusCards = useMemo(() => cardsQuery.data ?? [], [cardsQuery.data]);
+  const searchedCards = useMemo(() => {
+    if (!isSearching) {
+      return [];
+    }
+    return flattenSearchPages(searchQuery.data?.pages).filter(
+      (card) => statuses.includes(card.status) || (includeAllArchivedStatuses && card.archived),
+    );
+  }, [includeAllArchivedStatuses, isSearching, searchQuery.data?.pages, statuses]);
+
+  const allStatusCards = useMemo(
+    () => (isSearching ? searchedCards : (listQuery.data ?? [])),
+    [isSearching, listQuery.data, searchedCards],
+  );
 
   const availableTags = useMemo(() => collectAvailableTags(allStatusCards), [allStatusCards]);
 
@@ -161,10 +201,10 @@ export function useFilteredCards({
     allStatusCards,
     users,
     usersById,
-    isLoading: cardsQuery.isPending,
-    isFetching: cardsQuery.isFetching,
-    error: cardsQuery.error,
-    refetch: () => cardsQuery.refetch(),
+    isLoading: isSearching ? searchQuery.isPending : listQuery.isPending,
+    isFetching: isSearching ? searchQuery.isFetching : listQuery.isFetching,
+    error: isSearching ? searchQuery.error : listQuery.error,
+    refetch: () => (isSearching ? searchQuery.refetch() : listQuery.refetch()),
     hasActiveFilters,
     clearFilters,
   };
