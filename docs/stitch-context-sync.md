@@ -2,7 +2,7 @@
 
 The weekly Stitch Context Sync workflow (`.github/workflows/stitch-context-sync.yml`) collects production telemetry and static-analysis snapshots and pushes them into Stitch Loop via `@google/stitch`.
 
-By default it targets Stitch Loop workspace `2311aa2c-582e-46b9-a8ca-dd22975dab33` and refreshes two rolling context streams in place (14-day rolling `expireTime` TTL):
+It targets the Stitch Loop workspace configured via `STITCH_WORKSPACE_ID` and refreshes two rolling context streams in place (14-day rolling `expireTime` TTL):
 
 1. **`production-logs` (`dataSource: gcp-cloud-logging`)** — Queries GCP Cloud Logging for the `api` Cloud Function (`us-central1`) over the lookback window (default 7 days): request volume, 4xx/5xx error rates, per-endpoint p50/p95/p99 latency outliers, MCP tool failure rates, grouped `ERROR` logs, and a cross-reference against statically discovered Express routes in `apps/api/src/` to highlight zero-traffic / potentially unused endpoints.
 2. **`firestore-telemetry` (`dataSource: gcp-firestore-telemetry`)** — Queries GCP Cloud Monitoring for Firestore document read/write/delete/TTL-deletion counts and analyzes `firebase/firestore.indexes.json` against Firestore query patterns in `apps/api/src/` to flag potentially missing composite indexes, potentially unused declared indexes, and unbounded collection scans.
@@ -11,16 +11,16 @@ By default it targets Stitch Loop workspace `2311aa2c-582e-46b9-a8ca-dd22975dab3
 
 ## GitHub Secrets & Variables
 
-Configure the following in **Settings → Secrets and variables → Actions**:
+Configure the following in **Settings → Secrets and variables → Actions**. On public repositories, store `STITCH_WORKSPACE_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, and `GCP_SERVICE_ACCOUNT` as **Secrets** (rather than Variables) so workspace IDs, project IDs, and project numbers remain masked in public Actions logs.
 
 | Name | Kind | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `STITCH_API_KEY` | Secret | Yes (live runs) | Headless API key for `@google/stitch`. Not needed when `dry_run=true`. |
-| `GCP_PROJECT_ID` | Variable or Secret | Recommended | GCP / Firebase project ID to query. Falls back to existing `FIREBASE_PROJECT_ID` secret if already set. |
-| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Variable or Secret | Recommended (WIF) | Full Workload Identity Provider resource name (`projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>`). |
-| `GCP_SERVICE_ACCOUNT` | Variable or Secret | Recommended (WIF) | Dedicated read-only GCP service account email (`<SA_NAME>@<GCP_PROJECT_ID>.iam.gserviceaccount.com`). |
+| `STITCH_WORKSPACE_ID` | Secret (or Variable) | Yes (live runs) | Target Stitch Loop workspace ID. Not needed when `dry_run=true`. |
+| `GCP_PROJECT_ID` | Secret (or Variable) | Optional if `FIREBASE_PROJECT_ID` is set | GCP / Firebase project ID to query. Falls back to existing `FIREBASE_PROJECT_ID` secret if already set. |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Secret (or Variable) | Recommended (WIF) | Full Workload Identity Provider resource name (`projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>`). |
+| `GCP_SERVICE_ACCOUNT` | Secret (or Variable) | Recommended (WIF) | Dedicated read-only GCP service account email (`<SA_NAME>@<GCP_PROJECT_ID>.iam.gserviceaccount.com`). |
 | `GCP_SERVICE_ACCOUNT_KEY` | Secret | Optional fallback | JSON key for the read-only service account if not using Workload Identity Federation. Falls back to `FIREBASE_SERVICE_ACCOUNT` if neither WIF nor `GCP_SERVICE_ACCOUNT_KEY` is set. |
-| `STITCH_WORKSPACE_ID` | Variable | Optional | Overrides the default Stitch Loop workspace ID (`2311aa2c-582e-46b9-a8ca-dd22975dab33`). |
 
 ---
 
@@ -35,17 +35,27 @@ Create a dedicated least-privilege read-only service account with only:
 
 ```bash
 export GCP_PROJECT_ID="<YOUR_GCP_PROJECT_ID>"
-export GCP_PROJECT_NUMBER="$(gcloud projects describe "$GCP_PROJECT_ID" --format='value(projectNumber)')"
 export GITHUB_REPO="mhusk/agent-kanban"
 export SA_NAME="stitch-context-sync"
 export SA_EMAIL="${SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
 
-# 1. Create dedicated read-only service account
+# 1. Enable APIs required for WIF token exchange and telemetry queries
+gcloud services enable \
+  iam.googleapis.com \
+  iamcredentials.googleapis.com \
+  sts.googleapis.com \
+  logging.googleapis.com \
+  monitoring.googleapis.com \
+  --project="$GCP_PROJECT_ID"
+
+export GCP_PROJECT_NUMBER="$(gcloud projects describe "$GCP_PROJECT_ID" --format='value(projectNumber)')"
+
+# 2. Create dedicated read-only service account
 gcloud iam service-accounts create "$SA_NAME" \
   --project="$GCP_PROJECT_ID" \
   --display-name="Stitch Context Sync (Read-Only)"
 
-# 2. Grant minimal read-only roles
+# 3. Grant minimal read-only roles
 gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/logging.viewer"
@@ -54,7 +64,7 @@ gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
   --member="serviceAccount:${SA_EMAIL}" \
   --role="roles/monitoring.viewer"
 
-# 3. Create Workload Identity Pool & GitHub OIDC Provider (skip if already created)
+# 4. Create Workload Identity Pool & GitHub OIDC Provider (skip if already created)
 gcloud iam workload-identity-pools create "github-actions" \
   --project="$GCP_PROJECT_ID" \
   --location="global" \
@@ -69,14 +79,13 @@ gcloud iam workload-identity-pools providers create-oidc "github-oidc" \
   --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
   --attribute-condition="assertion.repository=='${GITHUB_REPO}'"
 
-# 4. Allow this repository's GitHub Actions workflows to impersonate the service account
+# 5. Allow this repository's GitHub Actions workflows to impersonate the service account
 gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" \
   --project="$GCP_PROJECT_ID" \
   --role="roles/iam.workloadIdentityUser" \
   --member="principalSet://iam.googleapis.com/projects/${GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-actions/attribute.repository/${GITHUB_REPO}"
 
-# 5. Print values to save as GitHub Actions variables
-echo "GCP_PROJECT_ID=${GCP_PROJECT_ID}"
+# 6. Print values to save as GitHub Actions Secrets (so they stay masked in public logs)
 echo "GCP_SERVICE_ACCOUNT=${SA_EMAIL}"
 echo "GCP_WORKLOAD_IDENTITY_PROVIDER=projects/${GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-actions/providers/github-oidc"
 ```

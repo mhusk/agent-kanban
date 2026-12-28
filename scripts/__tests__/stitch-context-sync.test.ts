@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_WORKSPACE_ID,
+  DRY_RUN_PLACEHOLDER_WORKSPACE_ID,
   FIRESTORE_TELEMETRY_DATA_SOURCE,
   FIRESTORE_TELEMETRY_SCHEMA,
   FIRESTORE_TELEMETRY_STREAM,
@@ -26,6 +26,7 @@ import {
 } from '../stitch-context-sync.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+const TEST_WORKSPACE_ID = '11111111-1111-4111-8111-111111111111';
 const tempDirs: string[] = [];
 
 function createTempDir(): string {
@@ -47,7 +48,7 @@ describe('parseCliArgs', () => {
   it('uses defaults and env fallbacks', () => {
     const opts = parseCliArgs([], {});
     expect(opts.dryRun).toBe(false);
-    expect(opts.workspace).toBe(DEFAULT_WORKSPACE_ID);
+    expect(opts.workspace).toBe('');
     expect(opts.lookbackDays).toBe(7);
     expect(opts.ttlDays).toBe(14);
   });
@@ -521,7 +522,7 @@ describe('payload builders and Stitch CLI upsert', () => {
     // 1. Create path (no matching context)
     const createCalls: string[][] = [];
     const createResult = syncContextToStitch({
-      workspace: DEFAULT_WORKSPACE_ID,
+      workspace: TEST_WORKSPACE_ID,
       payload,
       stream: PRODUCTION_LOGS_STREAM,
       dryRun: false,
@@ -539,7 +540,7 @@ describe('payload builders and Stitch CLI upsert', () => {
       'create',
       'context',
       '-w',
-      DEFAULT_WORKSPACE_ID,
+      TEST_WORKSPACE_ID,
       '--dry-run',
       '--json',
     ]);
@@ -547,14 +548,14 @@ describe('payload builders and Stitch CLI upsert', () => {
       'create',
       'context',
       '-w',
-      DEFAULT_WORKSPACE_ID,
+      TEST_WORKSPACE_ID,
       '--json',
     ]);
 
     // 2. Edit path (matching existing context)
     const editCalls: string[][] = [];
     const editResult = syncContextToStitch({
-      workspace: DEFAULT_WORKSPACE_ID,
+      workspace: TEST_WORKSPACE_ID,
       payload,
       stream: PRODUCTION_LOGS_STREAM,
       dryRun: false,
@@ -579,7 +580,7 @@ describe('payload builders and Stitch CLI upsert', () => {
       'context',
       'ctx-existing-9',
       '-w',
-      DEFAULT_WORKSPACE_ID,
+      TEST_WORKSPACE_ID,
       '--dry-run',
       '--json',
     ]);
@@ -588,16 +589,50 @@ describe('payload builders and Stitch CLI upsert', () => {
       'context',
       'ctx-existing-9',
       '-w',
-      DEFAULT_WORKSPACE_ID,
+      TEST_WORKSPACE_ID,
       '--json',
     ]);
+  });
+
+  it('requires STITCH_WORKSPACE_ID in live mode', async () => {
+    const payload = {
+      dataSource: PRODUCTION_LOGS_DATA_SOURCE,
+      description: 'Test snapshot',
+      schema: PRODUCTION_LOGS_SCHEMA,
+      annotations: { managedBy: 'stitch-context-sync', stream: PRODUCTION_LOGS_STREAM },
+      expireTime: '2027-01-10T09:00:00.000Z',
+      data: { ok: true },
+    };
+    const runStitch = vi.fn(() => ({ success: true }));
+
+    expect(() =>
+      syncContextToStitch({
+        workspace: '',
+        payload,
+        stream: PRODUCTION_LOGS_STREAM,
+        dryRun: false,
+        runStitch,
+      }),
+    ).toThrow(/STITCH_WORKSPACE_ID/);
+
+    await expect(
+      runContextSync({
+        dryRun: false,
+        workspace: '',
+        project: '',
+        repoRoot: REPO_ROOT,
+        runStitch,
+      }),
+    ).rejects.toThrow(/STITCH_WORKSPACE_ID/);
+
+    expect(runStitch).not.toHaveBeenCalled();
   });
 
   it('runs end-to-end --dry-run without STITCH_API_KEY or GCP credentials', async () => {
     const calls: string[][] = [];
     const summary = await runContextSync({
       dryRun: true,
-      workspace: DEFAULT_WORKSPACE_ID,
+      workspace: '',
       project: '',
       repoRoot: REPO_ROOT,
       now: new Date('2026-12-27T09:00:00.000Z'),
@@ -608,6 +643,7 @@ describe('payload builders and Stitch CLI upsert', () => {
     });
 
     expect(summary.dryRun).toBe(true);
+    expect(summary.workspace).toBe(DRY_RUN_PLACEHOLDER_WORKSPACE_ID);
     expect(summary.schemaVerified).toBe(true);
     expect(summary.results).toHaveLength(2);
     expect(summary.results.every((r) => r.action === 'dry-run')).toBe(true);
@@ -615,6 +651,8 @@ describe('payload builders and Stitch CLI upsert', () => {
     expect(calls).toHaveLength(3);
     expect(calls[0]).toEqual(['create', 'context', '--schema']);
     expect(calls[1]).toContain('--dry-run');
+    expect(calls[1]).toContain(DRY_RUN_PLACEHOLDER_WORKSPACE_ID);
     expect(calls[2]).toContain('--dry-run');
+    expect(calls[2]).toContain(DRY_RUN_PLACEHOLDER_WORKSPACE_ID);
   });
 });

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const DEFAULT_WORKSPACE_ID = '2311aa2c-582e-46b9-a8ca-dd22975dab33';
+export const DRY_RUN_PLACEHOLDER_WORKSPACE_ID = '00000000-0000-0000-0000-000000000000';
 export const DEFAULT_LOOKBACK_DAYS = 7;
 export const DEFAULT_TTL_DAYS = 14;
 export const DEFAULT_CLOUD_FUNCTION = 'api';
@@ -41,7 +41,7 @@ export function parseCliArgs(argv, env = process.env) {
   const options = {
     dryRun: false,
     skipGcp: false,
-    workspace: env.STITCH_WORKSPACE_ID || env.STITCH_WORKSPACE || DEFAULT_WORKSPACE_ID,
+    workspace: env.STITCH_WORKSPACE_ID || env.STITCH_WORKSPACE || '',
     project: env.GCP_PROJECT_ID || env.FIREBASE_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT || '',
     functionName: env.CLOUD_FUNCTION_NAME || DEFAULT_CLOUD_FUNCTION,
     region: env.CLOUD_FUNCTION_REGION || DEFAULT_CLOUD_REGION,
@@ -1419,7 +1419,7 @@ export function findMatchingContextId(contexts, { stream, dataSource }) {
 /**
  * Validates and optionally syncs (create or edit in place) a single context payload via Stitch CLI.
  * @param {{
- *   workspace: string;
+ *   workspace?: string;
  *   payload: Record<string, unknown>;
  *   stream: string;
  *   dryRun: boolean;
@@ -1435,6 +1435,12 @@ export function syncContextToStitch({
   existingContexts = [],
   runStitch = defaultRunStitch,
 }) {
+  const resolvedWorkspace =
+    (workspace ?? '').trim() || (dryRun ? DRY_RUN_PLACEHOLDER_WORKSPACE_ID : '');
+  if (!resolvedWorkspace) {
+    throw new Error('STITCH_WORKSPACE_ID (--workspace) is required for live Stitch context sync.');
+  }
+
   const payloadJson = JSON.stringify(payload);
   const existingId = dryRun
     ? null
@@ -1445,8 +1451,8 @@ export function syncContextToStitch({
 
   // Always validate payload with Stitch CLI --dry-run before sending live data.
   const dryRunArgs = existingId
-    ? ['edit', 'context', existingId, '-w', workspace, '--dry-run', '--json', payloadJson]
-    : ['create', 'context', '-w', workspace, '--dry-run', '--json', payloadJson];
+    ? ['edit', 'context', existingId, '-w', resolvedWorkspace, '--dry-run', '--json', payloadJson]
+    : ['create', 'context', '-w', resolvedWorkspace, '--dry-run', '--json', payloadJson];
   const validation = runStitch(dryRunArgs);
 
   if (dryRun) {
@@ -1466,7 +1472,7 @@ export function syncContextToStitch({
       'context',
       existingId,
       '-w',
-      workspace,
+      resolvedWorkspace,
       '--json',
       payloadJson,
     ]);
@@ -1481,7 +1487,7 @@ export function syncContextToStitch({
     };
   }
 
-  const response = runStitch(['create', 'context', '-w', workspace, '--json', payloadJson]);
+  const response = runStitch(['create', 'context', '-w', resolvedWorkspace, '--json', payloadJson]);
   const createdId =
     response && typeof response === 'object'
       ? extractContextId(
@@ -1507,7 +1513,7 @@ export function syncContextToStitch({
  * @param {{
  *   dryRun: boolean;
  *   skipGcp?: boolean;
- *   workspace: string;
+ *   workspace?: string;
  *   project: string;
  *   functionName?: string;
  *   region?: string;
@@ -1523,6 +1529,12 @@ export function syncContextToStitch({
  * }} options
  */
 export async function runContextSync(options) {
+  const resolvedWorkspace =
+    (options.workspace ?? '').trim() || (options.dryRun ? DRY_RUN_PLACEHOLDER_WORKSPACE_ID : '');
+  if (!options.dryRun && !resolvedWorkspace) {
+    throw new Error('STITCH_WORKSPACE_ID (--workspace) is required for live Stitch context sync.');
+  }
+
   const now = options.now ?? new Date();
   const lookbackDays = options.lookbackDays ?? DEFAULT_LOOKBACK_DAYS;
   const ttlDays = options.ttlDays ?? DEFAULT_TTL_DAYS;
@@ -1630,14 +1642,14 @@ export async function runContextSync(options) {
   // 7. In live mode, list existing contexts once so we can refresh matching snapshots in place.
   let existingContexts = [];
   if (!options.dryRun) {
-    const listed = runStitch(['find', 'contexts', '-w', options.workspace, '--json']);
+    const listed = runStitch(['find', 'contexts', '-w', resolvedWorkspace, '--json']);
     existingContexts = extractContextList(listed);
   }
 
   // 8. Validate and sync both streams.
   const results = [
     syncContextToStitch({
-      workspace: options.workspace,
+      workspace: resolvedWorkspace,
       payload: productionLogsPayload,
       stream: PRODUCTION_LOGS_STREAM,
       dryRun: options.dryRun,
@@ -1645,7 +1657,7 @@ export async function runContextSync(options) {
       runStitch,
     }),
     syncContextToStitch({
-      workspace: options.workspace,
+      workspace: resolvedWorkspace,
       payload: firestoreTelemetryPayload,
       stream: FIRESTORE_TELEMETRY_STREAM,
       dryRun: options.dryRun,
@@ -1655,7 +1667,7 @@ export async function runContextSync(options) {
   ];
 
   const summary = {
-    workspace: options.workspace,
+    workspace: resolvedWorkspace,
     dryRun: options.dryRun,
     window: { start: windowStart, end: windowEnd },
     schemaVerified: Boolean(schemaCheck && typeof schemaCheck === 'object'),
@@ -1684,7 +1696,7 @@ Options:
   --dry-run             Run static analysis, build payloads, and validate via Stitch CLI
                         without writing live contexts or requiring STITCH_API_KEY
   --skip-gcp            Skip live GCP Cloud Logging and Cloud Monitoring queries
-  --workspace <id>      Stitch workspace ID (default: ${DEFAULT_WORKSPACE_ID})
+  --workspace <id>      Stitch workspace ID (env: STITCH_WORKSPACE_ID; required for live runs)
   --project <id>        GCP project ID (env: GCP_PROJECT_ID or FIREBASE_PROJECT_ID)
   --days <n>            Lookback window in days (default: ${DEFAULT_LOOKBACK_DAYS})
   --ttl-days <n>        Context expireTime rolling TTL in days (default: ${DEFAULT_TTL_DAYS})

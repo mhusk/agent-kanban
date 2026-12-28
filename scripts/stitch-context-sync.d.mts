@@ -1,4 +1,4 @@
-export const DEFAULT_WORKSPACE_ID: string;
+export const DRY_RUN_PLACEHOLDER_WORKSPACE_ID: string;
 export const DEFAULT_LOOKBACK_DAYS: number;
 export const DEFAULT_TTL_DAYS: number;
 export const DEFAULT_CLOUD_FUNCTION: string;
@@ -245,7 +245,7 @@ export function findMatchingContextId(
   matchers: { stream: string; dataSource: string },
 ): string | null;
 export function syncContextToStitch(params: {
-  workspace: string;
+  workspace?: string;
   payload: StitchContextPayload;
   stream: string;
   dryRun: boolean;
@@ -255,7 +255,7 @@ export function syncContextToStitch(params: {
 export function runContextSync(options: {
   dryRun: boolean;
   skipGcp?: boolean;
-  workspace: string;
+  workspace?: string;
   project: string;
   functionName?: string;
   region?: string;
