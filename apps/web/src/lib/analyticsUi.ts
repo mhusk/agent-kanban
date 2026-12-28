@@ -114,8 +114,10 @@ export function staleTriagePlan(
   switch (action.type) {
     case 'snooze':
       return {
-        updates: [{ cardId: card.id, deferUntil: action.deferUntil }],
-        undo: [{ cardId: card.id, deferUntil: null }],
+        updates: [
+          { cardId: card.id, nextActionAt: action.deferUntil, nextActionReason: 'deferred' },
+        ],
+        undo: [{ cardId: card.id, nextActionAt: null, nextActionReason: null }],
         message: `Snoozed "${card.title}".`,
       };
     case 'move':

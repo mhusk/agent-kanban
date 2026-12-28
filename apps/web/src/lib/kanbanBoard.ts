@@ -59,7 +59,8 @@ export function adjacentStatusColumn(
 }
 
 export function columnDropUpdates(
-  cards: readonly Pick<Card, 'id' | 'status' | 'deferUntil'>[],
+  cards: readonly (Pick<Card, 'id' | 'status' | 'deferUntil'> &
+    Partial<Pick<Card, 'nextActionAt' | 'nextActionReason'>>)[],
   target: 'todo' | 'doing' | 'blocked',
   now: Date,
 ): BulkCardUpdateItem[] {
@@ -72,7 +73,7 @@ export function columnDropUpdates(
       {
         cardId: card.id,
         status: target,
-        ...(deferred ? { deferUntil: null } : {}),
+        ...(deferred ? { nextActionAt: null, nextActionReason: null } : {}),
       },
     ];
   });
@@ -176,6 +177,8 @@ export interface BoardCardPatch {
   sortOrder?: number | null;
   status?: CardStatus;
   deferUntil?: string | null;
+  nextActionAt?: string | null;
+  nextActionReason?: Card['nextActionReason'];
   pinned?: boolean;
 }
 
@@ -377,8 +380,10 @@ export function keyboardReorderTarget(input: {
 }
 
 export function buildPositionalDropUpdates(input: {
-  destination: readonly Pick<Card, 'id' | 'sortOrder' | 'pinned' | 'status' | 'deferUntil'>[];
-  moving: readonly Pick<Card, 'id' | 'sortOrder' | 'pinned' | 'status' | 'deferUntil'>[];
+  destination: readonly (Pick<Card, 'id' | 'sortOrder' | 'pinned' | 'status' | 'deferUntil'> &
+    Partial<Pick<Card, 'nextActionAt' | 'nextActionReason'>>)[];
+  moving: readonly (Pick<Card, 'id' | 'sortOrder' | 'pinned' | 'status' | 'deferUntil'> &
+    Partial<Pick<Card, 'nextActionAt' | 'nextActionReason'>>)[];
   targetIndex: number;
   target: 'todo' | 'doing' | 'blocked';
   now: Date;
@@ -397,7 +402,7 @@ export function buildPositionalDropUpdates(input: {
         cardId: moving.id,
         status: 'todo',
         sortOrder: null,
-        ...(deferred ? { deferUntil: null } : {}),
+        ...(deferred ? { nextActionAt: null, nextActionReason: null } : {}),
       });
     }
     return items;
@@ -427,7 +432,7 @@ export function buildPositionalDropUpdates(input: {
       cardId: moving.id,
       sortOrder: update.sortOrder,
       ...(moving.status !== input.target ? { status: input.target } : {}),
-      ...(deferred ? { deferUntil: null } : {}),
+      ...(deferred ? { nextActionAt: null, nextActionReason: null } : {}),
     });
   }
   for (const moving of input.moving) {
@@ -441,7 +446,7 @@ export function buildPositionalDropUpdates(input: {
     items.push({
       cardId: moving.id,
       ...(moving.status !== input.target ? { status: input.target } : {}),
-      ...(deferred ? { deferUntil: null } : {}),
+      ...(deferred ? { nextActionAt: null, nextActionReason: null } : {}),
     });
   }
   return items;
@@ -460,11 +465,15 @@ export function applyBoardCardPatches<T extends { id: string }>(
     if (!patch) {
       return card;
     }
+    const clearDeferred = patch.nextActionAt === null && patch.nextActionReason === null;
     return {
       ...card,
       ...(patch.sortOrder !== undefined ? { sortOrder: patch.sortOrder } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.deferUntil !== undefined ? { deferUntil: patch.deferUntil } : {}),
+      ...(patch.nextActionAt !== undefined ? { nextActionAt: patch.nextActionAt } : {}),
+      ...(patch.nextActionReason !== undefined ? { nextActionReason: patch.nextActionReason } : {}),
+      ...(clearDeferred ? { deferUntil: null } : {}),
       ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
     };
   });

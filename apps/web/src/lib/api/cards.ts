@@ -168,16 +168,37 @@ export async function updateCardPinned(
   });
 }
 
+export async function updateCardNextAction(
+  getAccessToken: AccessTokenProvider,
+  cardId: string,
+  nextAction: {
+    nextActionAt: string | null;
+    nextActionReason?: 'waiting_on_person' | 'deferred' | 'not_yet_actionable' | 'follow_up' | null;
+  },
+  ifUpdatedAt?: string,
+): Promise<Card> {
+  return updateCard(getAccessToken, cardId, {
+    nextActionAt: nextAction.nextActionAt,
+    nextActionReason: nextAction.nextActionAt === null ? null : nextAction.nextActionReason,
+    ...(ifUpdatedAt !== undefined ? { ifUpdatedAt } : {}),
+  });
+}
+
 export async function updateCardFollowUpAt(
   getAccessToken: AccessTokenProvider,
   cardId: string,
   followUpAt: string | null,
   ifUpdatedAt?: string,
 ): Promise<Card> {
-  return updateCard(getAccessToken, cardId, {
-    followUpAt,
-    ...(ifUpdatedAt !== undefined ? { ifUpdatedAt } : {}),
-  });
+  return updateCardNextAction(
+    getAccessToken,
+    cardId,
+    {
+      nextActionAt: followUpAt,
+      nextActionReason: followUpAt === null ? null : 'follow_up',
+    },
+    ifUpdatedAt,
+  );
 }
 
 export async function updateCardDeferUntil(
@@ -186,10 +207,15 @@ export async function updateCardDeferUntil(
   deferUntil: string | null,
   ifUpdatedAt?: string,
 ): Promise<Card> {
-  return updateCard(getAccessToken, cardId, {
-    deferUntil,
-    ...(ifUpdatedAt !== undefined ? { ifUpdatedAt } : {}),
-  });
+  return updateCardNextAction(
+    getAccessToken,
+    cardId,
+    {
+      nextActionAt: deferUntil,
+      nextActionReason: deferUntil === null ? null : 'deferred',
+    },
+    ifUpdatedAt,
+  );
 }
 
 export async function rescoreCard(

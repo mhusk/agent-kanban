@@ -424,7 +424,13 @@ describe('Card handler & service unit tests', () => {
       status: 'todo',
       priorityScore: null,
       due: null,
-      actionableFrom: null,
+      nextActionAt: null,
+      nextActionReason: null,
+      waitingOn: null,
+      attention: {
+        state: 'actionable',
+        resurfaces: null,
+      },
       trelloShortLink: null,
     });
 
@@ -444,23 +450,37 @@ describe('Card handler & service unit tests', () => {
     expect(seen).toEqual(cards.map((c) => c.id));
   });
 
-  it('reads a stored card that omits actionableFrom as null and keeps a set value on compact rows', () => {
+  it('derives nextActionAt/nextActionReason from legacy actionableFrom and omits legacy field from compact rows', () => {
     const stored = makeCard({ id: 'card-legacy' });
     const raw = { ...stored } as Record<string, unknown>;
     delete raw.actionableFrom;
+    delete raw.nextActionAt;
+    delete raw.nextActionReason;
     delete raw.priorityEscalation;
     delete raw.priorityEscalatedNotifiedAt;
     const legacy = parseStoredCard('card-legacy', raw);
     expect(legacy.actionableFrom).toBeNull();
+    expect(legacy.nextActionAt).toBeNull();
+    expect(legacy.nextActionReason).toBeNull();
     expect(legacy.priorityEscalation).toBe('auto');
     expect(legacy.priorityEscalatedNotifiedAt).toBeNull();
 
-    const waiting = makeCard({
+    const waitingRaw = {
+      ...stored,
       id: 'card-waiting',
       actionableFrom: '2026-12-15T14:00:00.000Z',
+    } as Record<string, unknown>;
+    delete waitingRaw.nextActionAt;
+    delete waitingRaw.nextActionReason;
+    const waiting = parseStoredCard('card-waiting', waitingRaw);
+    expect(toCompactCard(waiting)).toMatchObject({
+      nextActionAt: '2026-12-15T14:00:00.000Z',
+      nextActionReason: 'not_yet_actionable',
     });
-    expect(toCompactCard(waiting).actionableFrom).toBe('2026-12-15T14:00:00.000Z');
+    expect('actionableFrom' in toCompactCard(waiting)).toBe(false);
     expect(toPublicCard(waiting, new Set()).actionableFrom).toBe('2026-12-15T14:00:00.000Z');
+    expect(toPublicCard(waiting, new Set()).nextActionAt).toBe('2026-12-15T14:00:00.000Z');
+    expect(toPublicCard(waiting, new Set()).nextActionReason).toBe('not_yet_actionable');
   });
 
   it('projects a climbed score, an overdue climb, and a locked floor', () => {

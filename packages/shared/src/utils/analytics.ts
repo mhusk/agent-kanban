@@ -10,7 +10,7 @@ import type {
   WipColumnSummary,
 } from '../schemas/analytics.js';
 import { formatWeekLabel } from '../schemas/analytics.js';
-import type { CardStatus, Recurrence } from '../schemas/card.js';
+import type { CardStatus, NextActionReason, Recurrence } from '../schemas/card.js';
 import { isValidIanaTimezone, normalizeTag } from '../schemas/common.js';
 import { isCardDeferred, isDueSoon, isOverdue } from './dates.js';
 
@@ -26,6 +26,8 @@ export interface AnalyticsCardInput {
   recurrence: Recurrence | null;
   deferUntil: string | null;
   followUpAt: string | null;
+  nextActionAt?: string | null;
+  nextActionReason?: NextActionReason | null;
   due: string | null;
   dueHasTime: boolean;
   enteredStatusAt: string;
@@ -233,10 +235,20 @@ export function classifyStaleCard(
   if (card.archived || card.status === 'done' || isCardDeferred(card, now)) {
     return null;
   }
+  const hasFollowUpSchedule =
+    card.followUpAt !== null ||
+    (card.nextActionAt != null &&
+      (card.nextActionReason === 'follow_up' || card.nextActionReason === 'waiting_on_person'));
+  const followUpInstant =
+    card.followUpAt ??
+    (card.nextActionReason === 'follow_up' || card.nextActionReason === 'waiting_on_person'
+      ? (card.nextActionAt ?? null)
+      : null);
+
   if (
     card.status === 'blocked' &&
-    card.followUpAt !== null &&
-    DateTime.fromISO(card.followUpAt, { setZone: true }).toMillis() > now.getTime()
+    followUpInstant !== null &&
+    DateTime.fromISO(followUpInstant, { setZone: true }).toMillis() > now.getTime()
   ) {
     return null;
   }
@@ -247,7 +259,7 @@ export function classifyStaleCard(
         ? 'doing_aged'
         : null;
     case 'blocked':
-      if (card.followUpAt === null) {
+      if (!hasFollowUpSchedule) {
         return isOlderThan(card.enteredStatusAt, now, thresholds.blockedNoFollowUpStaleDays)
           ? 'blocked_no_follow_up'
           : null;

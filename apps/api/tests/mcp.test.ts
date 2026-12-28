@@ -308,7 +308,8 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       arguments: {
         title: 'MCP snoozed fern',
         pinned: true,
-        deferUntil: '2027-03-01T15:00:00.000Z',
+        nextActionAt: '2027-03-01T15:00:00.000Z',
+        nextActionReason: 'deferred',
         priorityScore: 70,
         priorityReason: 'Waiting on spring',
         status: 'todo',
@@ -317,6 +318,8 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     });
     const card = parseToolText<{ card: Card }>(created).card;
     expect(card.pinned).toBe(true);
+    expect(card.nextActionAt).toBe('2027-03-01T15:00:00.000Z');
+    expect(card.nextActionReason).toBe('deferred');
     expect(card.deferUntil).toBe('2027-03-01T15:00:00.000Z');
 
     const hidden = await alexClient.callTool({
@@ -769,20 +772,23 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(searchByQuery.map((c) => c.id)).toEqual(searchByQ.map((c) => c.id));
     expect(searchByQuery.length).toBeGreaterThanOrEqual(1);
 
-    // Phase 9: waitingOn and checkBackAt on MCP create_card and update_card
+    // Consolidated nextActionAt / nextActionInDays / nextActionReason & structured waitingOn on MCP
     const waitingCreate = await samClient.callTool({
       name: 'create_card',
       arguments: {
         title: 'Waiting on contractor quote',
         status: 'blocked',
         waitingOn: 'Contractor estimate',
-        checkBackAt: '2026-12-10T14:00:00.000Z',
+        nextActionAt: '2026-12-10T14:00:00.000Z',
+        nextActionReason: 'waiting_on_person',
         assignedUserIds: ['sam'],
       },
     });
     expect((waitingCreate as { isError?: boolean }).isError).not.toBe(true);
     const waitingCard = parseToolText<{ card: Card }>(waitingCreate).card;
-    expect(waitingCard.waitingOn).toBe('Contractor estimate');
+    expect(waitingCard.waitingOn).toMatchObject({ person: 'Contractor estimate', reason: null });
+    expect(waitingCard.nextActionAt).toBe('2026-12-10T14:00:00.000Z');
+    expect(waitingCard.nextActionReason).toBe('waiting_on_person');
     expect(waitingCard.checkBackAt).toBe('2026-12-10T14:00:00.000Z');
 
     const waitingUpdate = await samClient.callTool({
@@ -790,12 +796,17 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       arguments: {
         cardId: waitingCard.id,
         waitingOn: 'Updated vendor contact',
-        checkBackAt: '2026-12-12T15:00:00.000Z',
+        nextActionAt: '2026-12-12T15:00:00.000Z',
+        nextActionReason: 'waiting_on_person',
       },
     });
     expect((waitingUpdate as { isError?: boolean }).isError).not.toBe(true);
     const updatedWaiting = parseToolText<{ card: Card }>(waitingUpdate).card;
-    expect(updatedWaiting.waitingOn).toBe('Updated vendor contact');
+    expect(updatedWaiting.waitingOn).toMatchObject({
+      person: 'Updated vendor contact',
+      reason: null,
+    });
+    expect(updatedWaiting.nextActionAt).toBe('2026-12-12T15:00:00.000Z');
     expect(updatedWaiting.checkBackAt).toBe('2026-12-12T15:00:00.000Z');
     expect(updatedWaiting.status).toBe('blocked');
 
@@ -805,19 +816,23 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       arguments: {
         title: 'MCP blocked follow-up',
         status: 'blocked',
-        followUpAt,
+        nextActionAt: followUpAt,
+        nextActionReason: 'follow_up',
         assignedUserIds: ['sam'],
       },
     });
     expect((followUpCreate as { isError?: boolean }).isError).not.toBe(true);
     const followUpCard = parseToolText<{ card: Card }>(followUpCreate).card;
+    expect(followUpCard.nextActionAt).toBe(followUpAt);
+    expect(followUpCard.nextActionReason).toBe('follow_up');
     expect(followUpCard.followUpAt).toBe(followUpAt);
 
     const followUpUpdate = await samClient.callTool({
       name: 'update_card',
       arguments: {
         cardId: followUpCard.id,
-        followUpAt: '2026-06-08T13:00:00.000Z',
+        nextActionAt: '2026-06-08T13:00:00.000Z',
+        nextActionReason: 'follow_up',
       },
     });
     expect((followUpUpdate as { isError?: boolean }).isError).not.toBe(true);
@@ -830,7 +845,8 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       arguments: {
         title: 'MCP todo follow-up',
         status: 'todo',
-        followUpAt,
+        nextActionAt: followUpAt,
+        nextActionReason: 'follow_up',
         assignedUserIds: ['sam'],
       },
     });
@@ -839,26 +855,44 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     const bulkFollowUp = await samClient.callTool({
       name: 'bulk_update_cards',
       arguments: {
-        updates: [{ cardId: followUpCard.id, followUpAt: null }],
+        updates: [{ cardId: followUpCard.id, nextActionAt: null }],
       },
     });
     expect((bulkFollowUp as { isError?: boolean }).isError).not.toBe(true);
     expect(parseToolText<{ cards: Card[] }>(bulkFollowUp).cards[0]?.followUpAt).toBeNull();
+    expect(parseToolText<{ cards: Card[] }>(bulkFollowUp).cards[0]?.nextActionAt).toBeNull();
 
-    // waitingOn object { person, reason? } normalization on MCP create_card & update_card + handle & @handle assignees
+    // Legacy aliases are rejected on MCP writes
+    const rejectedLegacy = await samClient.callTool({
+      name: 'create_card',
+      arguments: {
+        title: 'Should reject legacy checkBackAt',
+        checkBackAt: '2026-12-02',
+      },
+    });
+    expect((rejectedLegacy as { isError?: boolean }).isError).toBe(true);
+
+    // waitingOn object { person, reason? } normalization + relative nextActionInDays + handle assignees
     const waitingObjCreate = await samClient.callTool({
       name: 'create_card',
       arguments: {
         title: 'Waiting object normalization',
         assignedUserIds: ['sam', '@alex'],
         waitingOn: { person: 'External vendor', reason: 'Quote confirmation' },
-        checkBackAt: '2026-12-02',
+        dueInDays: 5,
+        nextActionInDays: 2,
       },
     });
     expect((waitingObjCreate as { isError?: boolean }).isError).not.toBe(true);
     const waitingObjCard = parseToolText<{ card: Card }>(waitingObjCreate).card;
     expect(waitingObjCard.assignedUserIds).toEqual(['user-sam', 'user-alex']);
-    expect(waitingObjCard.waitingOn).toBe('External vendor — Quote confirmation');
+    expect(waitingObjCard.waitingOn).toMatchObject({
+      person: 'External vendor',
+      reason: 'Quote confirmation',
+    });
+    expect(waitingObjCard.due).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(waitingObjCard.nextActionReason).toBe('waiting_on_person');
+    expect(waitingObjCard.nextActionAt).toBeTruthy();
 
     const waitingObjUpdate = await samClient.callTool({
       name: 'update_card',
@@ -868,7 +902,23 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       },
     });
     expect((waitingObjUpdate as { isError?: boolean }).isError).not.toBe(true);
-    expect(parseToolText<{ card: Card }>(waitingObjUpdate).card.waitingOn).toBe('Inspector');
+    expect(parseToolText<{ card: Card }>(waitingObjUpdate).card.waitingOn).toMatchObject({
+      person: 'Inspector',
+      reason: null,
+    });
+
+    // Clearing nextActionAt while waitingOn remains set succeeds with non-blocking warning
+    const warnClear = await samClient.callTool({
+      name: 'update_card',
+      arguments: {
+        cardId: waitingObjCard.id,
+        nextActionAt: null,
+      },
+    });
+    expect((warnClear as { isError?: boolean }).isError).not.toBe(true);
+    expect(parseToolText<{ warnings?: Array<{ code: string }> }>(warnClear).warnings).toEqual([
+      expect.objectContaining({ code: 'WAITING_ON_MISSING_NEXT_ACTION' }),
+    ]);
 
     // get_card supports `id` alias and rejects conflicting cardId + id
     const getByIdAlias = await samClient.callTool({

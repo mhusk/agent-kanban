@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import type { Card, CardStatus } from '../schemas/card.js';
+import type { Card, CardStatus, NextActionReason } from '../schemas/card.js';
 import {
   isIsoDateOnly,
   isLegacyMidnightUtcDateOnly,
@@ -352,6 +352,65 @@ function resolveHouseholdMorningIso(
 }
 
 /**
+ * Resolves a relative calendar day offset (`0 = today`, `1 = tomorrow`) in `tz`
+ * to a `YYYY-MM-DD` string without DST drift.
+ */
+export function resolveRelativeCalendarDate(daysFromToday: number, now: Date, tz: string): string {
+  assertValidTimezone(tz);
+  if (!Number.isInteger(daysFromToday) || daysFromToday < 0 || daysFromToday > 3650) {
+    throw new RangeError('daysFromToday must be an integer between 0 and 3650');
+  }
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) {
+    throw new Error(`Invalid date/time input: ${String(now)}`);
+  }
+  const today = formatCalendarDateInZone(nowMs, tz);
+  return addCalendarDays(today, daysFromToday);
+}
+
+/**
+ * Resolves a relative day offset (`0 = today`, `2 = 2 days out`) to 09:00:00 local time
+ * in `tz`, serialized as a canonical UTC ISO timestamp.
+ */
+export function resolveRelativeHouseholdMorningIso(
+  daysFromToday: number,
+  now: Date,
+  tz: string,
+): string {
+  const calendarDate = resolveRelativeCalendarDate(daysFromToday, now, tz);
+  const resolved = resolveHouseholdMorningIso(calendarDate, tz, 'nextActionInDays');
+  if (!resolved) {
+    throw new Error(`Unable to resolve relative date in timezone ${tz}: ${daysFromToday}`);
+  }
+  return resolved;
+}
+
+/**
+ * Resolves `nextActionAt` into a canonical UTC ISO timestamp.
+ * Date-only `YYYY-MM-DD` values resolve to 09:00:00 local time in `tz`.
+ * Explicit ISO datetimes with offset are converted to canonical UTC ISO.
+ */
+export function resolveNextActionAtIso(raw: string | null, tz: string): string | null {
+  assertValidTimezone(tz);
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (isIsoDateOnly(trimmed)) {
+    return resolveHouseholdMorningIso(trimmed, tz, 'nextActionAt');
+  }
+  const parsed = DateTime.fromISO(trimmed, { setZone: true });
+  if (!parsed.isValid) {
+    throw new Error(`Invalid nextActionAt ISO date/time: ${raw}`);
+  }
+  const utcIso = parsed.toUTC().toISO();
+  if (!utcIso) {
+    throw new Error(`Unable to serialize nextActionAt in UTC: ${raw}`);
+  }
+  return utcIso;
+}
+
+/**
  * Resolves a check-back input into a UTC ISO timestamp. Date-only `YYYY-MM-DD`
  * values resolve to 09:00:00 local time in `tz`.
  */
@@ -368,22 +427,35 @@ export function resolveActionableFromIso(raw: string | null, tz: string): string
 }
 
 /**
- * A card is deferred while `deferUntil` is set and strictly after `now`.
+ * A card is deferred while its active defer instant is set and strictly after `now`.
  * An elapsed or exact wake-up instant is not deferred.
  */
-export function isCardDeferred(card: Pick<Card, 'deferUntil'>, now: Date): boolean {
-  if (card.deferUntil === null) {
+export function isCardDeferred(
+  card: Pick<Card, 'deferUntil'> & {
+    nextActionAt?: string | null;
+    nextActionReason?: NextActionReason | null;
+  },
+  now: Date,
+): boolean {
+  const effectiveDeferUntil =
+    card.nextActionReason === 'deferred'
+      ? (card.nextActionAt ?? card.deferUntil)
+      : card.nextActionReason !== undefined && card.nextActionReason !== null
+        ? null
+        : card.deferUntil;
+
+  if (effectiveDeferUntil === null) {
     return false;
   }
 
-  const fastMs = parseIsoInstantMs(card.deferUntil);
+  const fastMs = parseIsoInstantMs(effectiveDeferUntil);
   if (fastMs !== null) {
     return fastMs > now.getTime();
   }
 
-  const deferredUntil = DateTime.fromISO(card.deferUntil, { setZone: true });
+  const deferredUntil = DateTime.fromISO(effectiveDeferUntil, { setZone: true });
   if (!deferredUntil.isValid) {
-    throw new Error(`Invalid deferUntil ISO date/time: ${card.deferUntil}`);
+    throw new Error(`Invalid deferUntil ISO date/time: ${effectiveDeferUntil}`);
   }
 
   return deferredUntil.toMillis() > now.getTime();

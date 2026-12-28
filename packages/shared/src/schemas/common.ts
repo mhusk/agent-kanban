@@ -50,6 +50,47 @@ export function cardDueSchema() {
     );
 }
 
+/**
+ * Fresh instance per call so MCP JSON Schema does not `$ref` date fields to each other.
+ */
+export function dueInputSchema() {
+  return z
+    .union([calendarDateSchema(), isoDateTimeSchema()])
+    .describe(
+      'Real deadline for the card (YYYY-MM-DD preferred for date-only dues, or ISO-8601 datetime with offset). Separate from nextActionAt (when to resurface the card). Null clears the deadline. Do not pass together with dueInDays.',
+    );
+}
+
+export function dueInDaysInputSchema() {
+  return z
+    .number()
+    .int()
+    .min(0)
+    .max(3650)
+    .describe(
+      'Relative deadline in calendar days from today in the household timezone (0 = today, 1 = tomorrow). Resolves server-side to YYYY-MM-DD with dueHasTime=false. Do not pass together with due.',
+    );
+}
+
+export function nextActionAtInputSchema() {
+  return z
+    .union([calendarDateSchema(), isoDateTimeSchema()])
+    .describe(
+      'Single resurface date/time for when the card should next come back for attention (YYYY-MM-DD resolves server-side to 09:00 in the household timezone, or ISO-8601 datetime with offset). Stored canonically as UTC ISO. Null clears the resurface date. Do not pass together with nextActionInDays.',
+    );
+}
+
+export function nextActionInDaysInputSchema() {
+  return z
+    .number()
+    .int()
+    .min(0)
+    .max(3650)
+    .describe(
+      'Relative resurface date in calendar days from today at 09:00 in the household timezone (e.g. 2 = 2 days out at 09:00 local). Resolved server-side into nextActionAt. Do not pass together with nextActionAt.',
+    );
+}
+
 export const IsoDateOnlySchema = calendarDateSchema();
 
 export const IsoDateTimeSchema = isoDateTimeSchema();

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { rejectConflictingChecklistMarks } from '../utils/checklistItem.js';
+import { deriveNextActionFromLegacy, parseLegacyWaitingOnString } from '../utils/schedule.js';
 import {
   CardDueSchema,
   EntityIdSchema,
@@ -8,7 +9,11 @@ import {
   IanaTimezoneSchema,
   IsoDateTimeSchema,
   cardDueSchema,
+  dueInDaysInputSchema,
+  dueInputSchema,
   isoDateTimeSchema,
+  nextActionAtInputSchema,
+  nextActionInDaysInputSchema,
   MAX_ENTITY_LINKS,
   NormalizedTagsSchema,
   NoteSchema,
@@ -115,34 +120,118 @@ export type PriorityReason = z.infer<typeof PriorityReasonSchema>;
 export const PriorityEscalationSchema = z.enum(['auto', 'locked']);
 export type PriorityEscalation = z.infer<typeof PriorityEscalationSchema>;
 
+export const NextActionReasonSchema = z.enum([
+  'waiting_on_person',
+  'deferred',
+  'not_yet_actionable',
+  'follow_up',
+]);
+export type NextActionReason = z.infer<typeof NextActionReasonSchema>;
+
+/** Fresh instance per call so MCP JSON Schema does not alias reason fields via `$ref`. */
+export function nextActionReasonInputSchema() {
+  return z
+    .enum(['waiting_on_person', 'deferred', 'not_yet_actionable', 'follow_up'])
+    .describe(
+      'Why the card is scheduled to resurface at nextActionAt: "waiting_on_person" (check back on someone/vendor; keeps status unchanged and emits card.check_back_due), "deferred" (snoozes card off To-Do until wake time; emits card.unsnoozed), "not_yet_actionable" (keeps card visible on board; focus picks skip until that time), or "follow_up" (blocked cards only; auto-moves blocked -> todo and emits card.follow_up_due when elapsed). If omitted when setting nextActionAt/nextActionInDays, defaults to "waiting_on_person" when waitingOn is set, else "follow_up" on blocked cards, else "deferred".',
+    );
+}
+
+export const WaitingOnSchema = z
+  .object({
+    person: z.string().trim().min(1).max(120),
+    reason: z.string().trim().min(1).max(200).nullable().default(null),
+    since: IsoDateTimeSchema.nullable().default(null),
+  })
+  .strict();
+export type WaitingOn = z.infer<typeof WaitingOnSchema>;
+
+export const StoredWaitingOnSchema = z.union([
+  WaitingOnSchema,
+  z
+    .string()
+    .trim()
+    .max(200)
+    .transform((value) => parseLegacyWaitingOnString(value)),
+  z.null(),
+]);
+
 export const WaitingOnObjectInputSchema = z
   .object({
     person: z.string().trim().min(1).max(120),
-    reason: z.string().trim().max(200).nullable().optional(),
+    reason: z
+      .union([z.string().trim().max(200), z.null()])
+      .transform((value) => (value === null || value.length === 0 ? null : value))
+      .optional(),
+    since: IsoDateTimeSchema.nullable().optional(),
   })
   .strict();
 export type WaitingOnObjectInput = z.infer<typeof WaitingOnObjectInputSchema>;
 
-export const WaitingOnInputSchema = z
-  .union([
-    z
-      .string()
-      .trim()
-      .max(200)
-      .transform((value) => (value.length > 0 ? value : null)),
-    WaitingOnObjectInputSchema.transform(({ person, reason }) => {
-      const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
-      if (normalizedReason.length > 0) {
-        return `${person} — ${normalizedReason}`.slice(0, 200).trim();
-      }
-      return person.slice(0, 200);
-    }),
-    z.null(),
-  ])
-  .describe('Who or what the card is waiting on (string, { person, reason? }, or null to clear)');
+/** Fresh instance per call so MCP JSON Schema does not alias waitingOn fields via `$ref`. */
+export function waitingOnInputSchema() {
+  return z
+    .union([
+      z
+        .string()
+        .trim()
+        .max(200)
+        .transform((value) => {
+          const parsed = parseLegacyWaitingOnString(value);
+          return parsed ? { person: parsed.person, reason: parsed.reason } : null;
+        }),
+      z
+        .object({
+          person: z.string().trim().min(1).max(120),
+          reason: z
+            .union([z.string().trim().max(200), z.null()])
+            .transform((value) => (value === null || value.length === 0 ? null : value))
+            .optional(),
+          since: isoDateTimeSchema().nullable().optional(),
+        })
+        .strict()
+        .transform(({ person, reason, since }) => ({
+          person,
+          reason: reason ?? null,
+          ...(since !== undefined ? { since } : {}),
+        })),
+      z.null(),
+    ])
+    .describe(
+      'Who or what the card is waiting on. Accepts { person, reason?, since? }, a plain string (converted to { person, reason? }; empty string clears), or null to clear. When omitted, `since` defaults to the current time for a new wait and is preserved when updating the same person. Setting waitingOn without nextActionAt/nextActionInDays succeeds with a non-blocking warning.',
+    );
+}
+
+export const WaitingOnInputSchema = waitingOnInputSchema();
 export type WaitingOnInput = z.infer<typeof WaitingOnInputSchema>;
 
-export const CardSchema = z.object({
+export const CardAttentionStateSchema = z.enum([
+  'actionable',
+  'waiting',
+  'deferred',
+  'not_yet_actionable',
+  'resurfaced',
+  'done',
+  'archived',
+]);
+export type CardAttentionState = z.infer<typeof CardAttentionStateSchema>;
+
+export const CardAttentionSchema = z.object({
+  state: CardAttentionStateSchema,
+  resurfaces: IsoDateTimeSchema.nullable(),
+  overdue: z.boolean(),
+  dueSoon: z.boolean(),
+});
+export type CardAttention = z.infer<typeof CardAttentionSchema>;
+
+export const CardWriteWarningSchema = z.object({
+  code: z.literal('WAITING_ON_MISSING_NEXT_ACTION'),
+  field: z.literal('nextActionAt'),
+  message: z.string(),
+});
+export type CardWriteWarning = z.infer<typeof CardWriteWarningSchema>;
+
+export const CardObjectSchema = z.object({
   id: EntityIdSchema,
   title: z.string().trim().min(1).max(300),
   description: z.string().max(20000).default(''),
@@ -158,13 +247,15 @@ export const CardSchema = z.object({
   due: CardDueSchema.nullable(),
   dueFirm: z.boolean().default(false),
   dueHasTime: z.boolean().default(false),
+  nextActionAt: IsoDateTimeSchema.nullable().optional(),
+  nextActionReason: NextActionReasonSchema.nullable().optional(),
   actionableFrom: IsoDateTimeSchema.nullable().default(null),
   recurrence: RecurrenceSchema.nullable(),
   pinned: z.boolean().default(false),
   sortOrder: z.number().finite().nullable().default(null),
   deferUntil: IsoDateTimeSchema.nullable().default(null),
   followUpAt: IsoDateTimeSchema.nullable().default(null),
-  waitingOn: z.string().trim().min(1).max(200).nullable().default(null),
+  waitingOn: StoredWaitingOnSchema.nullable().default(null),
   checkBackAt: IsoDateTimeSchema.nullable().default(null),
   checkBackNotifiedAt: IsoDateTimeSchema.nullable().default(null),
   lastCompletedAt: IsoDateTimeSchema.nullable().default(null),
@@ -185,13 +276,33 @@ export const CardSchema = z.object({
   dueSoonNotifiedAt: IsoDateTimeSchema.nullable().default(null),
   overdueNotifiedAt: IsoDateTimeSchema.nullable().default(null),
 });
+
+export const CardSchema = CardObjectSchema.transform((card) => {
+  if (card.nextActionAt === undefined) {
+    const derived = deriveNextActionFromLegacy(card);
+    return {
+      ...card,
+      nextActionAt: derived.nextActionAt,
+      nextActionReason: derived.nextActionReason,
+    };
+  }
+  return {
+    ...card,
+    nextActionAt: card.nextActionAt,
+    nextActionReason: card.nextActionAt === null ? null : (card.nextActionReason ?? null),
+  };
+});
 export type Card = z.infer<typeof CardSchema>;
 
-export const PublicCardSchema = CardSchema.omit({ searchTokens: true }).extend({
+export const PublicCardSchema = CardObjectSchema.omit({ searchTokens: true }).extend({
+  nextActionAt: IsoDateTimeSchema.nullable(),
+  nextActionReason: NextActionReasonSchema.nullable(),
+  waitingOn: WaitingOnSchema.nullable(),
   /** Stored floor. The response `priorityScore` is the effective score. */
   priorityBaseScore: PriorityScoreSchema,
   /** Null when the time bonus is zero, the card is locked, done, archived, or unscored. */
   priorityEscalationReason: z.string().nullable(),
+  attention: CardAttentionSchema,
 });
 export type PublicCard = z.infer<typeof PublicCardSchema>;
 
@@ -206,11 +317,11 @@ export const CompactCardSchema = z.object({
   due: CardDueSchema.nullable(),
   dueHasTime: z.boolean(),
   dueFirm: z.boolean(),
-  actionableFrom: IsoDateTimeSchema.nullable(),
+  nextActionAt: IsoDateTimeSchema.nullable(),
+  nextActionReason: NextActionReasonSchema.nullable(),
   pinned: z.boolean(),
-  followUpAt: IsoDateTimeSchema.nullable(),
-  waitingOn: z.string().trim().min(1).max(200).nullable(),
-  checkBackAt: IsoDateTimeSchema.nullable(),
+  waitingOn: WaitingOnSchema.nullable(),
+  attention: CardAttentionSchema,
   tags: z.array(TagSchema),
   assignedUserIds: z.array(EntityIdSchema),
   trelloShortLink: z.string().trim().min(1).max(64).nullable(),
@@ -377,17 +488,50 @@ export const CreateCardInputSchema = z.object({
   priorityBaseScore: PriorityScoreSchema.optional(),
   priorityEscalation: PriorityEscalationSchema.optional(),
   priorityReason: PriorityReasonSchema.optional().default(null),
-  due: cardDueSchema().nullable().optional().default(null),
-  dueFirm: z.boolean().optional().default(false),
-  dueHasTime: z.boolean().optional().default(false),
-  actionableFrom: actionableFromInputSchema().nullable().optional().default(null),
-  recurrence: RecurrenceSchema.nullable().optional().default(null),
+  due: dueInputSchema().nullable().optional().default(null),
+  dueInDays: dueInDaysInputSchema().optional(),
+  dueFirm: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe('True if missing the due date has real consequences (ramps priority faster).'),
+  dueHasTime: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe(
+      'True only when due includes an explicit clock time that should be enforced. Date-only YYYY-MM-DD dues always force dueHasTime=false.',
+    ),
+  nextActionAt: nextActionAtInputSchema().nullable().optional(),
+  nextActionInDays: nextActionInDaysInputSchema().optional(),
+  nextActionReason: nextActionReasonInputSchema().nullable().optional(),
+  actionableFrom: actionableFromInputSchema()
+    .describe('Deprecated alias for nextActionAt with nextActionReason="not_yet_actionable".')
+    .nullable()
+    .optional(),
+  recurrence: RecurrenceSchema.nullable()
+    .optional()
+    .default(null)
+    .describe(
+      'Optional repeat rule (cron or interval_after_completion). Completing a recurring card resets it and schedules the next deferred resurface.',
+    ),
   pinned: z.boolean().optional().default(false),
   sortOrder: z.number().finite().nullable().optional(),
-  deferUntil: isoDateTimeSchema().nullable().optional().default(null),
-  followUpAt: isoDateTimeSchema().nullable().optional().default(null),
-  waitingOn: WaitingOnInputSchema.optional().default(null),
-  checkBackAt: cardDueSchema().nullable().optional().default(null),
+  deferUntil: isoDateTimeSchema()
+    .describe('Deprecated alias for nextActionAt with nextActionReason="deferred".')
+    .nullable()
+    .optional(),
+  followUpAt: isoDateTimeSchema()
+    .describe(
+      'Deprecated alias for nextActionAt with nextActionReason="follow_up" (blocked cards only).',
+    )
+    .nullable()
+    .optional(),
+  waitingOn: waitingOnInputSchema().optional().default(null),
+  checkBackAt: cardDueSchema()
+    .describe('Deprecated alias for nextActionAt with nextActionReason="waiting_on_person".')
+    .nullable()
+    .optional(),
   links: z.array(CreateLinkAttachmentInputSchema).optional().default([]),
   linkedNoteIds: z.array(EntityIdSchema).max(MAX_ENTITY_LINKS).optional().default([]),
   checklists: z.array(CreateChecklistInputSchema).optional().default([]),
@@ -409,17 +553,47 @@ export const UpdateCardInputSchema = z
     priorityBaseScore: PriorityScoreSchema.optional(),
     priorityEscalation: PriorityEscalationSchema.optional(),
     priorityReason: PriorityReasonSchema.optional(),
-    due: cardDueSchema().nullable().optional(),
-    dueFirm: z.boolean().optional(),
-    dueHasTime: z.boolean().optional(),
-    actionableFrom: actionableFromInputSchema().nullable().optional(),
-    recurrence: RecurrenceSchema.nullable().optional(),
+    due: dueInputSchema().nullable().optional(),
+    dueInDays: dueInDaysInputSchema().optional(),
+    dueFirm: z
+      .boolean()
+      .optional()
+      .describe('True if missing the due date has real consequences (ramps priority faster).'),
+    dueHasTime: z
+      .boolean()
+      .optional()
+      .describe(
+        'True only when due includes an explicit clock time that should be enforced. Date-only YYYY-MM-DD dues always force dueHasTime=false.',
+      ),
+    nextActionAt: nextActionAtInputSchema().nullable().optional(),
+    nextActionInDays: nextActionInDaysInputSchema().optional(),
+    nextActionReason: nextActionReasonInputSchema().nullable().optional(),
+    actionableFrom: actionableFromInputSchema()
+      .describe('Deprecated alias for nextActionAt with nextActionReason="not_yet_actionable".')
+      .nullable()
+      .optional(),
+    recurrence: RecurrenceSchema.nullable()
+      .optional()
+      .describe(
+        'Optional repeat rule (cron or interval_after_completion). Completing a recurring card resets it and schedules the next deferred resurface.',
+      ),
     pinned: z.boolean().optional(),
     sortOrder: z.number().finite().nullable().optional(),
-    deferUntil: isoDateTimeSchema().nullable().optional(),
-    followUpAt: isoDateTimeSchema().nullable().optional(),
-    waitingOn: WaitingOnInputSchema.optional(),
-    checkBackAt: cardDueSchema().nullable().optional(),
+    deferUntil: isoDateTimeSchema()
+      .describe('Deprecated alias for nextActionAt with nextActionReason="deferred".')
+      .nullable()
+      .optional(),
+    followUpAt: isoDateTimeSchema()
+      .describe(
+        'Deprecated alias for nextActionAt with nextActionReason="follow_up" (blocked cards only).',
+      )
+      .nullable()
+      .optional(),
+    waitingOn: waitingOnInputSchema().optional(),
+    checkBackAt: cardDueSchema()
+      .describe('Deprecated alias for nextActionAt with nextActionReason="waiting_on_person".')
+      .nullable()
+      .optional(),
     archived: z.boolean().optional(),
     links: z.array(UpdateLinkAttachmentInputSchema).optional(),
     linkedNoteIds: z.array(EntityIdSchema).max(MAX_ENTITY_LINKS).optional(),
@@ -478,9 +652,16 @@ export const BulkCardUpdateItemSchema = z.object({
   tags: NormalizedTagsSchema.optional(),
   addTags: NormalizedTagsSchema.optional(),
   removeTags: NormalizedTagsSchema.optional(),
-  due: cardDueSchema().nullable().optional(),
-  dueFirm: z.boolean().optional(),
-  dueHasTime: z.boolean().optional(),
+  due: dueInputSchema().nullable().optional(),
+  dueInDays: dueInDaysInputSchema().optional(),
+  dueFirm: z
+    .boolean()
+    .optional()
+    .describe('True if missing the due date has real consequences (ramps priority faster).'),
+  dueHasTime: z
+    .boolean()
+    .optional()
+    .describe('True only when due includes an explicit clock time that should be enforced.'),
   archived: z.boolean().optional(),
   assignedUserIds: z.array(EntityIdSchema).optional(),
   addAssignedUserIds: z.array(EntityIdSchema).optional(),
@@ -488,14 +669,66 @@ export const BulkCardUpdateItemSchema = z.object({
   awareUserIds: z.array(EntityIdSchema).optional(),
   addAwareUserIds: z.array(EntityIdSchema).optional(),
   removeAwareUserIds: z.array(EntityIdSchema).optional(),
-  deferUntil: isoDateTimeSchema().nullable().optional(),
-  followUpAt: isoDateTimeSchema().nullable().optional(),
+  nextActionAt: nextActionAtInputSchema().nullable().optional(),
+  nextActionInDays: nextActionInDaysInputSchema().optional(),
+  nextActionReason: nextActionReasonInputSchema().nullable().optional(),
+  waitingOn: waitingOnInputSchema().optional(),
+  deferUntil: isoDateTimeSchema()
+    .describe('Deprecated alias for nextActionAt with nextActionReason="deferred".')
+    .nullable()
+    .optional(),
+  followUpAt: isoDateTimeSchema()
+    .describe(
+      'Deprecated alias for nextActionAt with nextActionReason="follow_up" (blocked cards only).',
+    )
+    .nullable()
+    .optional(),
   pinned: z.boolean().optional(),
   sortOrder: z.number().finite().nullable().optional(),
   rescoreRequested: z.boolean().optional(),
-  enteredStatusAt: isoDateTimeSchema().optional(),
+  enteredStatusAt: isoDateTimeSchema()
+    .describe('Optional ISO-8601 timestamp override when undoing a status move.')
+    .optional(),
 });
 export type BulkCardUpdateItem = z.infer<typeof BulkCardUpdateItemSchema>;
+
+export const McpBulkCardUpdateItemSchema = z
+  .object({
+    cardId: EntityIdSchema,
+    status: CardStatusSchema.optional(),
+    tags: NormalizedTagsSchema.optional(),
+    addTags: NormalizedTagsSchema.optional(),
+    removeTags: NormalizedTagsSchema.optional(),
+    due: dueInputSchema().nullable().optional(),
+    dueInDays: dueInDaysInputSchema().optional(),
+    dueFirm: z
+      .boolean()
+      .optional()
+      .describe('True if missing the due date has real consequences (ramps priority faster).'),
+    dueHasTime: z
+      .boolean()
+      .optional()
+      .describe('True only when due includes an explicit clock time that should be enforced.'),
+    archived: z.boolean().optional(),
+    assignedUserIds: z.array(EntityIdSchema).optional(),
+    addAssignedUserIds: z.array(EntityIdSchema).optional(),
+    removeAssignedUserIds: z.array(EntityIdSchema).optional(),
+    awareUserIds: z.array(EntityIdSchema).optional(),
+    addAwareUserIds: z.array(EntityIdSchema).optional(),
+    removeAwareUserIds: z.array(EntityIdSchema).optional(),
+    nextActionAt: nextActionAtInputSchema().nullable().optional(),
+    nextActionInDays: nextActionInDaysInputSchema().optional(),
+    nextActionReason: nextActionReasonInputSchema().nullable().optional(),
+    waitingOn: waitingOnInputSchema().optional(),
+    pinned: z.boolean().optional(),
+    sortOrder: z.number().finite().nullable().optional(),
+    rescoreRequested: z.boolean().optional(),
+    enteredStatusAt: isoDateTimeSchema()
+      .describe('Optional ISO-8601 timestamp override when undoing a status move.')
+      .optional(),
+  })
+  .strict();
+export type McpBulkCardUpdateItem = z.infer<typeof McpBulkCardUpdateItemSchema>;
 
 export const BulkCardUpdateSchema = z.object({
   updates: z.array(BulkCardUpdateItemSchema).min(1).max(200),

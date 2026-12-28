@@ -1,5 +1,14 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { IsoDateTimeSchema, isIsoDateOnly, type CardStatus } from '@agent-kanban/shared';
+import {
+  IsoDateTimeSchema,
+  ScheduleValidationError,
+  isIsoDateOnly,
+  resolveCardResurfaceWrite,
+  resolveRelativeCalendarDate,
+  type CardStatus,
+  type ResolveResurfaceWriteInput,
+  type ResolvedResurfaceWrite,
+} from '@agent-kanban/shared';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 
 export interface HandlerDeps {
@@ -24,6 +33,8 @@ export const TRACKED_CARD_DIFF_FIELDS = [
   'due',
   'dueFirm',
   'dueHasTime',
+  'nextActionAt',
+  'nextActionReason',
   'actionableFrom',
   'recurrence',
   'pinned',
@@ -105,6 +116,19 @@ export function resolveFollowUpAt(input: {
   return input.existingFollowUpAt;
 }
 
+export function resolveResurfaceWriteOrThrow(
+  input: ResolveResurfaceWriteInput,
+): ResolvedResurfaceWrite {
+  try {
+    return resolveCardResurfaceWrite(input);
+  } catch (error) {
+    if (error instanceof ScheduleValidationError) {
+      throw new AppError(400, 'VALIDATION_ERROR', error.message);
+    }
+    throw error;
+  }
+}
+
 export function normalizeDueWrite(
   due: string | null,
   dueHasTime: boolean,
@@ -117,6 +141,34 @@ export function normalizeDueWrite(
     return { due: trimmed, dueHasTime: false };
   }
   return { due: trimmed, dueHasTime };
+}
+
+export function resolveDueWrite(input: {
+  due?: string | null;
+  dueInDays?: number;
+  dueHasTime?: boolean;
+  existingDue: string | null;
+  existingDueHasTime: boolean;
+  now: Date;
+  timeZone: string;
+}): { due: string | null; dueHasTime: boolean } {
+  if (input.due !== undefined && input.dueInDays !== undefined) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Cannot specify both "due" and "dueInDays" in the same request.',
+    );
+  }
+  if (input.dueInDays !== undefined) {
+    return {
+      due: resolveRelativeCalendarDate(input.dueInDays, input.now, input.timeZone),
+      dueHasTime: false,
+    };
+  }
+  const rawDue = input.due !== undefined ? input.due : input.existingDue;
+  const rawDueHasTime =
+    input.dueHasTime !== undefined ? input.dueHasTime : input.existingDueHasTime;
+  return normalizeDueWrite(rawDue, rawDueHasTime);
 }
 
 export function buildCardUrl(cardId: string, publicOrigin?: string): string {

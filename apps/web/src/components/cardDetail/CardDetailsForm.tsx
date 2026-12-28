@@ -15,10 +15,11 @@ import {
   type RecurrenceFormState,
   type RecurrenceMode,
 } from '../../lib/recurrenceUi.js';
+import { buildNextActionPresets } from '../../lib/scheduleUi.js';
 import { normalizeTagList } from '../../lib/tagPicker.js';
 import { Select } from '../Select.js';
 import { TagPicker } from '../TagPicker.js';
-import { fromDueInputValue, toDueInputValue } from './cardDetailUtils.js';
+import { formatDateTime, fromDueInputValue, toDueInputValue } from './cardDetailUtils.js';
 
 export function CardDetailsForm({
   card,
@@ -27,6 +28,7 @@ export function CardDetailsForm({
   onError,
   onClearError,
   invalidateCardData,
+  onSetCheckBack,
 }: {
   card: Card;
   users: readonly User[];
@@ -34,6 +36,7 @@ export function CardDetailsForm({
   onError: (err: unknown) => void;
   onClearError: () => void;
   invalidateCardData: () => Promise<void>;
+  onSetCheckBack?: (nextActionAt: string) => void;
 }) {
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
@@ -48,8 +51,10 @@ export function CardDetailsForm({
   const [dueInput, setDueInput] = useState('');
   const [dueFirm, setDueFirm] = useState(false);
   const [dueHasTime, setDueHasTime] = useState(false);
-  const [waitingOnInput, setWaitingOnInput] = useState('');
-  const [checkBackInput, setCheckBackInput] = useState('');
+  const [waitingPerson, setWaitingPerson] = useState('');
+  const [waitingReason, setWaitingReason] = useState('');
+  const [waitingPersonTouched, setWaitingPersonTouched] = useState(false);
+  const [showMissingNextActionWarning, setShowMissingNextActionWarning] = useState(false);
   const [recurrenceForm, setRecurrenceForm] = useState<RecurrenceFormState>(() =>
     createDefaultRecurrenceFormState(new Date().getDay()),
   );
@@ -66,8 +71,12 @@ export function CardDetailsForm({
     setDueHasTime(card.dueHasTime);
     setDueFirm(card.dueFirm);
     setDueInput(toDueInputValue(card.due, card.dueHasTime));
-    setWaitingOnInput(card.waitingOn ?? '');
-    setCheckBackInput(toDueInputValue(card.checkBackAt, true));
+    setWaitingPerson(card.waitingOn?.person ?? '');
+    setWaitingReason(card.waitingOn?.reason ?? '');
+    setWaitingPersonTouched(false);
+    setShowMissingNextActionWarning(
+      Boolean(card.waitingOn) && !card.nextActionAt && !card.archived && card.status !== 'done',
+    );
     setRecurrenceForm(recurrenceToFormState(card.recurrence, new Date().getDay()));
   }, [card]);
 
@@ -82,7 +91,15 @@ export function CardDetailsForm({
       }
 
       const due = fromDueInputValue(dueInput, dueHasTime);
-      const checkBackAt = fromDueInputValue(checkBackInput, true);
+      const trimmedPerson = waitingPerson.trim();
+      const trimmedReason = waitingReason.trim();
+      const waitingOn =
+        trimmedPerson.length > 0
+          ? {
+              person: trimmedPerson,
+              reason: trimmedReason.length > 0 ? trimmedReason : null,
+            }
+          : null;
       if (parseLeadDaysInput(recurrenceForm.leadDaysInput) === 'invalid') {
         throw new Error('Reappear days must be a whole number from 0 to 365');
       }
@@ -97,8 +114,7 @@ export function CardDetailsForm({
         due,
         dueFirm: due ? dueFirm : false,
         dueHasTime: due ? dueHasTime : false,
-        waitingOn: waitingOnInput.trim() || null,
-        checkBackAt,
+        waitingOn,
         recurrence,
         ifUpdatedAt: card.updatedAt,
       });
@@ -106,6 +122,12 @@ export function CardDetailsForm({
     onSuccess: (updatedCard) => {
       queryClient.setQueryData(['card', cardId], updatedCard);
       onClearError();
+      setShowMissingNextActionWarning(
+        Boolean(updatedCard.waitingOn) &&
+          !updatedCard.nextActionAt &&
+          !updatedCard.archived &&
+          updatedCard.status !== 'done',
+      );
       onEditMessage('Changes saved.');
       void invalidateCardData();
     },
@@ -262,45 +284,101 @@ export function CardDetailsForm({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="detail-waiting-on" className="block text-xs font-semibold text-slate-700">
-            Waiting on
-          </label>
-          <input
-            id="detail-waiting-on"
-            type="text"
-            maxLength={200}
-            placeholder="e.g. Clinic callback, parts delivery"
-            value={waitingOnInput}
-            onChange={(event) => setWaitingOnInput(event.target.value)}
-            className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
-          />
-        </div>
-        <div>
-          <label htmlFor="detail-check-back" className="block text-xs font-semibold text-slate-700">
-            Check back
-          </label>
-          <div className="mt-1 flex items-center gap-2">
+      <fieldset className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <legend className="px-1 text-xs font-semibold text-slate-700">Waiting on</legend>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="detail-waiting-on-person"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Person
+            </label>
             <input
-              id="detail-check-back"
-              type="datetime-local"
-              value={checkBackInput}
-              onChange={(event) => setCheckBackInput(event.target.value)}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+              id="detail-waiting-on-person"
+              type="text"
+              maxLength={120}
+              placeholder="e.g. Clinic, external vendor"
+              value={waitingPerson}
+              aria-describedby={
+                (waitingPersonTouched || showMissingNextActionWarning) &&
+                waitingPerson.trim().length > 0 &&
+                !card.nextActionAt &&
+                !card.archived &&
+                card.status !== 'done'
+                  ? 'detail-waiting-on-warning'
+                  : undefined
+              }
+              onChange={(event) => {
+                setWaitingPerson(event.target.value);
+                if (!event.target.value.trim()) {
+                  setShowMissingNextActionWarning(false);
+                }
+              }}
+              onBlur={() => setWaitingPersonTouched(true)}
+              className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
             />
-            {checkBackInput ? (
-              <button
-                type="button"
-                onClick={() => setCheckBackInput('')}
-                className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100"
-              >
-                Clear
-              </button>
-            ) : null}
+          </div>
+          <div>
+            <label
+              htmlFor="detail-waiting-on-reason"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Reason (optional)
+            </label>
+            <input
+              id="detail-waiting-on-reason"
+              type="text"
+              maxLength={200}
+              placeholder="e.g. Callback, quote, parts delivery"
+              value={waitingReason}
+              onChange={(event) => setWaitingReason(event.target.value)}
+              className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+            />
           </div>
         </div>
-      </div>
+        {card.waitingOn?.since ? (
+          <p className="text-xs text-slate-500">
+            Waiting since {formatDateTime(card.waitingOn.since)}
+          </p>
+        ) : null}
+        {(waitingPersonTouched || showMissingNextActionWarning) &&
+        waitingPerson.trim().length > 0 &&
+        !card.nextActionAt &&
+        !card.archived &&
+        card.status !== 'done' ? (
+          <div
+            id="detail-waiting-on-warning"
+            role="status"
+            aria-live="polite"
+            className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950"
+          >
+            <p>
+              No resurface date set. You can still save now, or pick a check-back time so this card
+              comes back for review.
+            </p>
+            {onSetCheckBack ? (
+              <div className="flex flex-wrap gap-1.5">
+                {buildNextActionPresets(new Date())
+                  .filter(
+                    (preset) =>
+                      preset.id === 'two' || preset.id === 'three' || preset.id === 'monday',
+                  )
+                  .map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onSetCheckBack(preset.nextActionAt)}
+                      className="min-h-9 rounded-lg border border-amber-300 bg-white px-2.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                    >
+                      Check back {preset.label}
+                    </button>
+                  ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </fieldset>
 
       <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

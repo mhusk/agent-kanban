@@ -267,6 +267,8 @@ describe('computeWeeklyAnalytics', () => {
       title: 'Check back later',
       status: 'blocked',
       enteredStatusAt: daysBefore(10),
+      nextActionAt: daysBefore(-2),
+      nextActionReason: 'follow_up',
       followUpAt: daysBefore(-2),
     });
     const blockedAged = card({
@@ -274,6 +276,8 @@ describe('computeWeeklyAnalytics', () => {
       title: 'Stuck repair',
       status: 'blocked',
       enteredStatusAt: daysBefore(6),
+      nextActionAt: daysBefore(1),
+      nextActionReason: 'follow_up',
       followUpAt: daysBefore(1),
     });
     const todoUntouched = card({

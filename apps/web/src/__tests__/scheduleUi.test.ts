@@ -3,9 +3,12 @@ import { CardSchema, type Card } from '@agent-kanban/shared';
 import {
   bucketForDayOffset,
   buildFollowUpPresets,
+  buildNextActionPresets,
   buildUpcomingTimeline,
   calendarDayKey,
   countSnoozedCards,
+  formatCheckBackLabel,
+  formatNextActionLabel,
   formatScheduleCadence,
   formatSnoozeChips,
   formatSnoozeUntil,
@@ -158,7 +161,11 @@ describe('schedule timezone buckets', () => {
         recurring: [
           {
             card: card({
-              ...blocked,
+              id: 'card-recur-snoozed',
+              title: 'Deferred recurring print',
+              status: 'todo',
+              nextActionAt: '2026-06-01T04:00:00.000Z',
+              nextActionReason: 'deferred',
               deferUntil: '2026-06-01T04:00:00.000Z',
               recurrence: { type: 'interval_after_completion', every: 30, unit: 'days' },
             }),
@@ -177,9 +184,9 @@ describe('schedule timezone buckets', () => {
     expect(followUp?.wakesLabel).toBe('Follow up Mon');
     expect(followUp?.snoozedLabel).toBeNull();
     expect(followUp?.wakesLabel).not.toMatch(/Snoozed|Wakes/);
-    expect(items.some((item) => item.kind === 'snoozed' && item.card.id === 'card-follow')).toBe(
-      true,
-    );
+    expect(
+      items.some((item) => item.kind === 'snoozed' && item.card.id === 'card-recur-snoozed'),
+    ).toBe(true);
   });
 
   it('maps day offsets onto the four timeline windows', () => {
@@ -189,5 +196,46 @@ describe('schedule timezone buckets', () => {
     expect(bucketForDayOffset(8)).toBe('next30');
     expect(bucketForDayOffset(30)).toBe('next30');
     expect(bucketForDayOffset(31)).toBe('later');
+  });
+
+  it('includes checkBackCards on the upcoming timeline and formats nextAction labels', () => {
+    const now = new Date('2026-05-29T16:00:00.000Z');
+    const presets = buildNextActionPresets(now);
+    expect(presets.map((preset) => preset.id)).toEqual([
+      'tomorrow',
+      'two',
+      'three',
+      'monday',
+      'week',
+    ]);
+    expect(formatCheckBackLabel('2026-05-29T18:00:00.000Z', NY, now)).toBe('Check back today');
+    expect(formatCheckBackLabel('2026-05-30T13:00:00.000Z', NY, now)).toBe('Check back tomorrow');
+    expect(formatNextActionLabel('2026-06-01T13:00:00.000Z', 'waiting_on_person', NY, now)).toBe(
+      'Check back Mon',
+    );
+    expect(formatNextActionLabel('2026-06-01T13:00:00.000Z', 'follow_up', NY, now)).toBe(
+      'Follow up Mon',
+    );
+
+    const checkBack = card({
+      id: 'card-check',
+      title: 'Vendor quote',
+      status: 'blocked',
+      nextActionAt: '2026-06-01T13:00:00.000Z',
+      nextActionReason: 'waiting_on_person',
+    });
+    const items = buildUpcomingTimeline(
+      {
+        timezone: NY,
+        recurring: [],
+        deferredCards: [],
+        followUpCards: [],
+        checkBackCards: [checkBack],
+      },
+      now,
+    );
+    const row = items.find((item) => item.kind === 'check_back');
+    expect(row?.bucket).toBe('next7');
+    expect(row?.wakesLabel).toBe('Check back Mon');
   });
 });

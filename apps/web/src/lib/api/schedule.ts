@@ -15,6 +15,7 @@ export interface RecurringSchedule {
   recurring: RecurringScheduleEntry[];
   deferredCards: Card[];
   followUpCards: Card[];
+  checkBackCards: Card[];
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -90,5 +91,8 @@ export async function fetchRecurringSchedule(
     recurring,
     deferredCards: CardSchema.array().parse(record.deferredCards),
     followUpCards: CardSchema.array().parse(record.followUpCards),
+    checkBackCards: Array.isArray(record.checkBackCards)
+      ? CardSchema.array().parse(record.checkBackCards)
+      : [],
   };
 }

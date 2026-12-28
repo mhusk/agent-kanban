@@ -4,14 +4,12 @@ import {
   ActionsMenu,
   AttachmentForm,
   ChecklistForm,
-  FollowUpForm,
+  NextActionForm,
   RepeatForm,
-  SnoozeForm,
 } from './PanelAddOnForms.js';
 import { TagPicker } from './TagPicker.js';
 
-export type CardAddon =
-  'members' | 'tags' | 'schedule' | 'checklist' | 'attachment' | 'follow-up' | 'actions';
+export type CardAddon = 'members' | 'tags' | 'schedule' | 'checklist' | 'attachment' | 'actions';
 type FieldPatch = Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>;
 
 function sameTags(left: readonly string[], right: readonly string[]): boolean {
@@ -191,11 +189,16 @@ export function PanelAddOns({
                 <ScheduleSection title="Due">
                   <DatesPanel card={card} pending={pending} onPatch={run} />
                 </ScheduleSection>
+                <ScheduleSection title="Next action">
+                  <NextActionForm
+                    card={card}
+                    disabled={pending}
+                    timeZone={timeZone}
+                    onPatch={run}
+                  />
+                </ScheduleSection>
                 <ScheduleSection title="Repeat">
                   <RepeatForm card={card} disabled={pending} onPatch={run} />
-                </ScheduleSection>
-                <ScheduleSection title="Snooze">
-                  <SnoozeForm card={card} disabled={pending} timeZone={timeZone} onPatch={run} />
                 </ScheduleSection>
               </div>
             </Popover>
@@ -233,20 +236,6 @@ export function PanelAddOns({
             </Popover>
           ) : null}
         </li>
-        {card.status === 'blocked' ? (
-          <li className="relative">
-            <PanelButton
-              label="Follow-up"
-              pressed={open === 'follow-up'}
-              onClick={() => toggle('follow-up')}
-            />
-            {open === 'follow-up' ? (
-              <Popover label="Follow-up">
-                <FollowUpForm card={card} disabled={pending} onPatch={run} />
-              </Popover>
-            ) : null}
-          </li>
-        ) : null}
         <li className="relative">
           <PanelButton
             label="Actions"
@@ -434,20 +423,6 @@ function DatesPanel({
   pending: boolean;
   onPatch: (patch: FieldPatch) => Promise<void>;
 }) {
-  const [waitingDraft, setWaitingDraft] = useState(card.waitingOn ?? '');
-
-  useEffect(() => {
-    setWaitingDraft(card.waitingOn ?? '');
-  }, [card.waitingOn]);
-
-  const commitWaiting = () => {
-    const next = waitingDraft.trim();
-    if (next === (card.waitingOn ?? '')) {
-      return;
-    }
-    void onPatch({ waitingOn: next.length > 0 ? next : null });
-  };
-
   const setDue = (raw: string) => {
     const due = fromDateInput(raw, card.dueHasTime);
     if (raw.trim().length > 0 && due === null) {
@@ -526,62 +501,6 @@ function DatesPanel({
             />
             Include time
           </label>
-        </div>
-      </div>
-      <div>
-        <label htmlFor="panel-waiting-on" className="block text-xs font-semibold text-slate-700">
-          Waiting on
-        </label>
-        <input
-          id="panel-waiting-on"
-          type="text"
-          maxLength={200}
-          value={waitingDraft}
-          disabled={pending}
-          placeholder="Who or what"
-          onChange={(event) => setWaitingDraft(event.target.value)}
-          onBlur={commitWaiting}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter') {
-              return;
-            }
-            event.preventDefault();
-            commitWaiting();
-          }}
-          className="mt-1 h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
-        />
-      </div>
-      <div>
-        <label htmlFor="panel-check-back" className="block text-xs font-semibold text-slate-700">
-          Check back
-        </label>
-        <div className="mt-1 flex items-center gap-1">
-          <input
-            id="panel-check-back"
-            type="datetime-local"
-            value={toDateInput(card.checkBackAt, true)}
-            disabled={pending}
-            onChange={(event) => {
-              const next = fromDateInput(event.target.value, true);
-              if (event.target.value.trim().length > 0 && next === null) {
-                return;
-              }
-              void onPatch({ checkBackAt: next });
-            }}
-            className="h-8 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
-          />
-          {card.checkBackAt ? (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => {
-                void onPatch({ checkBackAt: null });
-              }}
-              className="h-8 rounded-lg border border-slate-300 px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
-            >
-              Clear
-            </button>
-          ) : null}
         </div>
       </div>
     </div>

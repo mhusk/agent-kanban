@@ -4,11 +4,12 @@ import {
   CreateCardInputSchema,
   applyChecklistDueRollup,
   buildSearchTokens,
+  collectWaitingOnWarnings,
   normalizeTags,
-  resolveActionableFromIso,
-  resolveCheckBackAtIso,
+  resolveCardWaitingOnWrite,
   resolveChecklistItemMarks,
   resolveCreatePriorityFloor,
+  type CardWriteWarning,
   type Checklist,
   type LinkAttachment,
   type PublicCard,
@@ -25,8 +26,8 @@ import { resolveUserIdentifiers } from '../users.js';
 import {
   buildCardUrl,
   dedupeStrings,
-  normalizeDueWrite,
-  resolveFollowUpAt,
+  resolveDueWrite,
+  resolveResurfaceWriteOrThrow,
   type CreateCardHandlerOptions,
 } from './deps.js';
 import { toPublicCard } from './presenters.js';
@@ -43,7 +44,7 @@ export async function createCardHandler(
   options: CreateCardHandlerOptions = {},
 ): Promise<{
   status: number;
-  body: { id: string; cardUrl: string; card: PublicCard };
+  body: { id: string; cardUrl: string; card: PublicCard; warnings?: CardWriteWarning[] };
   replayed: boolean;
 }> {
   const input = parseWithSchema(CreateCardInputSchema, rawInput, 'Invalid card creation payload');
@@ -137,7 +138,21 @@ export async function createCardHandler(
         description: input.description,
         checklists,
       });
-      const writtenDue = normalizeDueWrite(input.due, input.dueHasTime);
+      const tz = options.householdTimezone ?? getConfig().householdTimezone;
+      const hasExplicitDue =
+        rawInput !== null &&
+        typeof rawInput === 'object' &&
+        Object.prototype.hasOwnProperty.call(rawInput, 'due') &&
+        (rawInput as Record<string, unknown>).due !== undefined;
+      const writtenDue = resolveDueWrite({
+        due: hasExplicitDue ? input.due : undefined,
+        dueInDays: input.dueInDays,
+        dueHasTime: input.dueHasTime,
+        existingDue: null,
+        existingDueHasTime: false,
+        now,
+        timeZone: tz,
+      });
       const normalizedDue = applyChecklistDueRollup(
         [],
         checklists,
@@ -145,19 +160,39 @@ export async function createCardHandler(
         writtenDue.dueHasTime,
         { dueFirm: input.dueFirm },
       );
-      const tz = options.householdTimezone ?? getConfig().householdTimezone;
       const createdPriority = resolveCreatePriorityFloor({
         priorityScore: input.priorityScore,
         priorityBaseScore: input.priorityBaseScore,
         priorityEscalation: input.priorityEscalation,
       });
-      const actionableFrom = resolveActionableFromIso(input.actionableFrom, tz);
-      const checkBackAt = resolveCheckBackAtIso(input.checkBackAt, tz);
-      const followUpAt = resolveFollowUpAt({
+      const waitingOn = resolveCardWaitingOnWrite({
+        input: input.waitingOn,
+        existing: null,
         status: input.status,
         archived: false,
+        nowIso,
+      });
+      const resurface = resolveResurfaceWriteOrThrow({
+        status: input.status,
+        archived: false,
+        waitingOn,
+        existing: null,
+        nextActionAt: input.nextActionAt,
+        nextActionInDays: input.nextActionInDays,
+        nextActionReason: input.nextActionReason,
+        deferUntil: input.deferUntil,
         followUpAt: input.followUpAt,
-        existingFollowUpAt: null,
+        checkBackAt: input.checkBackAt,
+        actionableFrom: input.actionableFrom,
+        now,
+        timeZone: tz,
+      });
+      const warnings = collectWaitingOnWarnings({
+        waitingOn,
+        nextActionAt: resurface.nextActionAt,
+        status: input.status,
+        archived: false,
+        shouldWarn: waitingOn !== null,
       });
 
       const linkPlan = await prepareCardNoteLinkWrites({
@@ -186,14 +221,16 @@ export async function createCardHandler(
         due: normalizedDue.due,
         dueFirm: input.dueFirm,
         dueHasTime: normalizedDue.dueHasTime,
-        actionableFrom,
+        nextActionAt: resurface.nextActionAt,
+        nextActionReason: resurface.nextActionReason,
+        actionableFrom: resurface.actionableFrom,
         recurrence: input.recurrence,
         pinned: input.pinned,
         sortOrder: input.sortOrder ?? null,
-        deferUntil: input.deferUntil,
-        followUpAt,
-        waitingOn: input.waitingOn,
-        checkBackAt,
+        deferUntil: resurface.deferUntil,
+        followUpAt: resurface.followUpAt,
+        waitingOn,
+        checkBackAt: resurface.checkBackAt,
         checkBackNotifiedAt: null,
         lastCompletedAt: null,
         links,
@@ -241,6 +278,7 @@ export async function createCardHandler(
           id: card.id,
           cardUrl: buildCardUrl(card.id, options.publicOrigin),
           card: toPublicCard(card, new Set(linkPlan.nextNoteIds), { now, timeZone: tz }),
+          ...(warnings.length > 0 ? { warnings } : {}),
         },
       };
     },

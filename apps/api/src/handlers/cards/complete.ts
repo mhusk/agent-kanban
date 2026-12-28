@@ -2,6 +2,7 @@ import {
   CardSchema,
   CompleteCardInputSchema,
   EntityIdSchema,
+  syncLegacyResurfaceFields,
   type Checklist,
   type PublicCard,
 } from '@agent-kanban/shared';
@@ -20,7 +21,7 @@ import {
 } from '../../services/activity.js';
 import { writeEventInTransaction } from '../../services/events.js';
 import type { AuthContext } from '../../types/express.js';
-import { nextMonotonicIso, resolveFollowUpAt, type CompleteCardHandlerDeps } from './deps.js';
+import { nextMonotonicIso, type CompleteCardHandlerDeps } from './deps.js';
 import { presentPublicCard } from './presenters.js';
 
 export async function completeCardHandler(
@@ -37,6 +38,8 @@ export async function completeCardHandler(
   );
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
+  const defaultTz = deps.householdTimezone ?? getConfig().householdTimezone;
+  let readNow = getNow();
 
   const completed = await db.runTransaction(async (tx) => {
     const { cardRef, card: existing } = await loadVisibleCardInTransaction(
@@ -53,22 +56,21 @@ export async function completeCardHandler(
       });
     }
 
-    const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
+    readNow = getNow();
+    const nowIso = nextMonotonicIso(existing.updatedAt, readNow);
 
     if (existing.recurrence === null) {
-      const followUpAt = resolveFollowUpAt({
-        status: 'done',
-        archived: existing.archived,
-        followUpAt: undefined,
-        existingFollowUpAt: existing.followUpAt,
-      });
+      const legacy = syncLegacyResurfaceFields(null, null);
       const nextCard = CardSchema.parse({
         ...existing,
         status: 'done',
         pinned: false,
         sortOrder: null,
-        deferUntil: null,
-        followUpAt,
+        nextActionAt: null,
+        nextActionReason: null,
+        ...legacy,
+        waitingOn: null,
+        checkBackNotifiedAt: null,
         lastCompletedAt: nowIso,
         enteredStatusAt: existing.status !== 'done' ? nowIso : existing.enteredStatusAt,
         lastTouchedAt: nowIso,
@@ -79,8 +81,13 @@ export async function completeCardHandler(
         'status',
         'pinned',
         'sortOrder',
+        'nextActionAt',
+        'nextActionReason',
         'deferUntil',
         'followUpAt',
+        'checkBackAt',
+        'actionableFrom',
+        'waitingOn',
         'lastCompletedAt',
       ]);
       const activity = buildActivityEntry({
@@ -105,6 +112,7 @@ export async function completeCardHandler(
           nextDue: nextCard.due,
         },
         note: input.note ?? null,
+        timezone: defaultTz,
         createdAt: nowIso,
       });
 
@@ -114,7 +122,6 @@ export async function completeCardHandler(
       };
     }
 
-    const defaultTz = deps.householdTimezone ?? getConfig().householdTimezone;
     let resetChecklists: Checklist[];
     let nextDue: string;
     let nextDueHasTime: boolean;
@@ -151,12 +158,8 @@ export async function completeCardHandler(
       );
     }
 
-    const followUpAt = resolveFollowUpAt({
-      status: 'todo',
-      archived: existing.archived,
-      followUpAt: undefined,
-      existingFollowUpAt: existing.followUpAt,
-    });
+    const nextActionReason = deferUntil !== null ? ('deferred' as const) : null;
+    const legacy = syncLegacyResurfaceFields(deferUntil, nextActionReason);
     const nextCard = CardSchema.parse({
       ...existing,
       status: 'todo',
@@ -169,8 +172,11 @@ export async function completeCardHandler(
       priorityEscalatedNotifiedAt: null,
       pinned: false,
       sortOrder: null,
-      deferUntil,
-      followUpAt,
+      nextActionAt: deferUntil,
+      nextActionReason,
+      ...legacy,
+      waitingOn: null,
+      checkBackNotifiedAt: null,
       lastCompletedAt: nowIso,
       dueSoonNotifiedAt: null,
       overdueNotifiedAt: null,
@@ -188,8 +194,13 @@ export async function completeCardHandler(
       'checklists',
       'pinned',
       'sortOrder',
+      'nextActionAt',
+      'nextActionReason',
       'deferUntil',
       'followUpAt',
+      'checkBackAt',
+      'actionableFrom',
+      'waitingOn',
       'lastCompletedAt',
     ]);
     // Always record completed due -> next due on recurring completions even if unchanged.
@@ -220,6 +231,7 @@ export async function completeCardHandler(
         nextDue,
       },
       note: input.note ?? null,
+      timezone: defaultTz,
       createdAt: nowIso,
     });
 
@@ -230,7 +242,10 @@ export async function completeCardHandler(
   });
 
   return {
-    card: await presentPublicCard(db, auth.ownerUserId, completed.card),
+    card: await presentPublicCard(db, auth.ownerUserId, completed.card, {
+      now: readNow,
+      timeZone: defaultTz,
+    }),
     recurringReset: completed.recurringReset,
   };
 }

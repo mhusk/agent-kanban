@@ -1,6 +1,7 @@
 import {
   BulkCompleteCardsSchema,
   CardSchema,
+  syncLegacyResurfaceFields,
   type Card,
   type Checklist,
   type PublicCard,
@@ -25,7 +26,6 @@ import {
   assertCardVisible,
   nextMonotonicIso,
   parseStoredCard,
-  resolveFollowUpAt,
   toPublicCard,
   type CreateCardHandlerOptions,
 } from '../cards.js';
@@ -46,19 +46,17 @@ function planBulkCompletion(
   const nowIso = nextMonotonicIso(existing.updatedAt, now);
 
   if (existing.recurrence === null) {
-    const followUpAt = resolveFollowUpAt({
-      status: 'done',
-      archived: existing.archived,
-      followUpAt: undefined,
-      existingFollowUpAt: existing.followUpAt,
-    });
+    const legacy = syncLegacyResurfaceFields(null, null);
     const nextCard = CardSchema.parse({
       ...existing,
       status: 'done',
       pinned: false,
       sortOrder: null,
-      deferUntil: null,
-      followUpAt,
+      nextActionAt: null,
+      nextActionReason: null,
+      ...legacy,
+      waitingOn: null,
+      checkBackNotifiedAt: null,
       lastCompletedAt: nowIso,
       enteredStatusAt: existing.status !== 'done' ? nowIso : existing.enteredStatusAt,
       lastTouchedAt: nowIso,
@@ -107,12 +105,8 @@ function planBulkCompletion(
     );
   }
 
-  const followUpAt = resolveFollowUpAt({
-    status: 'todo',
-    archived: existing.archived,
-    followUpAt: undefined,
-    existingFollowUpAt: existing.followUpAt,
-  });
+  const nextActionReason = deferUntil !== null ? ('deferred' as const) : null;
+  const legacy = syncLegacyResurfaceFields(deferUntil, nextActionReason);
   const nextCard = CardSchema.parse({
     ...existing,
     status: 'todo',
@@ -125,8 +119,11 @@ function planBulkCompletion(
     priorityEscalatedNotifiedAt: null,
     pinned: false,
     sortOrder: null,
-    deferUntil,
-    followUpAt,
+    nextActionAt: deferUntil,
+    nextActionReason,
+    ...legacy,
+    waitingOn: null,
+    checkBackNotifiedAt: null,
     lastCompletedAt: nowIso,
     dueSoonNotifiedAt: null,
     overdueNotifiedAt: null,
@@ -196,16 +193,26 @@ export async function bulkCompleteCardsHandler(
               'checklists',
               'pinned',
               'sortOrder',
+              'nextActionAt',
+              'nextActionReason',
               'deferUntil',
               'followUpAt',
+              'checkBackAt',
+              'actionableFrom',
+              'waitingOn',
               'lastCompletedAt',
             ])
           : computeFieldDiff(plan.existing, plan.nextCard, [
               'status',
               'pinned',
               'sortOrder',
+              'nextActionAt',
+              'nextActionReason',
               'deferUntil',
               'followUpAt',
+              'checkBackAt',
+              'actionableFrom',
+              'waitingOn',
               'lastCompletedAt',
             ]);
         if (plan.recurringReset) {

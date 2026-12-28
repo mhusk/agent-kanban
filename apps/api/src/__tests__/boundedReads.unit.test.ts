@@ -1001,7 +1001,10 @@ describe('bounded Firestore reads', () => {
       expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
       expect(okToolResult(page).isError).not.toBe(true);
       const rowCount =
-        page.recurring.length + page.deferredCards.length + page.followUpCards.length;
+        page.recurring.length +
+        page.deferredCards.length +
+        page.followUpCards.length +
+        page.checkBackCards.length;
       expect(page.returned).toBe(rowCount);
       expect(rowCount).toBeGreaterThan(0);
       const huge = page.recurring.find((entry) => entry.card.id === 'card-r-huge');
@@ -1018,6 +1021,7 @@ describe('bounded Firestore reads', () => {
         ...page.recurring.map((entry) => entry.card.id),
         ...page.deferredCards.map((card) => card.id),
         ...page.followUpCards.map((card) => card.id),
+        ...page.checkBackCards.map((card) => card.id),
       );
       if (page.hasMore !== true) {
         expect(page.nextCursor).toBeNull();

@@ -6,9 +6,8 @@ import { AttachmentSection } from '../components/AttachmentSection.js';
 import { CardDetailsForm } from '../components/cardDetail/CardDetailsForm.js';
 import { ChecklistsSection } from '../components/cardDetail/ChecklistsSection.js';
 import { CommentsSection } from '../components/cardDetail/CommentsSection.js';
-import { FollowUpSection } from '../components/cardDetail/FollowUpSection.js';
 import { LinksSection } from '../components/cardDetail/LinksSection.js';
-import { SnoozeSection } from '../components/cardDetail/SnoozeSection.js';
+import { NextActionSection } from '../components/cardDetail/NextActionSection.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { useRegisterDetailCard } from '../hooks/useListKeyboardNav.js';
 import {
@@ -22,12 +21,11 @@ import {
   fetchHouseholdUsers,
   isApiError,
   rescoreCard,
-  updateCardDeferUntil,
-  updateCardFollowUpAt,
+  updateCardNextAction,
   updateCardPinned,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
-import { formatScheduleInstant } from '../lib/scheduleUi.js';
+import { NEXT_ACTION_REASON_LABELS, formatScheduleInstant } from '../lib/scheduleUi.js';
 
 export function CardDetailPage({ user }: { user: User }) {
   const { id: cardId = '' } = useParams<{ id: string }>();
@@ -83,8 +81,7 @@ export function CardDetailPage({ user }: { user: User }) {
   const [editMessage, setEditMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const [customSnooze, setCustomSnooze] = useState('');
-  const [customFollowUp, setCustomFollowUp] = useState('');
+  const [customNextAction, setCustomNextAction] = useState('');
 
   const invalidateCardData = async () => {
     await Promise.all([
@@ -198,49 +195,46 @@ export function CardDetailPage({ user }: { user: User }) {
     onError: handleMutationError,
   });
 
-  const snoozeMutation = useMutation({
-    mutationFn: (deferUntil: string | null) => {
+  const nextActionMutation = useMutation({
+    mutationFn: ({
+      nextActionAt,
+      nextActionReason,
+    }: {
+      nextActionAt: string | null;
+      nextActionReason: Card['nextActionReason'];
+    }) => {
       if (!card) {
         throw new Error('Card not loaded');
       }
-      return updateCardDeferUntil(getAccessToken, card.id, deferUntil, card.updatedAt);
+      return updateCardNextAction(
+        getAccessToken,
+        card.id,
+        { nextActionAt, nextActionReason },
+        card.updatedAt,
+      );
     },
-    onSuccess: async (updatedCard, deferUntil) => {
+    onMutate: async () => ({ previousReason: card?.nextActionReason ?? null }),
+    onSuccess: async (updatedCard, variables, context) => {
       queryClient.setQueryData(['card', cardId], updatedCard);
       setActionError(null);
-      setCustomSnooze('');
-      setEditMessage(
-        deferUntil === null
-          ? 'Awake. This card is back on To-Do.'
-          : `Snoozed until ${formatScheduleInstant(
-              deferUntil,
-              Intl.DateTimeFormat().resolvedOptions().timeZone,
-            )}.`,
-      );
-      await invalidateCardData();
-    },
-    onError: handleMutationError,
-  });
-
-  const followUpMutation = useMutation({
-    mutationFn: (followUpAt: string | null) => {
-      if (!card) {
-        throw new Error('Card not loaded');
+      setCustomNextAction('');
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (variables.nextActionAt === null) {
+        setEditMessage(
+          context?.previousReason === 'deferred' || context?.previousReason === null
+            ? 'Awake. This card is back on To-Do.'
+            : 'Next action cleared.',
+        );
+      } else if (variables.nextActionReason === 'deferred') {
+        setEditMessage(`Snoozed until ${formatScheduleInstant(variables.nextActionAt, tz)}.`);
+      } else {
+        const reasonLabel = variables.nextActionReason
+          ? NEXT_ACTION_REASON_LABELS[variables.nextActionReason]
+          : 'Next action';
+        setEditMessage(
+          `${reasonLabel} set for ${formatScheduleInstant(variables.nextActionAt, tz)}.`,
+        );
       }
-      return updateCardFollowUpAt(getAccessToken, card.id, followUpAt, card.updatedAt);
-    },
-    onSuccess: async (updatedCard, followUpAt) => {
-      queryClient.setQueryData(['card', cardId], updatedCard);
-      setActionError(null);
-      setCustomFollowUp('');
-      setEditMessage(
-        followUpAt === null
-          ? 'Follow-up cleared.'
-          : `Follow up ${formatScheduleInstant(
-              followUpAt,
-              Intl.DateTimeFormat().resolvedOptions().timeZone,
-            )}.`,
-      );
       await invalidateCardData();
     },
     onError: handleMutationError,
@@ -443,23 +437,15 @@ export function CardDetailPage({ user }: { user: User }) {
         </div>
       </div>
 
-      <SnoozeSection
+      <NextActionSection
         card={card}
-        customSnooze={customSnooze}
-        onCustomSnoozeChange={setCustomSnooze}
-        pending={snoozeMutation.isPending}
-        onSnooze={(deferUntil) => snoozeMutation.mutate(deferUntil)}
+        customNextAction={customNextAction}
+        onCustomNextActionChange={setCustomNextAction}
+        pending={nextActionMutation.isPending}
+        onSetNextAction={(nextActionAt, nextActionReason) =>
+          nextActionMutation.mutate({ nextActionAt, nextActionReason })
+        }
       />
-
-      {card.status === 'blocked' ? (
-        <FollowUpSection
-          card={card}
-          customFollowUp={customFollowUp}
-          onCustomFollowUpChange={setCustomFollowUp}
-          pending={followUpMutation.isPending}
-          onFollowUp={(followUpAt) => followUpMutation.mutate(followUpAt)}
-        />
-      ) : null}
 
       <CardDetailsForm
         card={card}
@@ -468,6 +454,9 @@ export function CardDetailPage({ user }: { user: User }) {
         onError={handleMutationError}
         onClearError={clearActionError}
         invalidateCardData={invalidateCardData}
+        onSetCheckBack={(nextActionAt) =>
+          nextActionMutation.mutate({ nextActionAt, nextActionReason: 'waiting_on_person' })
+        }
       />
 
       <ChecklistsSection

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EntityIdSchema, type Card, type PublicCard } from '@agent-kanban/shared';
+import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';
 import { loadVisibleCard, parseStoredCard, visibleCardsQuery } from '../../lib/visibility.js';
@@ -63,10 +64,14 @@ export async function getCardByIdHandler(
 ): Promise<{ card: PublicCard }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const db = deps.db ?? getDb();
+  const clock = {
+    now: (deps.now ?? (() => new Date()))(),
+    timeZone: deps.householdTimezone ?? getConfig().householdTimezone,
+  };
 
   const { card: visibleCard } = await loadVisibleCard(db, auth.ownerUserId, cardId);
   return {
-    card: await presentPublicCard(db, auth.ownerUserId, visibleCard),
+    card: await presentPublicCard(db, auth.ownerUserId, visibleCard, clock),
   };
 }
 
@@ -89,6 +94,10 @@ export async function getCardByTrelloHandler(
   }
 
   const db = deps.db ?? getDb();
+  const clock = {
+    now: (deps.now ?? (() => new Date()))(),
+    timeZone: deps.householdTimezone ?? getConfig().householdTimezone,
+  };
   const lookupShortLinks = dedupeStrings(
     [query.shortLink, query.url ? extractTrelloShortLink(query.url) : null].filter(
       (link): link is string => typeof link === 'string' && link.length > 0,
@@ -128,5 +137,5 @@ export async function getCardByTrelloHandler(
     throw new AppError(404, 'CARD_NOT_FOUND', 'Card not found');
   }
 
-  return { card: await presentPublicCard(db, auth.ownerUserId, matched) };
+  return { card: await presentPublicCard(db, auth.ownerUserId, matched, clock) };
 }

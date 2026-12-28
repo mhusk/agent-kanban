@@ -44,6 +44,8 @@ function toAnalyticsCard(card: Card): AnalyticsCardInput {
     recurrence: card.recurrence,
     deferUntil: card.deferUntil,
     followUpAt: card.followUpAt,
+    nextActionAt: card.nextActionAt,
+    nextActionReason: card.nextActionReason,
     due: card.due,
     dueHasTime: card.dueHasTime,
     enteredStatusAt: card.enteredStatusAt,

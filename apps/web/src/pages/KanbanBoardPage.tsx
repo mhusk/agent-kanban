@@ -639,6 +639,10 @@ export function KanbanBoardPage({
             ...(update.sortOrder !== undefined ? { sortOrder: update.sortOrder } : {}),
             ...(update.status !== undefined ? { status: update.status } : {}),
             ...(update.deferUntil !== undefined ? { deferUntil: update.deferUntil } : {}),
+            ...(update.nextActionAt !== undefined ? { nextActionAt: update.nextActionAt } : {}),
+            ...(update.nextActionReason !== undefined
+              ? { nextActionReason: update.nextActionReason }
+              : {}),
             ...(update.pinned !== undefined ? { pinned: update.pinned } : {}),
           })),
         },
@@ -1015,10 +1019,12 @@ export function KanbanBoardPage({
               selectionFor={selectionFor}
               linkState={linkState}
               renderExtra={(card) => {
-                if (card.deferUntil === null) {
+                const wakeIso =
+                  card.nextActionReason === 'deferred' ? card.nextActionAt : card.deferUntil;
+                if (!wakeIso) {
                   return null;
                 }
-                const chips = formatSnoozeChips(card.deferUntil, timeZone, now);
+                const chips = formatSnoozeChips(wakeIso, timeZone, now);
                 return (
                   <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
                     <span>

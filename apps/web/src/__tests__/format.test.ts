@@ -116,6 +116,12 @@ describe('formatActivitySummary', () => {
           awareUserIds: { from: [], to: ['user-sam'] },
           visibleToUserIds: { from: ['user-alex'], to: ['user-alex', 'user-sam'] },
           due: { from: null, to: '2026-12-01T00:00:00.000Z' },
+          nextActionAt: { from: null, to: '2026-12-02T14:00:00.000Z' },
+          nextActionReason: { from: null, to: 'waiting_on_person' },
+          waitingOn: {
+            from: null,
+            to: { person: 'Clinic', reason: 'Callback', since: '2026-12-01T12:00:00.000Z' },
+          },
           recurrence: {
             from: null,
             to: { type: 'interval_after_completion', every: 7, unit: 'days' },
@@ -133,6 +139,9 @@ describe('formatActivitySummary', () => {
       'Assigned: Alex Rivera → Alex Rivera, Sam Rivera',
       'Shared with: None → Sam Rivera',
       'Due date: None → Dec 1, 2026',
+      expect.stringMatching(/^Next action: None → /),
+      'Next action reason: None → waiting on person',
+      'Waiting on: None → "Clinic — Callback"',
       'Recurrence: None → Every 7 days after completion',
     ]);
   });

@@ -4,8 +4,10 @@ import {
   ChangeCardStatusInputSchema,
   EntityIdSchema,
   RescoreCardInputSchema,
+  resolveCardWaitingOnWrite,
   type PublicCard,
 } from '@agent-kanban/shared';
+import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';
 import { loadVisibleCardInTransaction } from '../../lib/visibility.js';
@@ -16,7 +18,7 @@ import {
 } from '../../services/activity.js';
 import { writeEventInTransaction } from '../../services/events.js';
 import type { AuthContext } from '../../types/express.js';
-import { nextMonotonicIso, resolveFollowUpAt, type HandlerDeps } from './deps.js';
+import { nextMonotonicIso, resolveResurfaceWriteOrThrow, type HandlerDeps } from './deps.js';
 import { presentPublicCard } from './presenters.js';
 import { resolveSortOrder } from './sorting.js';
 
@@ -34,6 +36,8 @@ export async function changeCardStatusHandler(
   );
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
+  const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+  let readNow = getNow();
 
   const updated = await db.runTransaction(async (tx) => {
     const { cardRef, card: existing } = await loadVisibleCardInTransaction(
@@ -50,13 +54,28 @@ export async function changeCardStatusHandler(
       });
     }
 
-    const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
+    readNow = getNow();
+    const nowIso = nextMonotonicIso(existing.updatedAt, readNow);
     const statusChanged = input.status !== existing.status;
-    const followUpAt = resolveFollowUpAt({
+    const waitingOn = resolveCardWaitingOnWrite({
+      input: undefined,
+      existing: existing.waitingOn,
       status: input.status,
       archived: existing.archived,
-      followUpAt: undefined,
-      existingFollowUpAt: existing.followUpAt,
+      nowIso,
+    });
+    const resurface = resolveResurfaceWriteOrThrow({
+      status: input.status,
+      previousStatus: existing.status,
+      archived: existing.archived,
+      waitingOn,
+      existing: {
+        nextActionAt: existing.nextActionAt,
+        nextActionReason: existing.nextActionReason,
+        checkBackNotifiedAt: existing.checkBackNotifiedAt,
+      },
+      now: readNow,
+      timeZone: tz,
     });
 
     const nextCard = CardSchema.parse({
@@ -68,13 +87,30 @@ export async function changeCardStatusHandler(
         statusChanged,
         archived: false,
       }),
-      followUpAt,
+      nextActionAt: resurface.nextActionAt,
+      nextActionReason: resurface.nextActionReason,
+      deferUntil: resurface.deferUntil,
+      followUpAt: resurface.followUpAt,
+      checkBackAt: resurface.checkBackAt,
+      actionableFrom: resurface.actionableFrom,
+      checkBackNotifiedAt: resurface.checkBackChanged ? null : existing.checkBackNotifiedAt,
+      waitingOn,
       enteredStatusAt: statusChanged ? nowIso : existing.enteredStatusAt,
       lastTouchedAt: nowIso,
       updatedAt: nowIso,
     });
 
-    const diff = computeFieldDiff(existing, nextCard, ['status', 'sortOrder', 'followUpAt']);
+    const diff = computeFieldDiff(existing, nextCard, [
+      'status',
+      'sortOrder',
+      'nextActionAt',
+      'nextActionReason',
+      'deferUntil',
+      'followUpAt',
+      'checkBackAt',
+      'actionableFrom',
+      'waitingOn',
+    ]);
     const activity = buildActivityEntry({
       cardId: nextCard.id,
       visibleToUserIds: nextCard.visibleToUserIds,
@@ -96,13 +132,16 @@ export async function changeCardStatusHandler(
         toStatus: nextCard.status,
       },
       note: input.note ?? null,
+      timezone: tz,
       createdAt: nowIso,
     });
 
     return nextCard;
   });
 
-  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
+  return {
+    card: await presentPublicCard(db, auth.ownerUserId, updated, { now: readNow, timeZone: tz }),
+  };
 }
 
 export async function archiveCardHandler(
@@ -115,6 +154,8 @@ export async function archiveCardHandler(
   const input = parseWithSchema(ArchiveCardInputSchema, rawInput ?? {}, 'Invalid archive payload');
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
+  const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+  let readNow = getNow();
 
   const updated = await db.runTransaction(async (tx) => {
     const { cardRef, card: existing } = await loadVisibleCardInTransaction(
@@ -131,13 +172,28 @@ export async function archiveCardHandler(
       });
     }
 
-    const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
+    readNow = getNow();
+    const nowIso = nextMonotonicIso(existing.updatedAt, readNow);
     const archiving = input.archived === true;
-    const followUpAt = resolveFollowUpAt({
+    const waitingOn = resolveCardWaitingOnWrite({
+      input: undefined,
+      existing: existing.waitingOn,
       status: existing.status,
       archived: input.archived,
-      followUpAt: undefined,
-      existingFollowUpAt: existing.followUpAt,
+      nowIso,
+    });
+    const resurface = resolveResurfaceWriteOrThrow({
+      status: existing.status,
+      previousStatus: existing.status,
+      archived: input.archived,
+      waitingOn,
+      existing: {
+        nextActionAt: existing.nextActionAt,
+        nextActionReason: existing.nextActionReason,
+        checkBackNotifiedAt: existing.checkBackNotifiedAt,
+      },
+      now: readNow,
+      timeZone: tz,
     });
 
     const nextCard = CardSchema.parse({
@@ -150,8 +206,14 @@ export async function archiveCardHandler(
         statusChanged: false,
         archived: archiving,
       }),
-      deferUntil: archiving ? null : existing.deferUntil,
-      followUpAt,
+      nextActionAt: resurface.nextActionAt,
+      nextActionReason: resurface.nextActionReason,
+      deferUntil: resurface.deferUntil,
+      followUpAt: resurface.followUpAt,
+      checkBackAt: resurface.checkBackAt,
+      actionableFrom: resurface.actionableFrom,
+      checkBackNotifiedAt: resurface.checkBackChanged ? null : existing.checkBackNotifiedAt,
+      waitingOn,
       lastTouchedAt: nowIso,
       updatedAt: nowIso,
     });
@@ -160,8 +222,13 @@ export async function archiveCardHandler(
       'archived',
       'pinned',
       'sortOrder',
+      'nextActionAt',
+      'nextActionReason',
       'deferUntil',
       'followUpAt',
+      'checkBackAt',
+      'actionableFrom',
+      'waitingOn',
     ]);
     const activity = buildActivityEntry({
       cardId: nextCard.id,
@@ -181,13 +248,16 @@ export async function archiveCardHandler(
       auth,
       payload: { archived: nextCard.archived },
       note: input.note ?? null,
+      timezone: tz,
       createdAt: nowIso,
     });
 
     return nextCard;
   });
 
-  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
+  return {
+    card: await presentPublicCard(db, auth.ownerUserId, updated, { now: readNow, timeZone: tz }),
+  };
 }
 
 export async function rescoreCardHandler(
@@ -200,6 +270,8 @@ export async function rescoreCardHandler(
   const input = parseWithSchema(RescoreCardInputSchema, rawInput ?? {}, 'Invalid rescore payload');
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
+  const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+  let readNow = getNow();
   const updated = await db.runTransaction(async (tx) => {
     const { cardRef, card: existing } = await loadVisibleCardInTransaction(
       tx,
@@ -215,7 +287,8 @@ export async function rescoreCardHandler(
       });
     }
 
-    const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
+    readNow = getNow();
+    const nowIso = nextMonotonicIso(existing.updatedAt, readNow);
     const nextCard = CardSchema.parse({
       ...existing,
       priorityScore: null,
@@ -249,11 +322,14 @@ export async function rescoreCardHandler(
       auth,
       payload: { diff },
       note: input.note ?? null,
+      timezone: tz,
       createdAt: nowIso,
     });
 
     return nextCard;
   });
 
-  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
+  return {
+    card: await presentPublicCard(db, auth.ownerUserId, updated, { now: readNow, timeZone: tz }),
+  };
 }

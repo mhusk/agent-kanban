@@ -1,4 +1,10 @@
-import { isCardDeferred, isIsoDateOnly, type Card, type Recurrence } from '@agent-kanban/shared';
+import {
+  isCardDeferred,
+  isIsoDateOnly,
+  type Card,
+  type NextActionReason,
+  type Recurrence,
+} from '@agent-kanban/shared';
 import { describeRecurrence } from './recurrenceUi.js';
 
 export type ScheduleBucketId = 'now' | 'next7' | 'next30' | 'later';
@@ -24,7 +30,7 @@ export interface UpcomingTimelineItem {
   key: string;
   card: Card;
   bucket: ScheduleBucketId;
-  kind: 'active' | 'snoozed' | 'occurrence' | 'follow_up';
+  kind: 'active' | 'snoozed' | 'occurrence' | 'follow_up' | 'check_back';
   whenIso: string | null;
   dateOnly: boolean;
   wakesLabel: string | null;
@@ -44,6 +50,19 @@ export interface FollowUpPreset {
   label: string;
   followUpAt: string;
 }
+
+export interface NextActionPreset {
+  id: 'tomorrow' | 'two' | 'three' | 'monday' | 'week';
+  label: string;
+  nextActionAt: string;
+}
+
+export const NEXT_ACTION_REASON_LABELS: Record<NextActionReason, string> = {
+  deferred: 'Deferred (Snooze)',
+  waiting_on_person: 'Waiting on person',
+  not_yet_actionable: 'Not yet actionable',
+  follow_up: 'Follow up (blocked)',
+};
 
 export function isDateOnlyInstant(iso: string): boolean {
   return isIsoDateOnly(iso) || DATE_ONLY_UTC_MIDNIGHT.test(iso);
@@ -190,6 +209,7 @@ export function buildUpcomingTimeline(
     recurring: readonly ScheduleCardRef[];
     deferredCards: readonly Card[];
     followUpCards?: readonly Card[];
+    checkBackCards?: readonly Card[];
   },
   now: Date = new Date(),
 ): UpcomingTimelineItem[] {
@@ -197,9 +217,15 @@ export function buildUpcomingTimeline(
   const items: UpcomingTimelineItem[] = [];
 
   for (const entry of input.recurring) {
-    const deferred = isCardDeferred(entry.card, now) && entry.card.deferUntil !== null;
-    if (deferred && entry.card.deferUntil !== null) {
-      items.push(snoozedItem(entry.card, entry.card.deferUntil, entry.cadence, zone, now));
+    const deferIso =
+      entry.card.nextActionReason === 'deferred'
+        ? entry.card.nextActionAt
+        : entry.card.nextActionReason === null
+          ? entry.card.deferUntil
+          : null;
+    const deferred = isCardDeferred(entry.card, now) && deferIso !== null;
+    if (deferred && deferIso !== null) {
+      items.push(snoozedItem(entry.card, deferIso, entry.cadence, zone, now));
     } else {
       items.push(activeItem(entry, zone, now));
     }
@@ -233,17 +259,28 @@ export function buildUpcomingTimeline(
   }
 
   for (const card of input.deferredCards) {
-    if (card.deferUntil === null || !isCardDeferred(card, now)) {
+    const deferIso = card.nextActionReason === 'deferred' ? card.nextActionAt : card.deferUntil;
+    if (deferIso === null || !isCardDeferred(card, now)) {
       continue;
     }
-    items.push(snoozedItem(card, card.deferUntil, null, zone, now));
+    items.push(snoozedItem(card, deferIso, null, zone, now));
   }
 
   for (const card of input.followUpCards ?? []) {
-    if (card.followUpAt === null) {
+    const followIso = card.nextActionReason === 'follow_up' ? card.nextActionAt : card.followUpAt;
+    if (followIso === null) {
       continue;
     }
-    items.push(followUpItem(card, card.followUpAt, zone, now));
+    items.push(followUpItem(card, followIso, zone, now));
+  }
+
+  for (const card of input.checkBackCards ?? []) {
+    const checkIso =
+      card.nextActionReason === 'waiting_on_person' ? card.nextActionAt : card.checkBackAt;
+    if (checkIso === null) {
+      continue;
+    }
+    items.push(checkBackItem(card, checkIso, zone, now));
   }
 
   items.sort((a, b) => {
@@ -286,6 +323,16 @@ export function buildFollowUpPresets(now: Date = new Date()): FollowUpPreset[] {
   ];
 }
 
+export function buildNextActionPresets(now: Date = new Date()): NextActionPreset[] {
+  return [
+    { id: 'tomorrow', label: 'Tomorrow 9 AM', nextActionAt: localMorning(now, 1) },
+    { id: 'two', label: '+2 days', nextActionAt: localMorning(now, 2) },
+    { id: 'three', label: '+3 days', nextActionAt: localMorning(now, 3) },
+    { id: 'monday', label: 'Next Monday', nextActionAt: nextMondayMorning(now) },
+    { id: 'week', label: '+7 days', nextActionAt: localMorning(now, 7) },
+  ];
+}
+
 export function formatFollowUpLabel(followUpAt: string, timeZone: string, now: Date): string {
   const zone = safeTimeZone(timeZone);
   const offset = dayOffset(followUpAt, zone, now, false);
@@ -300,6 +347,42 @@ export function formatFollowUpLabel(followUpAt: string, timeZone: string, now: D
     weekday: 'short',
   }).format(new Date(followUpAt));
   return `Follow up ${weekday}`;
+}
+
+export function formatCheckBackLabel(checkBackAt: string, timeZone: string, now: Date): string {
+  const zone = safeTimeZone(timeZone);
+  const offset = dayOffset(checkBackAt, zone, now, false);
+  if (offset <= 0) {
+    return 'Check back today';
+  }
+  if (offset === 1) {
+    return 'Check back tomorrow';
+  }
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    weekday: 'short',
+  }).format(new Date(checkBackAt));
+  return `Check back ${weekday}`;
+}
+
+export function formatNextActionLabel(
+  nextActionAt: string,
+  reason: NextActionReason | null,
+  timeZone: string,
+  now: Date,
+): string {
+  switch (reason) {
+    case 'waiting_on_person':
+      return formatCheckBackLabel(nextActionAt, timeZone, now);
+    case 'follow_up':
+      return formatFollowUpLabel(nextActionAt, timeZone, now);
+    case 'not_yet_actionable':
+      return `Actionable ${formatScheduleInstant(nextActionAt, timeZone, false)}`;
+    case 'deferred':
+    case null:
+    default:
+      return formatSnoozeChips(nextActionAt, timeZone, now).snoozedLabel;
+  }
 }
 
 function safeTimeZone(timeZone: string): string {
@@ -332,6 +415,27 @@ function followUpItem(
     whenIso: followUpAt,
     dateOnly: false,
     wakesLabel: formatFollowUpLabel(followUpAt, timeZone, now),
+    snoozedLabel: null,
+    cadence: null,
+    sortOffset: offset,
+  };
+}
+
+function checkBackItem(
+  card: Card,
+  checkBackAt: string,
+  timeZone: string,
+  now: Date,
+): UpcomingTimelineItem {
+  const offset = dayOffset(checkBackAt, timeZone, now, false);
+  return {
+    key: `${card.id}:check-back`,
+    card,
+    bucket: bucketForDayOffset(offset),
+    kind: 'check_back',
+    whenIso: checkBackAt,
+    dateOnly: false,
+    wakesLabel: formatCheckBackLabel(checkBackAt, timeZone, now),
     snoozedLabel: null,
     cadence: null,
     sortOffset: offset,

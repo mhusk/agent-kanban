@@ -32,6 +32,7 @@ interface SchedulePayload {
   recurring: ScheduleEntry[];
   deferredCards: Card[];
   followUpCards?: Card[];
+  checkBackCards?: Card[];
 }
 
 interface SnapshotPayload {
@@ -603,7 +604,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
     expect(rescoreActivity.some((entry) => entry.actorType === 'agent')).toBe(true);
   });
 
-  it('lists blocked follow-ups, including cards that are also recurring or snoozed', async () => {
+  it('lists blocked follow-ups, deferred cards, and waiting_on_person checkBackCards', async () => {
     const early = '2026-06-01T13:00:00.000Z';
     const later = '2026-06-08T13:00:00.000Z';
     const plain = await apiRequest<{ card: Card }>('/api/cards', {
@@ -612,7 +613,8 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'Plain blocked follow-up',
         status: 'blocked',
-        followUpAt: later,
+        nextActionAt: later,
+        nextActionReason: 'follow_up',
       },
     });
     const recurring = await apiRequest<{ card: Card }>('/api/cards', {
@@ -621,7 +623,8 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'Recurring blocked follow-up',
         status: 'blocked',
-        followUpAt: early,
+        nextActionAt: early,
+        nextActionReason: 'follow_up',
         recurrence: {
           type: 'interval_after_completion',
           every: 14,
@@ -634,15 +637,27 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       method: 'POST',
       token: alexToken,
       body: {
-        title: 'Snoozed blocked follow-up',
+        title: 'Snoozed card',
         status: 'blocked',
-        followUpAt: early,
-        deferUntil: '2027-01-01T15:00:00.000Z',
+        nextActionAt: '2027-01-01T15:00:00.000Z',
+        nextActionReason: 'deferred',
+      },
+    });
+    const checkBack = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Check back on vendor quote',
+        status: 'blocked',
+        waitingOn: { person: 'External vendor', reason: 'Quote' },
+        nextActionAt: early,
+        nextActionReason: 'waiting_on_person',
       },
     });
     expect(plain.status).toBe(201);
     expect(recurring.status).toBe(201);
     expect(snoozed.status).toBe(201);
+    expect(checkBack.status).toBe(201);
 
     const schedule = await apiRequest<SchedulePayload>('/api/cards/recurring', {
       token: alexToken,
@@ -652,7 +667,6 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
     const ids = followUps.map((card) => card.id);
     expect(ids).toContain(plain.data.card.id);
     expect(ids).toContain(recurring.data.card.id);
-    expect(ids).toContain(snoozed.data.card.id);
     const recurringIndex = ids.indexOf(recurring.data.card.id);
     const plainIndex = ids.indexOf(plain.data.card.id);
     expect(recurringIndex).toBeGreaterThanOrEqual(0);
@@ -661,5 +675,8 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       true,
     );
     expect(schedule.data.deferredCards.some((card) => card.id === snoozed.data.card.id)).toBe(true);
+    expect(schedule.data.checkBackCards?.some((card) => card.id === checkBack.data.card.id)).toBe(
+      true,
+    );
   });
 });
