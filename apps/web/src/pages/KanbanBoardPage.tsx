@@ -1,7 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SortableContext, type SortingStrategy } from '@dnd-kit/sortable';
 import { createPortal } from 'react-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
 import {
   compareOrderedColumnCards,
   compareSnoozedCards,
@@ -47,10 +53,16 @@ import {
   fetchCards,
   fetchHouseholdUsers,
   isApiError,
-  searchCards,
+  searchCardsPage,
   updateCardDeferUntil,
+  type CardSearchPage,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import {
+  deduplicateCardsById,
+  flattenSearchPages,
+  nextSearchPageParam,
+} from '../lib/cardSearch.js';
 import {
   boardFiltersAreActive,
   cardMatchesBoardFilters,
@@ -125,7 +137,13 @@ function browserTimeZone(): string {
   }
 }
 
-export function KanbanBoardPage({ user }: { user: User }) {
+export function KanbanBoardPage({
+  user,
+  initialIncludeArchivedDone = false,
+}: {
+  user: User;
+  initialIncludeArchivedDone?: boolean;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const background = readBackgroundLocation(location.state);
@@ -156,7 +174,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
   const locationRef = useRef(location);
   locationRef.current = location;
   const [showSnoozed, setShowSnoozed] = useState(false);
-  const [includeArchivedDone, setIncludeArchivedDone] = useState(false);
+  const [includeArchivedDone, setIncludeArchivedDone] = useState(initialIncludeArchivedDone);
   const [showRemainingTodos, setShowRemainingTodos] = useState(false);
   const [reorderAnnouncement, setReorderAnnouncement] = useState('');
   const reorderScrollIdRef = useRef<string | null>(null);
@@ -198,41 +216,104 @@ export function KanbanBoardPage({ user }: { user: User }) {
     staleTime: 60_000,
   });
 
-  const cardsQuery = useQuery({
-    queryKey: ['cards', 'board', { q: debouncedSearch, includeArchivedDone }],
-    queryFn: async ({ signal }) => {
-      if (debouncedSearch.length > 0) {
-        return searchCards(
-          getAccessToken,
-          debouncedSearch,
-          includeArchivedDone ? 'all' : 'false',
-          signal,
-        );
-      }
-      const active = await fetchCards(
+  const isSearching = debouncedSearch.length > 0;
+
+  const activeCardsQuery = useQuery({
+    queryKey: ['cards', 'board', 'active'],
+    queryFn: ({ signal }) =>
+      fetchCards(
         getAccessToken,
         { archived: 'false', includeDeferred: 'true', sort: 'priority' },
         signal,
-      );
-      if (!includeArchivedDone) {
-        return active;
-      }
-      const archived = await fetchCards(
+      ),
+    enabled: !isSearching,
+  });
+
+  const archivedDoneCardsQuery = useQuery({
+    queryKey: ['cards', 'board', 'archived-done'],
+    queryFn: ({ signal }) =>
+      fetchCards(
         getAccessToken,
         { archived: 'true', includeDeferred: 'false', sort: 'updated' },
         signal,
-      );
-      return [...active, ...archived];
-    },
+      ),
+    enabled: !isSearching && includeArchivedDone,
   });
+
+  const searchCardsQuery = useInfiniteQuery({
+    queryKey: ['cards', 'board', 'search', { q: debouncedSearch, includeArchivedDone }],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      searchCardsPage(getAccessToken, debouncedSearch, {
+        archived: includeArchivedDone ? 'all' : 'false',
+        cursor: pageParam,
+        signal,
+      }),
+    getNextPageParam: nextSearchPageParam,
+    enabled: isSearching,
+  });
+
+  useEffect(() => {
+    if (
+      isSearching &&
+      searchCardsQuery.hasNextPage &&
+      !searchCardsQuery.isFetchingNextPage &&
+      !searchCardsQuery.isError
+    ) {
+      void searchCardsQuery.fetchNextPage();
+    }
+  }, [
+    isSearching,
+    searchCardsQuery.fetchNextPage,
+    searchCardsQuery.hasNextPage,
+    searchCardsQuery.isError,
+    searchCardsQuery.isFetchingNextPage,
+  ]);
+
+  const boardCards = useMemo(() => {
+    if (isSearching) {
+      return flattenSearchPages(searchCardsQuery.data?.pages);
+    }
+    const active = activeCardsQuery.data ?? [];
+    if (!includeArchivedDone) {
+      return active;
+    }
+    const archived = archivedDoneCardsQuery.data ?? [];
+    if (archived.length === 0) {
+      return active;
+    }
+    return deduplicateCardsById([...active, ...archived]);
+  }, [
+    activeCardsQuery.data,
+    archivedDoneCardsQuery.data,
+    includeArchivedDone,
+    isSearching,
+    searchCardsQuery.data?.pages,
+  ]);
+
+  const dataUpdatedAt = isSearching
+    ? searchCardsQuery.dataUpdatedAt
+    : Math.max(activeCardsQuery.dataUpdatedAt, archivedDoneCardsQuery.dataUpdatedAt);
+  const boardHasError = isSearching
+    ? searchCardsQuery.isError
+    : activeCardsQuery.isError || (includeArchivedDone && archivedDoneCardsQuery.isError);
+  const refetchBoard = () => {
+    if (isSearching) {
+      return searchCardsQuery.refetch();
+    }
+    return Promise.all([
+      activeCardsQuery.refetch(),
+      ...(includeArchivedDone ? [archivedDoneCardsQuery.refetch()] : []),
+    ]);
+  };
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
   const usersById = useMemo(() => new Map(users.map((member) => [member.id, member])), [users]);
-  const now = useMemo(() => new Date(), [cardsQuery.dataUpdatedAt]);
+  const now = useMemo(() => new Date(), [dataUpdatedAt]);
   const timeZone = browserTimeZone();
 
   const filtered = useMemo(() => {
-    const cards = (cardsQuery.data ?? []).filter((card) => {
+    const cards = boardCards.filter((card) => {
       if (card.archived && !(includeArchivedDone && card.status === 'done')) {
         return false;
       }
@@ -276,15 +357,12 @@ export function KanbanBoardPage({ user }: { user: User }) {
     done.sort(compareDoneCards);
     snoozed.sort(compareSnoozedCards);
     return { todo, doing, blocked, done, snoozed };
-  }, [cardsQuery.data, filters, includeArchivedDone, now, showSnoozed, user.id, users]);
+  }, [boardCards, filters, includeArchivedDone, now, showSnoozed, user.id, users]);
 
-  const availableTags = useMemo(
-    () => collectAvailableTags(cardsQuery.data ?? []),
-    [cardsQuery.data],
-  );
+  const availableTags = useMemo(() => collectAvailableTags(boardCards), [boardCards]);
   const filtersActive = boardFiltersAreActive(filters);
   const countableCards = useMemo(() => {
-    return (cardsQuery.data ?? []).filter((card) => {
+    return boardCards.filter((card) => {
       if (card.archived && !(includeArchivedDone && card.status === 'done')) {
         return false;
       }
@@ -293,7 +371,7 @@ export function KanbanBoardPage({ user }: { user: User }) {
       }
       return true;
     });
-  }, [cardsQuery.data, includeArchivedDone, now, showSnoozed]);
+  }, [boardCards, includeArchivedDone, now, showSnoozed]);
   const filterCounts = useMemo(
     () =>
       filterOpen
@@ -531,9 +609,26 @@ export function KanbanBoardPage({ user }: { user: User }) {
     isApiError(error) || error instanceof Error ? error.message : 'Unable to move the cards.';
 
   const persistBoardPatches = async (updates: BoardCardPatch[]) => {
-    const snapshots = queryClient.getQueriesData<Card[]>({ queryKey: ['cards', 'board'] });
-    queryClient.setQueriesData<Card[]>({ queryKey: ['cards', 'board'] }, (current) =>
-      Array.isArray(current) ? applyBoardCardPatches(current, updates) : current,
+    const snapshots = queryClient.getQueriesData<Card[] | InfiniteData<CardSearchPage>>({
+      queryKey: ['cards', 'board'],
+    });
+    queryClient.setQueriesData<Card[] | InfiniteData<CardSearchPage>>(
+      { queryKey: ['cards', 'board'] },
+      (current) => {
+        if (Array.isArray(current)) {
+          return applyBoardCardPatches(current, updates);
+        }
+        if (current && typeof current === 'object' && Array.isArray(current.pages)) {
+          return {
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              cards: applyBoardCardPatches(page.cards, updates),
+            })),
+          };
+        }
+        return current;
+      },
     );
     try {
       await bulkUpdateCards(
@@ -816,14 +911,10 @@ export function KanbanBoardPage({ user }: { user: User }) {
         ) : null}
       </div>
 
-      {cardsQuery.isError ? (
+      {boardHasError ? (
         <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">
           Unable to load the board.
-          <button
-            type="button"
-            className="ml-2 underline"
-            onClick={() => void cardsQuery.refetch()}
-          >
+          <button type="button" className="ml-2 underline" onClick={() => void refetchBoard()}>
             Retry
           </button>
         </p>

@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { searchCards } from '../lib/api.js';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { searchCardsPage } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import { flattenSearchPages, nextSearchPageParam } from '../lib/cardSearch.js';
 import { commandMatches } from '../lib/quickEdit.js';
 import type { QuickEditKind } from '../lib/shortcuts.js';
 
@@ -58,7 +59,12 @@ export function CommandPalette({
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(query.trim()), 200);
+    const trimmed = query.trim();
+    if (trimmed.length === 0) {
+      setDebounced('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebounced(trimmed), 200);
     return () => window.clearTimeout(timer);
   }, [query]);
 
@@ -90,9 +96,16 @@ export function CommandPalette({
     return () => window.clearTimeout(timer);
   }, [open]);
 
-  const searchQuery = useQuery({
+  const searchQuery = useInfiniteQuery({
     queryKey: ['palette-search', debounced],
-    queryFn: ({ signal }) => searchCards(getAccessToken, debounced, 'false', signal),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      searchCardsPage(getAccessToken, debounced, {
+        archived: 'false',
+        cursor: pageParam,
+        signal,
+      }),
+    getNextPageParam: nextSearchPageParam,
     enabled: open && debounced.length > 0,
   });
 
@@ -171,7 +184,35 @@ export function CommandPalette({
     );
   }, [onBoard, onInstant, onNavigate, onQuickAdd, onQuickEdit, query]);
 
-  const cards = debounced.length > 0 ? (searchQuery.data ?? []) : [];
+  const cards = useMemo(
+    () => (debounced.length > 0 ? flattenSearchPages(searchQuery.data?.pages) : []),
+    [debounced, searchQuery.data?.pages],
+  );
+  const fetchedPageCount = searchQuery.data?.pages.length ?? 0;
+
+  useEffect(() => {
+    if (
+      open &&
+      debounced.length > 0 &&
+      cards.length === 0 &&
+      fetchedPageCount === 1 &&
+      searchQuery.hasNextPage &&
+      !searchQuery.isFetchingNextPage &&
+      !searchQuery.isError
+    ) {
+      void searchQuery.fetchNextPage();
+    }
+  }, [
+    cards.length,
+    debounced,
+    fetchedPageCount,
+    open,
+    searchQuery.fetchNextPage,
+    searchQuery.hasNextPage,
+    searchQuery.isError,
+    searchQuery.isFetchingNextPage,
+  ]);
+
   const itemCount = commands.length + cards.length;
   const safeIndex = itemCount === 0 ? 0 : Math.min(activeIndex, itemCount - 1);
 
@@ -294,9 +335,25 @@ export function CommandPalette({
             );
           })}
           {itemCount === 0 ? (
-            <li className="px-3 py-4 text-sm text-slate-500">No matches</li>
+            <li className="px-3 py-4 text-sm text-slate-500">
+              {debounced.length > 0 && searchQuery.isFetching ? 'Searching…' : 'No matches'}
+            </li>
           ) : null}
         </ul>
+        {debounced.length > 0 && searchQuery.hasNextPage ? (
+          <div className="mt-2 border-t border-slate-200 pt-2">
+            <button
+              type="button"
+              disabled={searchQuery.isFetchingNextPage}
+              onClick={() => {
+                void searchQuery.fetchNextPage();
+              }}
+              className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+            >
+              {searchQuery.isFetchingNextPage ? 'Loading more matches…' : 'Load more matches'}
+            </button>
+          </div>
+        ) : null}
       </div>
     </dialog>
   );
