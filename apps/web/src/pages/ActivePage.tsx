@@ -7,9 +7,9 @@ import { FilterBar } from '../components/FilterBar.js';
 import { cardSelectionContextKey, useCardSelection } from '../hooks/useCardSelection.js';
 import { useRegisterListCursor } from '../hooks/useListKeyboardNav.js';
 import { invalidateCardsAndTags, useFilteredCards } from '../hooks/useFilteredCards.js';
-import { updateCardFollowUpAt } from '../lib/api.js';
+import { updateCardNextAction } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
-import { buildFollowUpPresets, formatFollowUpLabel } from '../lib/scheduleUi.js';
+import { buildFollowUpPresets, formatNextActionLabel } from '../lib/scheduleUi.js';
 
 const ACTIVE_STATUSES = ['doing', 'blocked'] as const;
 
@@ -20,12 +20,30 @@ function BlockedFollowUpControl({ card }: { card: Card }) {
   const [error, setError] = useState<string | null>(null);
   const presets = buildFollowUpPresets(new Date());
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const activeFollowUpAt =
+    card.nextActionReason === 'follow_up' || card.nextActionReason === 'waiting_on_person'
+      ? card.nextActionAt
+      : card.nextActionReason === null
+        ? card.followUpAt
+        : null;
+  const activeReason =
+    card.nextActionReason === 'follow_up' || card.nextActionReason === 'waiting_on_person'
+      ? card.nextActionReason
+      : 'follow_up';
 
-  const apply = async (followUpAt: string | null) => {
+  const apply = async (nextActionAt: string | null) => {
     setPending(true);
     setError(null);
     try {
-      await updateCardFollowUpAt(getAccessToken, card.id, followUpAt, card.updatedAt);
+      await updateCardNextAction(
+        getAccessToken,
+        card.id,
+        {
+          nextActionAt,
+          nextActionReason: nextActionAt === null ? null : 'follow_up',
+        },
+        card.updatedAt,
+      );
       await invalidateCardsAndTags(queryClient);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update the follow-up.');
@@ -42,9 +60,9 @@ function BlockedFollowUpControl({ card }: { card: Card }) {
         event.stopPropagation();
       }}
     >
-      {card.followUpAt ? (
+      {activeFollowUpAt ? (
         <span className="inline-flex items-center rounded-md bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">
-          {formatFollowUpLabel(card.followUpAt, timeZone, new Date())}
+          {formatNextActionLabel(activeFollowUpAt, activeReason, timeZone, new Date())}
         </span>
       ) : null}
       <div className="flex flex-wrap gap-2">
@@ -63,7 +81,7 @@ function BlockedFollowUpControl({ card }: { card: Card }) {
             {preset.label}
           </button>
         ))}
-        {card.followUpAt ? (
+        {activeFollowUpAt ? (
           <button
             type="button"
             disabled={pending}

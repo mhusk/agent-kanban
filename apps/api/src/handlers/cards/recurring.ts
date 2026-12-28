@@ -183,6 +183,7 @@ export interface RecurringScheduleResult {
   recurring: ScheduleEntry[];
   deferredCards: ScheduleCard[];
   followUpCards: ScheduleCard[];
+  checkBackCards: ScheduleCard[];
   returned?: number;
   hasMore?: boolean;
   nextCursor?: string | null;
@@ -190,7 +191,7 @@ export interface RecurringScheduleResult {
 
 interface ScheduleRow {
   id: string;
-  bucket: 'recurring' | 'deferred' | 'followUp';
+  bucket: 'recurring' | 'deferred' | 'followUp' | 'checkBack';
   entry?: ScheduleEntry;
   card?: ScheduleCard;
 }
@@ -203,6 +204,7 @@ const RECURRING_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
     recurring: [],
     deferredCards: [],
     followUpCards: [],
+    checkBackCards: [],
     returned: 50,
     hasMore: true,
     nextCursor: WORST_CASE_PAGE_CURSOR,
@@ -223,10 +225,12 @@ function splitScheduleRows(rows: readonly ScheduleRow[]): {
   recurring: ScheduleEntry[];
   deferredCards: ScheduleCard[];
   followUpCards: ScheduleCard[];
+  checkBackCards: ScheduleCard[];
 } {
   const recurring: ScheduleEntry[] = [];
   const deferredCards: ScheduleCard[] = [];
   const followUpCards: ScheduleCard[] = [];
+  const checkBackCards: ScheduleCard[] = [];
   for (const row of rows) {
     switch (row.bucket) {
       case 'recurring':
@@ -244,13 +248,18 @@ function splitScheduleRows(rows: readonly ScheduleRow[]): {
           followUpCards.push(row.card);
         }
         break;
+      case 'checkBack':
+        if (row.card !== undefined) {
+          checkBackCards.push(row.card);
+        }
+        break;
       default: {
         const unsupported: never = row.bucket;
         throw new Error(`Unsupported schedule row: ${String(unsupported)}`);
       }
     }
   }
-  return { recurring, deferredCards, followUpCards };
+  return { recurring, deferredCards, followUpCards, checkBackCards };
 }
 
 export async function listRecurringCardsHandler(
@@ -272,11 +281,19 @@ export async function listRecurringCardsHandler(
   const recurringRaw: Array<Omit<RecurringScheduleEntry, 'card'> & { card: Card }> = [];
   const deferredRaw: Card[] = [];
   const followUpRaw: Card[] = [];
+  const checkBackRaw: Card[] = [];
 
   for (const doc of snap.docs) {
     const card = parseStoredCard(doc.id, doc.data());
     if (card.status === 'blocked' && card.followUpAt !== null) {
       followUpRaw.push(card);
+    }
+    if (
+      card.status !== 'done' &&
+      card.nextActionReason === 'waiting_on_person' &&
+      card.nextActionAt !== null
+    ) {
+      checkBackRaw.push(card);
     }
     if (card.recurrence !== null) {
       const nextOccurrences = projectOccurrencesWithinHorizon(
@@ -312,9 +329,12 @@ export async function listRecurringCardsHandler(
     db,
     auth.ownerUserId,
     'notes',
-    [...deferredRaw, ...followUpRaw, ...recurringRaw.map((entry) => entry.card)].flatMap(
-      (card) => card.linkedNoteIds,
-    ),
+    [
+      ...deferredRaw,
+      ...followUpRaw,
+      ...checkBackRaw,
+      ...recurringRaw.map((entry) => entry.card),
+    ].flatMap((card) => card.linkedNoteIds),
   );
   const clock: CardReadClock = { now, timeZone: tz };
   const recurring: RecurringScheduleEntry[] = recurringRaw.map((entry) => ({
@@ -323,6 +343,7 @@ export async function listRecurringCardsHandler(
   }));
   const deferredCards = deferredRaw.map((card) => toPublicCard(card, visibleNoteIds, clock));
   const followUpCards = followUpRaw.map((card) => toPublicCard(card, visibleNoteIds, clock));
+  const checkBackCards = checkBackRaw.map((card) => toPublicCard(card, visibleNoteIds, clock));
 
   recurring.sort((a, b) => {
     const diff = earliestScheduleInstantMs(a) - earliestScheduleInstantMs(b);
@@ -342,6 +363,13 @@ export async function listRecurringCardsHandler(
     }
     return a.id.localeCompare(b.id);
   });
+  checkBackCards.sort((a, b) => {
+    const diff = Date.parse(a.nextActionAt ?? '') - Date.parse(b.nextActionAt ?? '');
+    if (diff !== 0) {
+      return diff;
+    }
+    return a.id.localeCompare(b.id);
+  });
 
   const generatedAt = now.toISOString();
   const limit = query.limit ?? deps.defaultLimit;
@@ -355,6 +383,7 @@ export async function listRecurringCardsHandler(
       recurring,
       deferredCards,
       followUpCards,
+      checkBackCards,
     };
   }
 
@@ -379,6 +408,11 @@ export async function listRecurringCardsHandler(
       bucket: 'followUp' as const,
       card: itemBudget !== undefined ? fitToByteBudget(card, itemBudget) : card,
     })),
+    ...checkBackCards.map((card) => ({
+      id: `c:${card.id}`,
+      bucket: 'checkBack' as const,
+      card: itemBudget !== undefined ? fitToByteBudget(card, itemBudget) : card,
+    })),
   ];
   const startIndex = scheduleCursorStart(rows, query.cursor);
   const remaining = rows.slice(startIndex);
@@ -398,6 +432,7 @@ export async function listRecurringCardsHandler(
               recurring: split.recurring,
               deferredCards: split.deferredCards,
               followUpCards: split.followUpCards,
+              checkBackCards: split.checkBackCards,
               returned: prefix.length,
               hasMore: true,
               nextCursor:
@@ -420,6 +455,7 @@ export async function listRecurringCardsHandler(
     recurring: split.recurring,
     deferredCards: split.deferredCards,
     followUpCards: split.followUpCards,
+    checkBackCards: split.checkBackCards,
     returned: taken.items.length,
     hasMore: taken.hasMore,
     nextCursor:

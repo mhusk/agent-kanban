@@ -1,5 +1,11 @@
-import { useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import { isCardDeferred, type Card, type UpdateCardInput } from '@agent-kanban/shared';
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import {
+  computeCardAttention,
+  isCardDeferred,
+  type Card,
+  type NextActionReason,
+  type UpdateCardInput,
+} from '@agent-kanban/shared';
 import { cardLinkUrl } from '../lib/cardLink.js';
 import { CardLinkMark } from './CardLinkMark.js';
 import {
@@ -12,7 +18,14 @@ import {
   type RecurrenceMode,
 } from '../lib/recurrenceUi.js';
 import { snoozeIsoFromLocalInput } from '../lib/quickEdit.js';
-import { buildFollowUpPresets, buildSnoozePresets, formatSnoozeUntil } from '../lib/scheduleUi.js';
+import {
+  NEXT_ACTION_REASON_LABELS,
+  buildNextActionPresets,
+  buildSnoozePresets,
+  formatNextActionLabel,
+  formatScheduleInstant,
+  formatSnoozeUntil,
+} from '../lib/scheduleUi.js';
 
 export type FieldPatch = Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>;
 
@@ -445,6 +458,290 @@ export function RepeatForm({
   );
 }
 
+const PANEL_REASON_OPTIONS: ReadonlyArray<NextActionReason> = [
+  'deferred',
+  'waiting_on_person',
+  'not_yet_actionable',
+  'follow_up',
+];
+
+function effectivePanelReason(card: Card): NextActionReason {
+  if (card.nextActionReason === 'follow_up' && card.status !== 'blocked') {
+    return 'deferred';
+  }
+  return card.nextActionReason ?? 'deferred';
+}
+
+export function NextActionForm({
+  card,
+  disabled,
+  timeZone,
+  onPatch,
+}: {
+  card: Card;
+  disabled: boolean;
+  timeZone: string;
+  onPatch: (patch: FieldPatch) => Promise<void>;
+}) {
+  const [selectedReason, setSelectedReason] = useState<NextActionReason>(() =>
+    effectivePanelReason(card),
+  );
+  const [waitingPerson, setWaitingPerson] = useState(card.waitingOn?.person ?? '');
+  const [waitingReason, setWaitingReason] = useState(card.waitingOn?.reason ?? '');
+  const [waitingTouched, setWaitingTouched] = useState(false);
+
+  useEffect(() => {
+    setSelectedReason(effectivePanelReason(card));
+  }, [card.id, card.nextActionReason, card.status]);
+
+  useEffect(() => {
+    setWaitingPerson(card.waitingOn?.person ?? '');
+    setWaitingReason(card.waitingOn?.reason ?? '');
+  }, [card.waitingOn]);
+
+  const now = new Date();
+  const presets = buildNextActionPresets(now);
+  const activeAt = card.nextActionAt;
+  const activeReason = card.nextActionReason;
+  const deferred = activeAt !== null && activeReason === 'deferred' && isCardDeferred(card, now);
+  const resurfaced = computeCardAttention(card, { now, timeZone }).state === 'resurfaced';
+
+  const statusLine =
+    activeAt === null
+      ? null
+      : deferred
+        ? `Snoozed until ${formatSnoozeUntil(activeAt, timeZone)}`
+        : formatNextActionLabel(activeAt, activeReason, timeZone, now);
+
+  const reasonToUse =
+    selectedReason === 'follow_up' && card.status !== 'blocked' ? 'deferred' : selectedReason;
+
+  const commitWaiting = () => {
+    setWaitingTouched(true);
+    const nextPerson = waitingPerson.trim();
+    const nextReason = waitingReason.trim();
+    const currentPerson = card.waitingOn?.person ?? '';
+    const currentReason = card.waitingOn?.reason ?? '';
+    if (nextPerson === currentPerson && nextReason === currentReason) {
+      return;
+    }
+    if (nextPerson.length === 0) {
+      void onPatch({ waitingOn: null });
+      return;
+    }
+    void onPatch({
+      waitingOn: {
+        person: nextPerson,
+        reason: nextReason.length > 0 ? nextReason : null,
+      },
+    });
+  };
+
+  const showWarning =
+    (waitingTouched || Boolean(card.waitingOn)) &&
+    waitingPerson.trim().length > 0 &&
+    !card.nextActionAt &&
+    !card.archived &&
+    card.status !== 'done';
+
+  return (
+    <div className="space-y-3">
+      {statusLine ? (
+        <p
+          className={[
+            'rounded-md px-2 py-1 text-xs font-semibold',
+            resurfaced ? 'bg-amber-100 text-amber-950' : 'bg-slate-100 text-slate-700',
+          ].join(' ')}
+        >
+          {resurfaced ? `Due for review · ${statusLine}` : statusLine}
+        </p>
+      ) : null}
+
+      <fieldset className="space-y-1">
+        <legend className="text-xs font-semibold text-slate-700">Reason</legend>
+        {PANEL_REASON_OPTIONS.map((reason) => {
+          const disabledFollowUp = reason === 'follow_up' && card.status !== 'blocked';
+          return (
+            <label
+              key={reason}
+              className={[
+                'flex h-7 items-center gap-2 rounded-md px-1 text-xs',
+                disabledFollowUp
+                  ? 'cursor-not-allowed text-slate-400'
+                  : 'cursor-pointer text-slate-800',
+              ].join(' ')}
+            >
+              <input
+                type="radio"
+                name="panel-next-action-reason"
+                value={reason}
+                checked={selectedReason === reason}
+                disabled={disabled || disabledFollowUp}
+                aria-describedby={disabledFollowUp ? 'panel-follow-up-note' : undefined}
+                onChange={() => setSelectedReason(reason)}
+                className="h-3.5 w-3.5 border-slate-300 text-slate-900"
+              />
+              <span>{NEXT_ACTION_REASON_LABELS[reason]}</span>
+            </label>
+          );
+        })}
+        {card.status !== 'blocked' ? (
+          <p id="panel-follow-up-note" className="text-xs text-slate-500">
+            Follow up is available when blocked.
+          </p>
+        ) : null}
+      </fieldset>
+
+      <div className="space-y-1.5">
+        {presets.map((preset) => (
+          <ChoiceButton
+            key={preset.id}
+            label={preset.label}
+            disabled={disabled}
+            onClick={() => {
+              void onPatch({ nextActionAt: preset.nextActionAt, nextActionReason: reasonToUse });
+            }}
+          />
+        ))}
+      </div>
+
+      <label htmlFor="panel-next-action" className="block text-xs font-semibold text-slate-700">
+        Custom
+        <input
+          id="panel-next-action"
+          aria-label="Next action until"
+          type="datetime-local"
+          disabled={disabled}
+          onChange={(event) => {
+            const nextActionAt = snoozeIsoFromLocalInput(event.target.value);
+            if (nextActionAt) {
+              void onPatch({ nextActionAt, nextActionReason: reasonToUse });
+            }
+          }}
+          className="mt-1 h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+        />
+      </label>
+
+      {activeAt ? (
+        <ChoiceButton
+          label={deferred ? 'Wake now' : 'Clear'}
+          disabled={disabled}
+          onClick={() => {
+            void onPatch({ nextActionAt: null, nextActionReason: null });
+          }}
+        />
+      ) : null}
+
+      <fieldset className="space-y-2 border-t border-slate-200 pt-2">
+        <legend className="text-xs font-semibold text-slate-700">Waiting on</legend>
+        <div>
+          <label
+            htmlFor="panel-waiting-on-person"
+            className="block text-xs font-medium text-slate-700"
+          >
+            Person
+          </label>
+          <input
+            id="panel-waiting-on-person"
+            type="text"
+            maxLength={120}
+            value={waitingPerson}
+            disabled={disabled}
+            placeholder="Who (e.g. Clinic, vendor)"
+            aria-describedby={showWarning ? 'panel-waiting-on-warning' : undefined}
+            onChange={(event) => setWaitingPerson(event.target.value)}
+            onBlur={commitWaiting}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+                return;
+              }
+              event.preventDefault();
+              commitWaiting();
+            }}
+            className="mt-1 h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+          />
+        </div>
+        <div>
+          <label
+            htmlFor="panel-waiting-on-reason"
+            className="block text-xs font-medium text-slate-700"
+          >
+            Reason (optional)
+          </label>
+          <input
+            id="panel-waiting-on-reason"
+            type="text"
+            maxLength={200}
+            value={waitingReason}
+            disabled={disabled}
+            placeholder="What you are waiting for"
+            onChange={(event) => setWaitingReason(event.target.value)}
+            onBlur={commitWaiting}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+                return;
+              }
+              event.preventDefault();
+              commitWaiting();
+            }}
+            className="mt-1 h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+          />
+        </div>
+        {card.waitingOn?.since ? (
+          <p className="text-xs text-slate-500">
+            Waiting since {formatScheduleInstant(card.waitingOn.since, timeZone, false)}
+          </p>
+        ) : null}
+        {card.waitingOn ? (
+          <ChoiceButton
+            label="Clear waiting on"
+            disabled={disabled}
+            onClick={() => {
+              setWaitingPerson('');
+              setWaitingReason('');
+              setWaitingTouched(false);
+              void onPatch({ waitingOn: null });
+            }}
+          />
+        ) : null}
+        {showWarning ? (
+          <div
+            id="panel-waiting-on-warning"
+            role="status"
+            aria-live="polite"
+            className="space-y-1.5 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-950"
+          >
+            <p>No resurface date set. Pick a quick check-back time if you want a reminder.</p>
+            <div className="flex flex-wrap gap-1">
+              {presets
+                .filter(
+                  (preset) =>
+                    preset.id === 'two' || preset.id === 'three' || preset.id === 'monday',
+                )
+                .map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      void onPatch({
+                        nextActionAt: preset.nextActionAt,
+                        nextActionReason: 'waiting_on_person',
+                      });
+                    }}
+                    className="h-7 rounded-md border border-amber-300 bg-white px-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+            </div>
+          </div>
+        ) : null}
+      </fieldset>
+    </div>
+  );
+}
+
 export function SnoozeForm({
   card,
   disabled,
@@ -458,9 +755,10 @@ export function SnoozeForm({
 }) {
   const now = new Date();
   const presets = buildSnoozePresets(now);
+  const deferIso = card.nextActionReason === 'deferred' ? card.nextActionAt : card.deferUntil;
   const snoozedUntil =
-    card.deferUntil !== null && isCardDeferred(card, now)
-      ? `Snoozed until ${formatSnoozeUntil(card.deferUntil, timeZone)}`
+    deferIso !== null && isCardDeferred(card, now)
+      ? `Snoozed until ${formatSnoozeUntil(deferIso, timeZone)}`
       : null;
 
   return (
@@ -472,7 +770,7 @@ export function SnoozeForm({
           label={preset.label}
           disabled={disabled}
           onClick={() => {
-            void onPatch({ deferUntil: preset.deferUntil });
+            void onPatch({ nextActionAt: preset.deferUntil, nextActionReason: 'deferred' });
           }}
         />
       ))}
@@ -484,56 +782,20 @@ export function SnoozeForm({
           type="datetime-local"
           disabled={disabled}
           onChange={(event) => {
-            const deferUntil = snoozeIsoFromLocalInput(event.target.value);
-            if (deferUntil) {
-              void onPatch({ deferUntil });
+            const nextActionAt = snoozeIsoFromLocalInput(event.target.value);
+            if (nextActionAt) {
+              void onPatch({ nextActionAt, nextActionReason: 'deferred' });
             }
           }}
           className="mt-1 h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
         />
       </label>
-      {card.deferUntil ? (
+      {deferIso ? (
         <ChoiceButton
           label="Wake now"
           disabled={disabled}
           onClick={() => {
-            void onPatch({ deferUntil: null });
-          }}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-export function FollowUpForm({
-  card,
-  disabled,
-  onPatch,
-}: {
-  card: Card;
-  disabled: boolean;
-  onPatch: (patch: FieldPatch) => Promise<void>;
-}) {
-  const presets = buildFollowUpPresets(new Date());
-
-  return (
-    <div className="space-y-2">
-      {presets.map((preset) => (
-        <ChoiceButton
-          key={preset.id}
-          label={preset.label}
-          disabled={disabled}
-          onClick={() => {
-            void onPatch({ followUpAt: preset.followUpAt });
-          }}
-        />
-      ))}
-      {card.followUpAt ? (
-        <ChoiceButton
-          label="Clear"
-          disabled={disabled}
-          onClick={() => {
-            void onPatch({ followUpAt: null });
+            void onPatch({ nextActionAt: null, nextActionReason: null });
           }}
         />
       ) : null}

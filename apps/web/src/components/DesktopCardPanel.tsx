@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  computeCardAttention,
+  formatWaitingOnSummary,
   isCardDeferred,
   type Card,
   type CardStatus,
@@ -46,7 +48,7 @@ import { describeRecurrence } from '../lib/recurrenceUi.js';
 import { cardLinkUrl, renamedCardLinks } from '../lib/cardLink.js';
 import { compressAttachmentFile } from '../lib/imageCompression.js';
 import { isEditableTarget } from '../lib/shortcuts.js';
-import { formatScheduleInstant, formatSnoozeChips } from '../lib/scheduleUi.js';
+import { formatNextActionLabel, formatSnoozeChips } from '../lib/scheduleUi.js';
 import type { ChecklistItemMarkState } from './ChecklistItemMarks.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
@@ -106,7 +108,7 @@ function Chip({
   editorLabel,
 }: {
   label: string;
-  tone?: 'neutral' | 'danger' | 'sky';
+  tone?: 'neutral' | 'danger' | 'sky' | 'amber';
   onClick?: () => void;
   pressed?: boolean;
   editorLabel?: string;
@@ -114,15 +116,19 @@ function Chip({
   const toneClass =
     tone === 'danger'
       ? 'bg-rose-50 text-rose-800'
-      : tone === 'sky'
-        ? 'bg-sky-50 text-sky-900'
-        : 'bg-slate-100 text-slate-700';
+      : tone === 'amber'
+        ? 'bg-amber-100 text-amber-950'
+        : tone === 'sky'
+          ? 'bg-sky-50 text-sky-900'
+          : 'bg-slate-100 text-slate-700';
   const hoverClass = onClick
     ? tone === 'danger'
       ? 'cursor-pointer hover:bg-rose-100'
-      : tone === 'sky'
-        ? 'cursor-pointer hover:bg-sky-100'
-        : 'cursor-pointer hover:bg-slate-200'
+      : tone === 'amber'
+        ? 'cursor-pointer hover:bg-amber-200'
+        : tone === 'sky'
+          ? 'cursor-pointer hover:bg-sky-100'
+          : 'cursor-pointer hover:bg-slate-200'
     : '';
   const className = `inline-flex h-6 max-w-full items-center truncate rounded-full px-2 text-xs font-medium ${toneClass} ${hoverClass}`;
   if (!onClick) {
@@ -584,10 +590,51 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
     return member ? [member.displayName] : [];
   });
   const cadence = card.recurrence ? describeRecurrence(card.recurrence) : null;
-  const snoozed =
-    card.deferUntil !== null && isCardDeferred(card, new Date())
-      ? formatSnoozeChips(card.deferUntil, timeZone, new Date()).snoozedLabel
-      : null;
+  const now = new Date();
+  const attention = computeCardAttention(card, { now, timeZone });
+  const waitingOnSummary = formatWaitingOnSummary(card.waitingOn);
+  const nextActionChip: {
+    label: string;
+    tone: 'neutral' | 'sky' | 'amber';
+    editorLabel: string;
+  } | null = (() => {
+    if (card.nextActionAt === null) {
+      return null;
+    }
+    if (card.nextActionReason === 'deferred') {
+      if (!isCardDeferred(card, now)) {
+        return null;
+      }
+      return {
+        label: formatSnoozeChips(card.nextActionAt, timeZone, now).snoozedLabel,
+        tone: 'neutral',
+        editorLabel: 'Edit snooze',
+      };
+    }
+    if (card.nextActionReason === 'not_yet_actionable') {
+      if (Date.parse(card.nextActionAt) <= now.getTime()) {
+        return null;
+      }
+      return {
+        label: formatNextActionLabel(card.nextActionAt, 'not_yet_actionable', timeZone, now),
+        tone: 'neutral',
+        editorLabel: 'Edit next action',
+      };
+    }
+    if (card.nextActionReason === 'waiting_on_person' || card.nextActionReason === 'follow_up') {
+      return {
+        label: formatNextActionLabel(card.nextActionAt, card.nextActionReason, timeZone, now),
+        tone:
+          attention.state === 'resurfaced'
+            ? 'amber'
+            : card.nextActionReason === 'follow_up'
+              ? 'sky'
+              : 'neutral',
+        editorLabel: 'Edit next action',
+      };
+    }
+    return null;
+  })();
   const comments = commentsQuery.data ?? [];
   const attachments = attachmentsQuery.data ?? [];
   const linkedNotes = notesVisibleToViewer(
@@ -721,19 +768,11 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
               Priority {card.priorityScore}
             </button>
           ) : null}
-          {card.waitingOn ? (
+          {waitingOnSummary ? (
             <Chip
-              label={`Waiting on ${card.waitingOn}`}
+              label={`Waiting on ${waitingOnSummary}`}
               pressed={addon === 'schedule'}
               editorLabel="Edit waiting on"
-              onClick={() => toggleAddon('schedule')}
-            />
-          ) : null}
-          {card.checkBackAt ? (
-            <Chip
-              label={`Check back ${formatScheduleInstant(card.checkBackAt, timeZone)}`}
-              pressed={addon === 'schedule'}
-              editorLabel="Edit check back"
               onClick={() => toggleAddon('schedule')}
             />
           ) : null}
@@ -745,20 +784,12 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
               onClick={() => toggleAddon('schedule')}
             />
           ) : null}
-          {card.followUpAt ? (
+          {nextActionChip ? (
             <Chip
-              tone="sky"
-              label={`Follow up ${formatScheduleInstant(card.followUpAt, timeZone)}`}
-              pressed={addon === 'follow-up'}
-              editorLabel="Edit follow-up"
-              onClick={card.status === 'blocked' ? () => toggleAddon('follow-up') : undefined}
-            />
-          ) : null}
-          {snoozed ? (
-            <Chip
-              label={snoozed}
+              tone={nextActionChip.tone}
+              label={nextActionChip.label}
               pressed={addon === 'schedule'}
-              editorLabel="Edit snooze"
+              editorLabel={nextActionChip.editorLabel}
               onClick={() => toggleAddon('schedule')}
             />
           ) : null}

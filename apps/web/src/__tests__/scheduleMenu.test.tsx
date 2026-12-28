@@ -111,7 +111,7 @@ function openSchedule(nav: HTMLElement): HTMLElement {
 }
 
 describe('desktop Schedule add-on', () => {
-  it('replaces Dates, Repeat, and Snooze with one Schedule popover on a To-Do card', () => {
+  it('replaces Dates, Repeat, Snooze, and Follow-up with one Schedule popover on a To-Do card', () => {
     const nav = renderAddOns(card('todo'));
 
     expect(buttonsNamed(nav, 'Schedule')).toHaveLength(1);
@@ -129,47 +129,48 @@ describe('desktop Schedule add-on', () => {
     ]);
 
     const region = openSchedule(nav);
-    expect(buttonsNamed(nav, 'Schedule')).toHaveLength(1);
-    expect(buttonsNamed(nav, 'Dates')).toHaveLength(0);
-    expect(buttonsNamed(nav, 'Repeat')).toHaveLength(0);
-    expect(buttonsNamed(nav, 'Snooze')).toHaveLength(0);
     expect(region.querySelector('#panel-due')).toBeInstanceOf(HTMLInputElement);
     expect(region.querySelector('label[for="panel-due"]')?.textContent).toBe('Due date');
-    expect(region.querySelector('#panel-waiting-on')).toBeInstanceOf(HTMLInputElement);
-    expect(region.querySelector('#panel-check-back')).toBeInstanceOf(HTMLInputElement);
+    expect(region.querySelector('#panel-waiting-on-person')).toBeInstanceOf(HTMLInputElement);
+    expect(region.querySelector('#panel-waiting-on-reason')).toBeInstanceOf(HTMLInputElement);
+    expect(region.querySelector('#panel-check-back')).toBeNull();
+    expect(region.querySelector('#panel-next-action')).toBeInstanceOf(HTMLInputElement);
     expect(region.querySelector('select[aria-label="Repeat"]')).toBeInstanceOf(HTMLSelectElement);
     expect(
       [...region.querySelectorAll('label')].some((label) => label.textContent?.trim() === 'Repeat'),
     ).toBe(false);
-    expect(region.querySelector('input[aria-label="Snooze until"]')).toBeInstanceOf(
-      HTMLInputElement,
-    );
+    const followUpRadio = region.querySelector(
+      'input[type="radio"][name="panel-next-action-reason"][value="follow_up"]',
+    ) as HTMLInputElement | null;
+    expect(followUpRadio?.disabled).toBe(true);
     expect([...region.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual([
       'Due',
+      'Next action',
       'Repeat',
-      'Snooze',
     ]);
     expect(region.className).toContain('w-72');
     expect(region.className).toContain('max-h-[min(32rem,70vh)]');
     expect(region.className).toContain('overflow-y-auto');
   });
 
-  it('keeps Follow-up as its own button on a Blocked card', () => {
+  it('enables the Follow up reason radio inside Schedule on a Blocked card with no separate side button', () => {
     const nav = renderAddOns(card('blocked'));
 
     expect(buttonsNamed(nav, 'Schedule')).toHaveLength(1);
-    expect(buttonsNamed(nav, 'Follow-up')).toHaveLength(1);
-    expect(buttonsNamed(nav, 'Dates')).toHaveLength(0);
-    expect(buttonsNamed(nav, 'Repeat')).toHaveLength(0);
-    expect(buttonsNamed(nav, 'Snooze')).toHaveLength(0);
+    expect(buttonsNamed(nav, 'Follow-up')).toHaveLength(0);
     expect(sideButtonLabels(nav)).toEqual([
       'Members',
       'Tags',
       'Schedule',
       'Checklist',
       'Attachment',
-      'Follow-up',
       'Actions',
     ]);
+
+    const region = openSchedule(nav);
+    const followUpRadio = region.querySelector(
+      'input[type="radio"][name="panel-next-action-reason"][value="follow_up"]',
+    ) as HTMLInputElement | null;
+    expect(followUpRadio?.disabled).toBe(false);
   });
 });

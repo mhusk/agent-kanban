@@ -130,15 +130,19 @@ async function wakeDeferredCard(params: {
     }
 
     const previousDeferUntil = latest.deferUntil;
+    const clearCanonical =
+      latest.nextActionReason === 'deferred' || latest.nextActionAt === latest.deferUntil;
     const updatedCard: Card = {
       ...latest,
       deferUntil: null,
+      ...(clearCanonical ? { nextActionAt: null, nextActionReason: null } : {}),
       enteredStatusAt: params.nowIso,
       updatedAt: params.nowIso,
     };
 
     tx.update(cardRef, {
       deferUntil: null,
+      ...(clearCanonical ? { nextActionAt: null, nextActionReason: null } : {}),
       enteredStatusAt: params.nowIso,
       updatedAt: params.nowIso,
     });
@@ -148,6 +152,7 @@ async function wakeDeferredCard(params: {
       auth: SYSTEM_EVENT_AUTH,
       payload: {
         previousDeferUntil,
+        ...(clearCanonical ? { previousNextActionAt: latest.nextActionAt } : {}),
       },
       createdAt: params.nowIso,
     });
@@ -184,22 +189,32 @@ async function releaseFollowUpCard(params: {
     }
 
     const previousFollowUpAt = latest.followUpAt;
+    const clearCanonical =
+      latest.nextActionReason === 'follow_up' || latest.nextActionAt === latest.followUpAt;
     const updatedCard: Card = {
       ...latest,
       status: 'todo',
       followUpAt: null,
+      ...(clearCanonical ? { nextActionAt: null, nextActionReason: null } : {}),
       enteredStatusAt: params.nowIso,
       lastTouchedAt: params.nowIso,
       updatedAt: params.nowIso,
     };
-    const diff = {
+    const diff: Record<string, { from: unknown; to: unknown }> = {
       status: { from: latest.status, to: updatedCard.status },
       followUpAt: { from: previousFollowUpAt, to: null },
+      ...(clearCanonical
+        ? {
+            nextActionAt: { from: latest.nextActionAt, to: null },
+            nextActionReason: { from: latest.nextActionReason, to: null },
+          }
+        : {}),
     };
 
     tx.update(cardRef, {
       status: 'todo',
       followUpAt: null,
+      ...(clearCanonical ? { nextActionAt: null, nextActionReason: null } : {}),
       enteredStatusAt: params.nowIso,
       lastTouchedAt: params.nowIso,
       updatedAt: params.nowIso,
@@ -222,6 +237,7 @@ async function releaseFollowUpCard(params: {
       auth: SYSTEM_EVENT_AUTH,
       payload: {
         previousFollowUpAt,
+        ...(clearCanonical ? { previousNextActionAt: latest.nextActionAt } : {}),
         fromStatus: 'blocked',
         toStatus: 'todo',
       },
@@ -255,7 +271,7 @@ async function emitCheckBackDueOnce(params: {
       latest.archived ||
       latest.status === 'done' ||
       latest.checkBackAt === null ||
-      latest.checkBackAt > params.nowIso ||
+      Date.parse(latest.checkBackAt) > Date.parse(params.nowIso) ||
       latest.checkBackNotifiedAt !== null
     ) {
       return false;
@@ -274,6 +290,8 @@ async function emitCheckBackDueOnce(params: {
       payload: {
         waitingOn: updatedCard.waitingOn,
         checkBackAt: updatedCard.checkBackAt,
+        nextActionAt: updatedCard.nextActionAt,
+        nextActionReason: updatedCard.nextActionReason,
       },
       timezone: params.timezone,
       createdAt: params.nowIso,

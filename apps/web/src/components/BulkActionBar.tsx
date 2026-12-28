@@ -205,7 +205,10 @@ export function BulkActionBar({
     if (deferUntil === null) {
       return;
     }
-    runUpdate(`Snoozed ${countLabel}.`, { deferUntil });
+    runUpdate(`Snoozed ${countLabel}.`, {
+      nextActionAt: deferUntil,
+      nextActionReason: 'deferred',
+    });
   };
 
   return (
@@ -297,7 +300,10 @@ export function BulkActionBar({
                 onSnooze={(deferUntil) => {
                   runUpdate(
                     deferUntil === null ? `Woke ${countLabel}.` : `Snoozed ${countLabel}.`,
-                    { deferUntil },
+                    {
+                      nextActionAt: deferUntil,
+                      nextActionReason: deferUntil === null ? null : 'deferred',
+                    },
                   );
                 }}
                 onApplyCustomSnooze={applyCustomSnooze}

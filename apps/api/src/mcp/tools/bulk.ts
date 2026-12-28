@@ -1,7 +1,7 @@
 import {
-  BulkCardUpdateItemSchema,
   BulkPriorityUpdateItemSchema,
   EntityIdSchema,
+  McpBulkCardUpdateItemSchema,
   NoteSchema,
 } from '@agent-kanban/shared';
 import { z } from 'zod';
@@ -32,6 +32,7 @@ export function registerBulkTools(ctx: McpToolContext): void {
       invokeTool(async () => {
         const res = await bulkUpdatePrioritiesHandler(agentAuth(agentName), body, {
           idempotencyKey,
+          householdTimezone: options.householdTimezone,
         });
         return { ...res.body, replayed: res.replayed };
       }),
@@ -42,9 +43,9 @@ export function registerBulkTools(ctx: McpToolContext): void {
     'bulk_update_cards',
     {
       description:
-        'Atomically update status, tags, due, archive, assignees, deferUntil, followUpAt, pinned, sortOrder, or rescore across visible cards. Recurring cards cannot be set to done; use bulk_complete_cards. A follow-up datetime can only be set on a blocked card.',
+        'Atomically update status, tags, due/dueInDays, archive, assignees, nextActionAt/nextActionInDays/nextActionReason, waitingOn, pinned, sortOrder, or rescore across visible cards. Recurring cards cannot be set to done; use bulk_complete_cards. nextActionReason="follow_up" can only be set on a blocked card.',
       inputSchema: {
-        updates: z.array(BulkCardUpdateItemSchema).min(1).max(200),
+        updates: z.array(McpBulkCardUpdateItemSchema).min(1).max(200),
         idempotencyKey: z.string().optional(),
         note: NoteSchema.optional(),
         agentName: z.string().trim().min(1).max(120).optional(),
@@ -52,7 +53,10 @@ export function registerBulkTools(ctx: McpToolContext): void {
     },
     async ({ idempotencyKey, agentName, ...body }) =>
       invokeTool(async () => {
-        const res = await bulkUpdateCardsHandler(agentAuth(agentName), body, { idempotencyKey });
+        const res = await bulkUpdateCardsHandler(agentAuth(agentName), body, {
+          idempotencyKey,
+          householdTimezone: options.householdTimezone,
+        });
         return { ...res.body, replayed: res.replayed };
       }),
   );
@@ -61,7 +65,7 @@ export function registerBulkTools(ctx: McpToolContext): void {
     'bulk_complete_cards',
     {
       description:
-        'Atomically complete visible cards. Non-recurring cards are marked done. Recurring cards reset in place with the next due date, unchecked checklists, and auto-defer.',
+        'Atomically complete visible cards. Non-recurring cards are marked done and clear nextActionAt/waitingOn. Recurring cards reset in place with the next due date, unchecked checklists, and auto-defer (nextActionReason="deferred").',
       inputSchema: {
         cardIds: z.array(EntityIdSchema).min(1).max(200),
         idempotencyKey: z.string().optional(),

@@ -355,7 +355,8 @@ function UpcomingTimeline({
   if (groups.length === 0) {
     return (
       <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600">
-        Nothing upcoming. Recurring cards and snoozed tasks will show up here.
+        Nothing upcoming. Recurring cards, snoozed tasks, follow-ups, and check-backs will show up
+        here.
       </p>
     );
   }
@@ -433,7 +434,9 @@ function TimelineRow({
       ? `Wakes ${formatScheduleInstant(item.whenIso, timeZone, false)}`
       : item.kind === 'follow_up'
         ? `Follow up ${formatScheduleInstant(item.whenIso, timeZone, false)}`
-        : formatScheduleInstant(item.whenIso, timeZone, item.dateOnly);
+        : item.kind === 'check_back'
+          ? `Check back ${formatScheduleInstant(item.whenIso, timeZone, false)}`
+          : formatScheduleInstant(item.whenIso, timeZone, item.dateOnly);
   const cadenceLabel = formatScheduleCadence(item.card.recurrence);
   const selected = selection.isSelected(item.card.id);
   const highlightClass = highlighted ? 'ring-2 ring-sky-600 ring-offset-2' : '';

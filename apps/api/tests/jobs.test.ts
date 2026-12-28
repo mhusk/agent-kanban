@@ -268,6 +268,8 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
 
     const woken = await db.collection('cards').doc(elapsed.data.card.id).get();
     expect(woken.data()?.deferUntil).toBeNull();
+    expect(woken.data()?.nextActionAt).toBeNull();
+    expect(woken.data()?.nextActionReason).toBeNull();
     expect(woken.data()?.enteredStatusAt).toBe(scanNow.toISOString());
     expect(woken.data()?.updatedAt).toBe(scanNow.toISOString());
 
@@ -551,15 +553,23 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
       expect(received).toHaveLength(1);
       expect(received[0]!.type).toBe('card.check_back_due');
       expect(received[0]!.cardId).toBe(blockedId);
-      expect(received[0]!.payload.waitingOn).toBe('Appliance parts vendor');
+      expect(received[0]!.payload.waitingOn).toMatchObject({
+        person: 'Appliance parts vendor',
+        reason: null,
+      });
       expect(received[0]!.payload.checkBackAt).toBe('2026-11-19T14:00:00.000Z');
+      expect(received[0]!.payload.nextActionAt).toBe('2026-11-19T14:00:00.000Z');
+      expect(received[0]!.payload.nextActionReason).toBe('waiting_on_person');
       expect(received[0]!.payload.timezone).toBe('America/Detroit');
 
       const afterCard = await apiRequest<{ card: Card }>(`/api/cards/${blockedId}`, {
         token: alexToken,
       });
       expect(afterCard.data.card.status).toBe('blocked');
-      expect(afterCard.data.card.waitingOn).toBe('Appliance parts vendor');
+      expect(afterCard.data.card.waitingOn).toMatchObject({
+        person: 'Appliance parts vendor',
+        reason: null,
+      });
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
@@ -583,7 +593,6 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
         pinned: true,
         due: '2026-12-01T00:00:00.000Z',
         dueHasTime: false,
-        deferUntil: '2026-12-15T12:00:00.000Z',
       },
     });
     expect(elapsed.status).toBe(201);
@@ -619,6 +628,7 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
     });
     expect(doing.status).toBe(200);
     expect(doing.data.card.followUpAt).toBeNull();
+    expect(doing.data.card.nextActionAt).toBeNull();
 
     const first = await runDueScanner(scanNow, 'America/New_York', { db });
     expect(first.followUpsReleased).toBe(1);
@@ -626,11 +636,12 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
     const released = await db.collection('cards').doc(elapsed.data.card.id).get();
     expect(released.data()?.status).toBe('todo');
     expect(released.data()?.followUpAt).toBeNull();
+    expect(released.data()?.nextActionAt).toBeNull();
+    expect(released.data()?.nextActionReason).toBeNull();
     expect(released.data()?.priorityScore).toBe(42);
     expect(released.data()?.priorityReason).toBe('Still waiting on the print desk');
     expect(released.data()?.pinned).toBe(true);
     expect(released.data()?.due).toBe('2026-12-01T00:00:00.000Z');
-    expect(released.data()?.deferUntil).toBe('2026-12-15T12:00:00.000Z');
     expect(released.data()?.enteredStatusAt).toBe(scanNow.toISOString());
     expect(released.data()?.lastTouchedAt).toBe(scanNow.toISOString());
     expect(released.data()?.updatedAt).toBe(scanNow.toISOString());
@@ -646,6 +657,7 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
     expect(releasedEvents[0]!.type).toBe('card.follow_up_due');
     expect(releasedEvents[0]!.actor.actorType).toBe('system');
     expect(releasedEvents[0]!.payload.previousFollowUpAt).toBe(passed);
+    expect(releasedEvents[0]!.payload.previousNextActionAt).toBe(passed);
     expect(releasedEvents[0]!.payload.fromStatus).toBe('blocked');
     expect(releasedEvents[0]!.payload.toStatus).toBe('todo');
 

@@ -304,7 +304,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
       waitingOn: '  Clinic callback  ',
       checkBackAt: '2026-12-01',
     });
-    expect(waitingCreated.waitingOn).toBe('Clinic callback');
+    expect(waitingCreated.waitingOn).toEqual({ person: 'Clinic callback', reason: null });
     expect(waitingCreated.checkBackAt).toBe('2026-12-01');
     expect(UpdateCardInputSchema.parse({ waitingOn: '   ' }).waitingOn).toBeNull();
     expect(
@@ -312,17 +312,22 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
         title: 'Waiting object test',
         waitingOn: { person: 'External vendor', reason: 'Quote confirmation' },
       }).waitingOn,
-    ).toBe('External vendor — Quote confirmation');
+    ).toEqual({ person: 'External vendor', reason: 'Quote confirmation' });
     expect(
       UpdateCardInputSchema.parse({
         waitingOn: { person: 'Inspector' },
       }).waitingOn,
-    ).toBe('Inspector');
+    ).toEqual({ person: 'Inspector', reason: null });
     expect(
       UpdateCardInputSchema.parse({
         waitingOn: { person: 'Inspector', reason: null },
       }).waitingOn,
-    ).toBe('Inspector');
+    ).toEqual({ person: 'Inspector', reason: null });
+    expect(
+      UpdateCardInputSchema.parse({
+        waitingOn: 'External vendor — Quote confirmation',
+      }).waitingOn,
+    ).toEqual({ person: 'External vendor', reason: 'Quote confirmation' });
     expect(UpdateCardInputSchema.parse({ waitingOn: null }).waitingOn).toBeNull();
     expect(
       UpdateCardInputSchema.safeParse({
@@ -607,7 +612,8 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
 
     const createdDefaults = CreateCardInputSchema.parse({ title: 'Plain task' });
     expect(createdDefaults.pinned).toBe(false);
-    expect(createdDefaults.deferUntil).toBeNull();
+    expect(createdDefaults.deferUntil).toBeUndefined();
+    expect(createdDefaults.nextActionAt).toBeUndefined();
     expect(createdDefaults.linkedNoteIds).toEqual([]);
 
     const updated = UpdateCardInputSchema.parse({
@@ -674,18 +680,30 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     });
   });
 
-  it('lets a blocked card carry followUpAt and defaults an omitted value to null', () => {
+  it('lets a blocked card carry followUpAt and derives canonical nextActionAt/nextActionReason from legacy docs', () => {
     const omitted = CardSchema.parse(validCard);
     expect(omitted.followUpAt).toBeNull();
     expect(omitted.actionableFrom).toBeNull();
+    expect(omitted.nextActionAt).toBeNull();
+    expect(omitted.nextActionReason).toBeNull();
 
     const blocked = CardSchema.parse({
       ...validCard,
       status: 'blocked',
       followUpAt: '2026-06-01T13:00:00.000Z',
+      checkBackAt: '2026-05-20T13:00:00.000Z',
+      checkBackNotifiedAt: '2026-05-20T13:15:00.000Z',
+      waitingOn: 'External vendor — Parts quote',
     });
     expect(blocked.status).toBe('blocked');
     expect(blocked.followUpAt).toBe('2026-06-01T13:00:00.000Z');
+    expect(blocked.nextActionAt).toBe('2026-06-01T13:00:00.000Z');
+    expect(blocked.nextActionReason).toBe('follow_up');
+    expect(blocked.waitingOn).toEqual({
+      person: 'External vendor',
+      reason: 'Parts quote',
+      since: null,
+    });
 
     const created = CreateCardInputSchema.parse({
       title: 'Library print pickup',
@@ -693,7 +711,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
       followUpAt: '2026-06-01T13:00:00.000Z',
     });
     expect(created.followUpAt).toBe('2026-06-01T13:00:00.000Z');
-    expect(CreateCardInputSchema.parse({ title: 'Plain task' }).followUpAt).toBeNull();
+    expect(CreateCardInputSchema.parse({ title: 'Plain task' }).nextActionAt).toBeUndefined();
 
     const updated = UpdateCardInputSchema.parse({
       followUpAt: '2026-06-08T13:00:00.000Z',

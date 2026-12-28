@@ -313,8 +313,11 @@ describe('AnalyticsPage', () => {
     });
     await waitForText(view.host, 'Snoozed "Fix the leak".');
     const snoozeCall = vi.mocked(bulkUpdateCards).mock.calls.at(-1)?.[1];
-    expect(snoozeCall?.updates[0]).toMatchObject({ cardId: 'card-stale' });
-    expect(snoozeCall?.updates[0]?.deferUntil).toEqual(expect.any(String));
+    expect(snoozeCall?.updates[0]).toMatchObject({
+      cardId: 'card-stale',
+      nextActionReason: 'deferred',
+    });
+    expect(snoozeCall?.updates[0]?.nextActionAt).toEqual(expect.any(String));
 
     const undo = [...view.host.querySelectorAll('button')].find(
       (button) => button.textContent === 'Undo',
@@ -324,7 +327,9 @@ describe('AnalyticsPage', () => {
     });
     await flush();
     const undoCall = vi.mocked(bulkUpdateCards).mock.calls.at(-1)?.[1];
-    expect(undoCall?.updates).toEqual([{ cardId: 'card-stale', deferUntil: null }]);
+    expect(undoCall?.updates).toEqual([
+      { cardId: 'card-stale', nextActionAt: null, nextActionReason: null },
+    ]);
 
     const move = view.host.querySelector(
       'select[aria-label="Move Fix the leak"]',

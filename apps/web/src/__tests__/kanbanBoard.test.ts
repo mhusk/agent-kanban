@@ -63,7 +63,7 @@ describe('column moves', () => {
     expect(adjacentStatusColumn('done', 'left')).toBe('blocked');
   });
 
-  it('clears deferUntil when a snoozed card leaves for a status column', () => {
+  it('clears nextActionAt/nextActionReason when a snoozed card leaves for a status column', () => {
     expect(
       columnDropUpdates(
         [
@@ -76,7 +76,7 @@ describe('column moves', () => {
       ),
     ).toEqual([
       { cardId: 'plain', status: 'doing' },
-      { cardId: 'snoozed', status: 'doing', deferUntil: null },
+      { cardId: 'snoozed', status: 'doing', nextActionAt: null, nextActionReason: null },
     ]);
   });
 
@@ -210,7 +210,15 @@ describe('positional drop updates', () => {
         target: 'todo',
         now,
       }),
-    ).toEqual([{ cardId: 'snoozed', status: 'todo', sortOrder: null, deferUntil: null }]);
+    ).toEqual([
+      {
+        cardId: 'snoozed',
+        status: 'todo',
+        sortOrder: null,
+        nextActionAt: null,
+        nextActionReason: null,
+      },
+    ]);
   });
 
   it('clears sortOrder when a Doing card enters To-Do and writes nothing for a card already there', () => {

@@ -127,7 +127,11 @@ export function snoozeUpdates(
   cards: readonly Card[],
   deferUntil: string | null,
 ): BulkCardUpdateItem[] {
-  return cards.map((card) => ({ cardId: card.id, deferUntil }));
+  return cards.map((card) => ({
+    cardId: card.id,
+    nextActionAt: deferUntil,
+    nextActionReason: deferUntil === null ? null : 'deferred',
+  }));
 }
 
 export function statusUpdates(

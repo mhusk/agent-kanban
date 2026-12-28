@@ -3,10 +3,11 @@ import {
   EntityIdSchema,
   UpdateCardInputSchema,
   buildSearchTokens,
+  collectWaitingOnWarnings,
   normalizeTags,
-  resolveActionableFromIso,
-  resolveCheckBackAtIso,
+  resolveCardWaitingOnWrite,
   resolvePriorityFloorWrite,
+  type CardWriteWarning,
   type LinkAttachment,
   type PublicCard,
 } from '@agent-kanban/shared';
@@ -28,8 +29,8 @@ import {
   dedupeStrings,
   isLinkOnlyCardUpdate,
   nextMonotonicIso,
-  normalizeDueWrite,
-  resolveFollowUpAt,
+  resolveDueWrite,
+  resolveResurfaceWriteOrThrow,
   type HandlerDeps,
 } from './deps.js';
 import { presentPublicCard } from './presenters.js';
@@ -41,7 +42,7 @@ export async function updateCardHandler(
   rawCardId: unknown,
   rawInput: unknown,
   deps: HandlerDeps = {},
-): Promise<{ card: PublicCard }> {
+): Promise<{ card: PublicCard; warnings?: CardWriteWarning[] }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(UpdateCardInputSchema, rawInput, 'Invalid card update payload');
   const db = deps.db ?? getDb();
@@ -70,7 +71,8 @@ export async function updateCardHandler(
       });
     }
 
-    const nowIso = nextMonotonicIso(existing.updatedAt, getNow());
+    const txNow = getNow();
+    const nowIso = nextMonotonicIso(existing.updatedAt, txNow);
     const title = input.title ?? existing.title;
     const description = input.description ?? existing.description;
     const status = input.status ?? existing.status;
@@ -93,9 +95,16 @@ export async function updateCardHandler(
       );
     }
 
-    const rawDue = input.due !== undefined ? input.due : existing.due;
-    const rawDueHasTime = input.dueHasTime !== undefined ? input.dueHasTime : existing.dueHasTime;
-    const normalizedDue = normalizeDueWrite(rawDue, rawDueHasTime);
+    const tz = deps.householdTimezone ?? getConfig().householdTimezone;
+    const normalizedDue = resolveDueWrite({
+      due: input.due,
+      dueInDays: input.dueInDays,
+      dueHasTime: input.dueHasTime,
+      existingDue: existing.due,
+      existingDueHasTime: existing.dueHasTime,
+      now: txNow,
+      timeZone: tz,
+    });
     const dueChanged =
       normalizedDue.due !== existing.due || normalizedDue.dueHasTime !== existing.dueHasTime;
     const due = normalizedDue.due;
@@ -127,7 +136,6 @@ export async function updateCardHandler(
           })
         : existing.links;
 
-    const tz = deps.householdTimezone ?? getConfig().householdTimezone;
     const priorityWrite = resolvePriorityFloorWrite({
       storedFloor: existing.priorityScore,
       storedMode: existing.priorityEscalation,
@@ -144,27 +152,46 @@ export async function updateCardHandler(
       dueHasTime: existing.dueHasTime,
       status: existing.status,
       archived: existing.archived,
-      now: getNow(),
+      now: txNow,
       timeZone: tz,
       dueChanged,
     });
-    const actionableFrom =
-      input.actionableFrom !== undefined
-        ? resolveActionableFromIso(input.actionableFrom, tz)
-        : existing.actionableFrom;
     const archived = input.archived !== undefined ? input.archived : existing.archived;
-    const followUpAt = resolveFollowUpAt({
+    const waitingOn = resolveCardWaitingOnWrite({
+      input: input.waitingOn,
+      existing: existing.waitingOn,
       status,
       archived,
-      followUpAt: input.followUpAt,
-      existingFollowUpAt: existing.followUpAt,
+      nowIso,
     });
-    const waitingOn = input.waitingOn !== undefined ? input.waitingOn : existing.waitingOn;
-    const checkBackAt =
-      input.checkBackAt !== undefined
-        ? resolveCheckBackAtIso(input.checkBackAt, tz)
-        : existing.checkBackAt;
-    const checkBackChanged = checkBackAt !== existing.checkBackAt;
+    const resurface = resolveResurfaceWriteOrThrow({
+      status,
+      previousStatus: existing.status,
+      archived,
+      waitingOn,
+      waitingOnExplicitlyCleared: input.waitingOn !== undefined && waitingOn === null,
+      existing: {
+        nextActionAt: existing.nextActionAt,
+        nextActionReason: existing.nextActionReason,
+        checkBackNotifiedAt: existing.checkBackNotifiedAt,
+      },
+      nextActionAt: input.nextActionAt,
+      nextActionInDays: input.nextActionInDays,
+      nextActionReason: input.nextActionReason,
+      deferUntil: input.deferUntil,
+      followUpAt: input.followUpAt,
+      checkBackAt: input.checkBackAt,
+      actionableFrom: input.actionableFrom,
+      now: txNow,
+      timeZone: tz,
+    });
+    const warnings = collectWaitingOnWarnings({
+      waitingOn,
+      nextActionAt: resurface.nextActionAt,
+      status,
+      archived,
+      shouldWarn: input.waitingOn !== undefined || resurface.clearedExplicitly,
+    });
     const linkOnly = isLinkOnlyCardUpdate(input);
     let linkedNoteIds = existing.linkedNoteIds;
     let writeNoteLinks: (() => void) | null = null;
@@ -176,7 +203,7 @@ export async function updateCardHandler(
         cardId,
         existingNoteIds: existing.linkedNoteIds,
         requestedNoteIds: input.linkedNoteIds,
-        now: getNow(),
+        now: txNow,
       });
       linkedNoteIds = prepared.nextNoteIds;
       writeNoteLinks = () => {
@@ -201,7 +228,9 @@ export async function updateCardHandler(
       due,
       dueFirm: input.dueFirm !== undefined ? input.dueFirm : existing.dueFirm,
       dueHasTime: normalizedDue.dueHasTime,
-      actionableFrom,
+      nextActionAt: resurface.nextActionAt,
+      nextActionReason: resurface.nextActionReason,
+      actionableFrom: resurface.actionableFrom,
       recurrence: input.recurrence !== undefined ? input.recurrence : existing.recurrence,
       pinned: input.pinned !== undefined ? input.pinned : existing.pinned,
       sortOrder: resolveSortOrder({
@@ -210,11 +239,11 @@ export async function updateCardHandler(
         statusChanged: status !== existing.status,
         archived: input.archived === true,
       }),
-      deferUntil: input.deferUntil !== undefined ? input.deferUntil : existing.deferUntil,
-      followUpAt,
+      deferUntil: resurface.deferUntil,
+      followUpAt: resurface.followUpAt,
       waitingOn,
-      checkBackAt,
-      checkBackNotifiedAt: checkBackChanged ? null : existing.checkBackNotifiedAt,
+      checkBackAt: resurface.checkBackAt,
+      checkBackNotifiedAt: resurface.checkBackChanged ? null : existing.checkBackNotifiedAt,
       archived,
       links,
       linkedNoteIds,
@@ -256,8 +285,15 @@ export async function updateCardHandler(
       createdAt: nowIso,
     });
 
-    return nextCard;
+    return { nextCard, warnings, now: txNow, timeZone: tz };
   });
 
-  return { card: await presentPublicCard(db, auth.ownerUserId, updated) };
+  const card = await presentPublicCard(db, auth.ownerUserId, updated.nextCard, {
+    now: updated.now,
+    timeZone: updated.timeZone,
+  });
+  return {
+    card,
+    ...(updated.warnings.length > 0 ? { warnings: updated.warnings } : {}),
+  };
 }

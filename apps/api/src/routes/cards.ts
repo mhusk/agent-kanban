@@ -75,7 +75,8 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await listCardsHandler(auth, req.query);
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await listCardsHandler(auth, req.query, { householdTimezone });
       res.status(200).json(result);
     }),
   );
@@ -86,7 +87,8 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await getCardByTrelloHandler(auth, req.query);
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await getCardByTrelloHandler(auth, req.query, { householdTimezone });
       res.status(200).json(result);
     }),
   );
@@ -96,7 +98,8 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await searchCardsHandler(auth, req.query);
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await searchCardsHandler(auth, req.query, { householdTimezone });
       res.status(200).json(result);
     }),
   );
@@ -130,7 +133,11 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
       const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
-      const result = await bulkUpdatePrioritiesHandler(auth, req.body, { idempotencyKey });
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await bulkUpdatePrioritiesHandler(auth, req.body, {
+        idempotencyKey,
+        householdTimezone,
+      });
       sendIdempotent(res, result);
     }),
   );
@@ -141,7 +148,11 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
       const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
-      const result = await bulkUpdateCardsHandler(auth, req.body, { idempotencyKey });
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await bulkUpdateCardsHandler(auth, req.body, {
+        idempotencyKey,
+        householdTimezone,
+      });
       sendIdempotent(res, result);
     }),
   );
@@ -180,7 +191,8 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await getCardByIdHandler(auth, req.params.id);
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await getCardByIdHandler(auth, req.params.id, { householdTimezone });
       res.status(200).json(result);
     }),
   );
@@ -203,7 +215,10 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await changeCardStatusHandler(auth, req.params.id, req.body);
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await changeCardStatusHandler(auth, req.params.id, req.body, {
+        householdTimezone,
+      });
       res.status(200).json(result);
     }),
   );
@@ -213,7 +228,10 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await archiveCardHandler(auth, req.params.id, req.body);
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await archiveCardHandler(auth, req.params.id, req.body, {
+        householdTimezone,
+      });
       res.status(200).json(result);
     }),
   );
@@ -236,7 +254,10 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await rescoreCardHandler(auth, req.params.id, req.body);
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await rescoreCardHandler(auth, req.params.id, req.body, {
+        householdTimezone,
+      });
       res.status(200).json(result);
     }),
   );

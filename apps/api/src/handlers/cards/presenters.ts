@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   ActivitySchema,
+  computeCardAttention,
   extractDueCalendarDate,
   type Activity,
   type Card,
@@ -35,7 +36,8 @@ export function toPublicCard(
   clock?: CardReadClock,
 ): PublicCard {
   const { searchTokens: _searchTokens, ...publicCard } = card;
-  const effective = effectivePriorityForCard(card, readClock(clock));
+  const resolved = readClock(clock);
+  const effective = effectivePriorityForCard(card, resolved);
   return {
     ...publicCard,
     linkedNoteIds: card.linkedNoteIds.filter((id) => visibleNoteIds.has(id)),
@@ -43,6 +45,7 @@ export function toPublicCard(
     priorityBaseScore: effective.priorityBaseScore,
     priorityEscalation: effective.priorityEscalation,
     priorityEscalationReason: effective.priorityEscalationReason,
+    attention: computeCardAttention(card, resolved),
   };
 }
 
@@ -76,7 +79,8 @@ export async function presentPublicCard(
 }
 
 export function toCompactCard(card: Card | PublicCard, clock?: CardReadClock): CompactCard {
-  const effective = effectivePriorityForCard(card, readClock(clock));
+  const resolved = readClock(clock);
+  const effective = effectivePriorityForCard(card, resolved);
   return {
     id: card.id,
     title: card.title,
@@ -91,11 +95,11 @@ export function toCompactCard(card: Card | PublicCard, clock?: CardReadClock): C
         : card.due,
     dueHasTime: card.dueHasTime,
     dueFirm: card.dueFirm,
-    actionableFrom: card.actionableFrom,
+    nextActionAt: card.nextActionAt,
+    nextActionReason: card.nextActionReason,
     pinned: card.pinned,
     waitingOn: card.waitingOn,
-    checkBackAt: card.checkBackAt,
-    followUpAt: card.followUpAt,
+    attention: computeCardAttention(card, resolved),
     tags: card.tags,
     assignedUserIds: card.assignedUserIds,
     trelloShortLink: card.trelloShortLink,

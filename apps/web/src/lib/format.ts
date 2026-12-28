@@ -390,8 +390,39 @@ function formatUpdatedFieldDiff(
       return `Priority reason: ${from ? `"${String(from)}"` : 'None'} → ${to ? `"${String(to)}"` : 'None'}`;
     case 'recurrence':
       return `Recurrence: ${formatRecurrenceValue(from)} → ${formatRecurrenceValue(to)}`;
-    case 'waitingOn':
-      return `Waiting on: ${from ? `"${String(from)}"` : 'None'} → ${to ? `"${String(to)}"` : 'None'}`;
+    case 'waitingOn': {
+      const fromText =
+        typeof from === 'string'
+          ? from
+          : from && typeof from === 'object' && 'person' in from
+            ? [
+                String((from as { person?: unknown }).person ?? ''),
+                (from as { reason?: unknown }).reason
+                  ? String((from as { reason?: unknown }).reason)
+                  : '',
+              ]
+                .filter((part) => part.trim().length > 0)
+                .join(' — ')
+            : '';
+      const toText =
+        typeof to === 'string'
+          ? to
+          : to && typeof to === 'object' && 'person' in to
+            ? [
+                String((to as { person?: unknown }).person ?? ''),
+                (to as { reason?: unknown }).reason
+                  ? String((to as { reason?: unknown }).reason)
+                  : '',
+              ]
+                .filter((part) => part.trim().length > 0)
+                .join(' — ')
+            : '';
+      return `Waiting on: ${fromText ? `"${fromText}"` : 'None'} → ${toText ? `"${toText}"` : 'None'}`;
+    }
+    case 'nextActionAt':
+      return `Next action: ${formatDueValue(from)} → ${formatDueValue(to)}`;
+    case 'nextActionReason':
+      return `Next action reason: ${from ? String(from).replace(/_/g, ' ') : 'None'} → ${to ? String(to).replace(/_/g, ' ') : 'None'}`;
     case 'checkBackAt':
       return `Check back: ${formatDueValue(from)} → ${formatDueValue(to)}`;
     case 'archived':

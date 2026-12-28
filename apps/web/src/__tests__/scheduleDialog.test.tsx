@@ -84,6 +84,7 @@ function schedule(): RecurringSchedule {
     ],
     deferredCards: [],
     followUpCards: [],
+    checkBackCards: [],
   };
 }
 

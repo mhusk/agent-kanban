@@ -86,7 +86,16 @@ describe('quick edit payloads', () => {
     expect(firmToggleUpdates([card({ id: 'a', dueFirm: true })])).toEqual([
       { cardId: 'a', dueFirm: false },
     ]);
-    expect(snoozeUpdates([card({ id: 'a' })], null)).toEqual([{ cardId: 'a', deferUntil: null }]);
+    expect(snoozeUpdates([card({ id: 'a' })], null)).toEqual([
+      { cardId: 'a', nextActionAt: null, nextActionReason: null },
+    ]);
+    expect(snoozeUpdates([card({ id: 'a' })], '2026-01-16T14:00:00.000Z')).toEqual([
+      {
+        cardId: 'a',
+        nextActionAt: '2026-01-16T14:00:00.000Z',
+        nextActionReason: 'deferred',
+      },
+    ]);
   });
 
   it('matches command labels by substring or subsequence', () => {

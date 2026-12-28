@@ -4,6 +4,7 @@ import {
   CardSchema,
   normalizeTag,
   normalizeTags,
+  resolveCardWaitingOnWrite,
   resolvePriorityFloorWrite,
   type Card,
   type PublicCard,
@@ -24,9 +25,9 @@ import {
   assertCardVisible,
   dedupeStrings,
   nextMonotonicIso,
-  normalizeDueWrite,
   parseStoredCard,
-  resolveFollowUpAt,
+  resolveDueWrite,
+  resolveResurfaceWriteOrThrow,
   resolveSortOrder,
   toPublicCard,
   type CreateCardHandlerOptions,
@@ -242,20 +243,45 @@ export async function bulkUpdateCardsHandler(
           );
         }
 
-        const rawDue = update.due !== undefined ? update.due : existing.due;
-        const rawDueHasTime =
-          update.dueHasTime !== undefined ? update.dueHasTime : existing.dueHasTime;
-        const normalizedDue = normalizeDueWrite(rawDue, rawDueHasTime);
+        const normalizedDue = resolveDueWrite({
+          due: update.due,
+          dueInDays: update.dueInDays,
+          dueHasTime: update.dueHasTime,
+          existingDue: existing.due,
+          existingDueHasTime: existing.dueHasTime,
+          now,
+          timeZone,
+        });
         const dueChanged =
           normalizedDue.due !== existing.due || normalizedDue.dueHasTime !== existing.dueHasTime;
         const due = normalizedDue.due;
         const rescoreRequested = update.rescoreRequested === true;
         const archived = update.archived !== undefined ? update.archived : existing.archived;
-        const followUpAt = resolveFollowUpAt({
+        const waitingOn = resolveCardWaitingOnWrite({
+          input: update.waitingOn,
+          existing: existing.waitingOn,
           status,
           archived,
+          nowIso,
+        });
+        const resurface = resolveResurfaceWriteOrThrow({
+          status,
+          previousStatus: existing.status,
+          archived,
+          waitingOn,
+          waitingOnExplicitlyCleared: update.waitingOn !== undefined && waitingOn === null,
+          existing: {
+            nextActionAt: existing.nextActionAt,
+            nextActionReason: existing.nextActionReason,
+            checkBackNotifiedAt: existing.checkBackNotifiedAt,
+          },
+          nextActionAt: update.nextActionAt,
+          nextActionInDays: update.nextActionInDays,
+          nextActionReason: update.nextActionReason,
+          deferUntil: update.deferUntil,
           followUpAt: update.followUpAt,
-          existingFollowUpAt: existing.followUpAt,
+          now,
+          timeZone,
         });
 
         const nextCard = CardSchema.parse({
@@ -276,8 +302,14 @@ export async function bulkUpdateCardsHandler(
             statusChanged: update.status !== undefined && update.status !== existing.status,
             archived: update.archived === true,
           }),
-          deferUntil: update.deferUntil !== undefined ? update.deferUntil : existing.deferUntil,
-          followUpAt,
+          nextActionAt: resurface.nextActionAt,
+          nextActionReason: resurface.nextActionReason,
+          deferUntil: resurface.deferUntil,
+          followUpAt: resurface.followUpAt,
+          checkBackAt: resurface.checkBackAt,
+          actionableFrom: resurface.actionableFrom,
+          checkBackNotifiedAt: resurface.checkBackChanged ? null : existing.checkBackNotifiedAt,
+          waitingOn,
           priorityScore: rescoreRequested ? null : existing.priorityScore,
           priorityReason: rescoreRequested ? null : existing.priorityReason,
           priorityEscalation: rescoreRequested ? 'auto' : existing.priorityEscalation,
