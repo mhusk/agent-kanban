@@ -82,6 +82,7 @@ describe('API config & emulator auth guard', () => {
       vapidPrivateKey: null,
       vapidSubject: null,
       publicAppOrigin: null,
+      authCacheTtlMs: 60_000,
       isEmulator: false,
       isTest: false,
     });
