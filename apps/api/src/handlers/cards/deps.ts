@@ -65,9 +65,9 @@ export function isLinkOnlyCardUpdate(input: {
   });
 }
 
-export function dedupeStrings(values: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
+export function dedupeStrings<T extends string>(values: readonly T[]): T[] {
+  const seen = new Set<T>();
+  const result: T[] = [];
   for (const value of values) {
     if (!seen.has(value)) {
       seen.add(value);
@@ -209,6 +209,7 @@ export interface CreateCardHandlerOptions extends HandlerDeps {
 }
 
 export interface ListCardsHandlerDeps extends HandlerDeps {
+  maxDocsScanned?: number;
   defaultView?: 'compact' | 'full';
   defaultLimit?: number;
   maxPageBytes?: number;
