@@ -1,4 +1,7 @@
 import { AppError } from '../../lib/errors.js';
+import type { PageCapReason } from '../../lib/responseBudget.js';
+
+export type { PageCapReason };
 
 export function encodeCardPageCursor(lastId: string, offset: number): string {
   return Buffer.from(JSON.stringify({ lastId, offset }), 'utf8').toString('base64url');
@@ -77,6 +80,7 @@ export interface PaginateResult<T> {
   nextCursor: string | null;
   hasMore: boolean;
   totalCount: number;
+  cappedBy: PageCapReason;
 }
 
 export function resolveCursorStartIndex<T extends { id: string }>(
@@ -105,7 +109,13 @@ export function paginateWindowByBytes<T extends { id: string }, R extends { id: 
   opts: PaginateWindowOptions<T, R>,
 ): PaginateResult<R> {
   if (candidates.length === 0) {
-    return { items: [], nextCursor: null, hasMore: false, totalCount: opts.totalCount };
+    return {
+      items: [],
+      nextCursor: null,
+      hasMore: false,
+      totalCount: opts.totalCount,
+      cappedBy: null,
+    };
   }
 
   const limit = opts.limit ?? candidates.length;
@@ -114,6 +124,7 @@ export function paginateWindowByBytes<T extends { id: string }, R extends { id: 
 
   const pageItems: R[] = [];
   let runningBytes = baseOverheadBytes + 2; // [] wrapper
+  let stoppedByBytes = false;
 
   for (let i = 0; i < candidates.length && pageItems.length < limit; i += 1) {
     const rawItem = candidates[i]!;
@@ -129,6 +140,7 @@ export function paginateWindowByBytes<T extends { id: string }, R extends { id: 
           { sizeBytes: runningBytes + itemBytes, maxBytes },
         );
       }
+      stoppedByBytes = true;
       break;
     }
     pageItems.push(item);
@@ -139,12 +151,14 @@ export function paginateWindowByBytes<T extends { id: string }, R extends { id: 
   const hasMore = opts.startIndex + pageItems.length < opts.totalCount;
   const lastItem = pageItems[pageItems.length - 1];
   const nextCursor = hasMore && lastItem ? encodeCardPageCursor(lastItem.id, lastOffset) : null;
+  const cappedBy: PageCapReason = !hasMore ? null : stoppedByBytes ? 'byte_budget' : 'limit';
 
   return {
     items: pageItems,
     nextCursor,
     hasMore,
     totalCount: opts.totalCount,
+    cappedBy,
   };
 }
 
@@ -232,6 +246,7 @@ export function finalizeBoundedScanPage<T extends { id: string }>(
     }),
     hasMore: true,
     totalCount: page.totalCount,
+    cappedBy: 'scan_limit',
   };
 }
 

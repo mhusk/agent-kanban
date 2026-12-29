@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { isCardDeferred, type Card, type PublicCard, type Recurrence } from '@agent-kanban/shared';
+import {
+  describeRecurrence,
+  isCardDeferred,
+  type Card,
+  type PublicCard,
+  type Recurrence,
+} from '@agent-kanban/shared';
 import { projectNextOccurrences, resolveDefaultLeadDays } from '@agent-kanban/shared/server';
 import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
@@ -11,6 +17,7 @@ import {
   maxItemBytes,
   responseEnvelopeOverhead,
   takeByteLimitedPage,
+  type PageCapReason,
 } from '../../lib/responseBudget.js';
 import { parseStoredCard, visibleCardsQuery } from '../../lib/visibility.js';
 import { visibleEntityIds } from '../../services/noteLinks.js';
@@ -20,9 +27,11 @@ import { decodeCardPageCursor, encodeCardPageCursor } from './pagination.js';
 import { toPublicCard } from './presenters.js';
 import type { CardReadClock } from './sorting.js';
 
+export const LIST_RECURRING_MAX_LIMIT = 50;
+
 const ListRecurringCardsQuerySchema = z.object({
   horizonDays: z.coerce.number().int().min(1).max(366).optional().default(60),
-  limit: z.coerce.number().int().min(1).max(50).optional(),
+  limit: z.coerce.number().int().min(1).max(LIST_RECURRING_MAX_LIMIT).optional(),
   cursor: z.string().trim().min(1).optional(),
 });
 
@@ -50,6 +59,8 @@ function describeRecurrenceCadence(recurrence: Recurrence): string {
     }
     case 'cron':
       return recurrence.expression;
+    case 'monthly_nth_weekday':
+      return describeRecurrence(recurrence);
     default: {
       const unsupported: never = recurrence;
       throw new Error(`Unsupported recurrence type: ${String(unsupported)}`);
@@ -119,7 +130,8 @@ function projectOccurrencesWithinHorizon(
       const next = projectNextOccurrence(recurrence, from, currentDue, defaultTz, dueHasTime);
       return Date.parse(next) <= horizonEndMs ? [next] : [];
     }
-    case 'cron': {
+    case 'cron':
+    case 'monthly_nth_weekday': {
       const occurrences: string[] = [];
       let cursorFrom: Date | string = from;
       let cursorDue = currentDue;
@@ -170,11 +182,19 @@ export interface RecurringScheduleEntry {
   card: PublicCard;
   nextOccurrences: string[];
   cadence: string;
+  cadenceLabel: string;
   effectiveLeadDays: number;
 }
 
 type ScheduleEntry = RecurringScheduleEntry & { textTrimmed?: true };
 type ScheduleCard = PublicCard & { textTrimmed?: true };
+
+export interface RecurringScheduleCounts {
+  recurring: number;
+  deferredCards: number;
+  followUpCards: number;
+  checkBackCards: number;
+}
 
 export interface RecurringScheduleResult {
   generatedAt: string;
@@ -184,7 +204,13 @@ export interface RecurringScheduleResult {
   deferredCards: ScheduleCard[];
   followUpCards: ScheduleCard[];
   checkBackCards: ScheduleCard[];
+  totalCount: number;
+  counts: RecurringScheduleCounts;
+  maxLimit: number;
   returned?: number;
+  limit?: number | null;
+  pageByteBudget?: number | null;
+  cappedBy?: PageCapReason;
   hasMore?: boolean;
   nextCursor?: string | null;
 }
@@ -205,7 +231,13 @@ const RECURRING_PAGE_OVERHEAD_BYTES = responseEnvelopeOverhead(
     deferredCards: [],
     followUpCards: [],
     checkBackCards: [],
+    totalCount: 9999,
+    counts: { recurring: 9999, deferredCards: 9999, followUpCards: 9999, checkBackCards: 9999 },
+    maxLimit: LIST_RECURRING_MAX_LIMIT,
     returned: 50,
+    limit: 50,
+    pageByteBudget: 15_000,
+    cappedBy: 'byte_budget',
     hasMore: true,
     nextCursor: WORST_CASE_PAGE_CURSOR,
   },
@@ -308,6 +340,7 @@ export async function listRecurringCardsHandler(
         card,
         nextOccurrences,
         cadence: describeRecurrenceCadence(card.recurrence),
+        cadenceLabel: describeRecurrence(card.recurrence),
         effectiveLeadDays: effectiveLeadDaysForRecurrence(
           card.recurrence,
           card.due ?? nextOccurrences[0] ?? null,
@@ -372,6 +405,14 @@ export async function listRecurringCardsHandler(
   });
 
   const generatedAt = now.toISOString();
+  const counts: RecurringScheduleCounts = {
+    recurring: recurring.length,
+    deferredCards: deferredCards.length,
+    followUpCards: followUpCards.length,
+    checkBackCards: checkBackCards.length,
+  };
+  const totalCount =
+    counts.recurring + counts.deferredCards + counts.followUpCards + counts.checkBackCards;
   const limit = query.limit ?? deps.defaultLimit;
   const shouldPage =
     limit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
@@ -384,10 +425,14 @@ export async function listRecurringCardsHandler(
       deferredCards,
       followUpCards,
       checkBackCards,
+      totalCount,
+      counts,
+      maxLimit: LIST_RECURRING_MAX_LIMIT,
     };
   }
 
   const maxPageBytes = deps.maxPageBytes;
+  const pageByteBudget = maxPageBytes ?? null;
   const itemBudget =
     maxPageBytes !== undefined
       ? maxItemBytes(maxPageBytes, RECURRING_PAGE_OVERHEAD_BYTES)
@@ -433,7 +478,13 @@ export async function listRecurringCardsHandler(
               deferredCards: split.deferredCards,
               followUpCards: split.followUpCards,
               checkBackCards: split.checkBackCards,
+              totalCount,
+              counts,
+              maxLimit: LIST_RECURRING_MAX_LIMIT,
               returned: prefix.length,
+              limit: limit ?? null,
+              pageByteBudget,
+              cappedBy: 'byte_budget',
               hasMore: true,
               nextCursor:
                 last !== undefined
@@ -445,6 +496,10 @@ export async function listRecurringCardsHandler(
       : {
           items: remaining.slice(0, pageLimit),
           hasMore: remaining.length > pageLimit,
+          cappedBy: (remaining.length > pageLimit ? 'limit' : null) as Exclude<
+            PageCapReason,
+            'scan_limit'
+          >,
         };
   const split = splitScheduleRows(taken.items);
   const lastRow = taken.items[taken.items.length - 1];
@@ -456,7 +511,13 @@ export async function listRecurringCardsHandler(
     deferredCards: split.deferredCards,
     followUpCards: split.followUpCards,
     checkBackCards: split.checkBackCards,
+    totalCount,
+    counts,
+    maxLimit: LIST_RECURRING_MAX_LIMIT,
     returned: taken.items.length,
+    limit: limit ?? null,
+    pageByteBudget,
+    cappedBy: taken.cappedBy,
     hasMore: taken.hasMore,
     nextCursor:
       taken.hasMore && lastRow

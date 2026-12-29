@@ -115,4 +115,48 @@ describe('recurrenceUi helpers', () => {
     ).toBe(true);
     expect(recurrencesEqual(weekly, hidden)).toBe(false);
   });
+
+  it('round-trips monthly_nth_weekday schedules and describes them clearly', () => {
+    const base = recurrenceToFormState(null);
+    const lastSaturday = formStateToRecurrence({
+      ...base,
+      mode: 'monthly_nth_weekday',
+      monthlyOrdinal: -1,
+      monthlyWeekday: 6,
+      time: '09:00',
+      timezone: 'America/New_York',
+      leadDaysInput: '2',
+    });
+    expect(lastSaturday).toEqual({
+      type: 'monthly_nth_weekday',
+      nth: -1,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+      timezone: 'America/New_York',
+      leadDays: 2,
+    });
+    expect(recurrenceToFormState(lastSaturday)).toMatchObject({
+      mode: 'monthly_nth_weekday',
+      monthlyOrdinal: -1,
+      monthlyWeekday: 6,
+      time: '09:00',
+      timezone: 'America/New_York',
+      leadDaysInput: '2',
+    });
+    expect(describeRecurrence(lastSaturday)).toBe('Last Saturday of each month at 9:00 AM');
+    expect(describeSmartLeadDays(lastSaturday)).toBe('Smart default: reappear 3 days before due');
+    expect(recurrencesEqual(lastSaturday, { ...lastSaturday! })).toBe(true);
+    expect(
+      recurrencesEqual(lastSaturday, {
+        type: 'monthly_nth_weekday',
+        nth: 2,
+        weekday: 6,
+        hour: 9,
+        minute: 0,
+        timezone: 'America/New_York',
+        leadDays: 2,
+      }),
+    ).toBe(false);
+  });
 });

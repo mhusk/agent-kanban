@@ -5,6 +5,7 @@ export interface RecurringScheduleEntry {
   card: Card;
   nextOccurrences: string[];
   cadence: string;
+  cadenceLabel?: string;
   effectiveLeadDays: number;
 }
 
@@ -80,6 +81,7 @@ export async function fetchRecurringSchedule(
       card: CardSchema.parse(row.card),
       nextOccurrences: row.nextOccurrences,
       cadence: row.cadence,
+      ...(typeof row.cadenceLabel === 'string' ? { cadenceLabel: row.cadenceLabel } : {}),
       effectiveLeadDays: row.effectiveLeadDays,
     };
   });

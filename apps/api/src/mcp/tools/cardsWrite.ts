@@ -5,7 +5,6 @@ import {
   IsoDateTimeSchema,
   NormalizedTagsSchema,
   NoteSchema,
-  RecurrenceSchema,
   UpdateLinkAttachmentInputSchema,
   dueInDaysInputSchema,
   dueInputSchema,
@@ -13,6 +12,7 @@ import {
   nextActionAtInputSchema,
   nextActionInDaysInputSchema,
   nextActionReasonInputSchema,
+  recurrenceInputSchema,
   waitingOnInputSchema,
 } from '@agent-kanban/shared';
 import { z } from 'zod';
@@ -82,11 +82,7 @@ export function registerCardWriteTools(ctx: McpToolContext): void {
           nextActionAt: nextActionAtInputSchema().nullable().optional(),
           nextActionInDays: nextActionInDaysInputSchema().optional(),
           nextActionReason: nextActionReasonInputSchema().nullable().optional(),
-          recurrence: RecurrenceSchema.nullable()
-            .optional()
-            .describe(
-              'Optional repeat rule (cron or interval_after_completion). Completing a recurring card resets it and schedules the next deferred resurface.',
-            ),
+          recurrence: recurrenceInputSchema().nullable().optional(),
           pinned: z.boolean().optional(),
           waitingOn: waitingOnInputSchema().optional(),
           links: z
@@ -162,11 +158,7 @@ export function registerCardWriteTools(ctx: McpToolContext): void {
           nextActionAt: nextActionAtInputSchema().nullable().optional(),
           nextActionInDays: nextActionInDaysInputSchema().optional(),
           nextActionReason: nextActionReasonInputSchema().nullable().optional(),
-          recurrence: RecurrenceSchema.nullable()
-            .optional()
-            .describe(
-              'Optional repeat rule (cron or interval_after_completion). Completing a recurring card resets it and schedules the next deferred resurface.',
-            ),
+          recurrence: recurrenceInputSchema().nullable().optional(),
           pinned: z.boolean().optional(),
           sortOrder: z.number().finite().nullable().optional(),
           waitingOn: waitingOnInputSchema().optional(),

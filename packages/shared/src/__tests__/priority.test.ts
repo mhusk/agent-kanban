@@ -229,6 +229,17 @@ describe('computeEffectivePriority leaves the floor alone', () => {
       priorityBaseScore: null,
       priorityEscalation: 'auto',
       priorityEscalationReason: null,
+      priorityBreakdown: {
+        base: null,
+        effective: null,
+        dueDateBonus: 0,
+        rawDueDateBonus: 0,
+        overdueBonus: 0,
+        daysUntilDue: null,
+        curve: null,
+        capped: false,
+        escalation: 'auto',
+      },
     });
   });
 
@@ -552,5 +563,89 @@ describe('priority floor writes', () => {
       priorityScore: null,
       priorityEscalation: 'auto',
     });
+  });
+});
+
+describe('computeEffectivePriority priorityBreakdown', () => {
+  it('explains firm upcoming, capped, soft overdue, and far-out scores', () => {
+    const firmUpcoming = effective(21, { dueFirm: true, priorityScore: 30 });
+    expect(firmUpcoming.priorityBreakdown).toEqual({
+      base: 30,
+      effective: 60,
+      dueDateBonus: 30,
+      rawDueDateBonus: 30,
+      overdueBonus: 0,
+      daysUntilDue: 21,
+      curve: 'firm',
+      capped: false,
+      escalation: 'auto',
+    });
+
+    const firmCapped = effective(1, { dueFirm: true, priorityScore: 60 });
+    expect(firmCapped.priorityBreakdown).toEqual({
+      base: 60,
+      effective: 100,
+      dueDateBonus: 40,
+      rawDueDateBonus: 70,
+      overdueBonus: 0,
+      daysUntilDue: 1,
+      curve: 'firm',
+      capped: true,
+      escalation: 'auto',
+    });
+
+    const softOverdue = effective(-3, { dueFirm: false, priorityScore: 30 });
+    expect(softOverdue.priorityBreakdown).toEqual({
+      base: 30,
+      effective: 80,
+      dueDateBonus: 50,
+      rawDueDateBonus: 50,
+      overdueBonus: 15,
+      daysUntilDue: -3,
+      curve: 'soft',
+      capped: false,
+      escalation: 'auto',
+    });
+
+    const farOut = effective(60, { dueFirm: true, priorityScore: 40 });
+    expect(farOut.priorityBreakdown).toEqual({
+      base: 40,
+      effective: 40,
+      dueDateBonus: 0,
+      rawDueDateBonus: 0,
+      overdueBonus: 0,
+      daysUntilDue: 60,
+      curve: 'firm',
+      capped: false,
+      escalation: 'auto',
+    });
+  });
+
+  it('returns zeroed breakdown for locked, unscored, done, and archived cards and maintains base + bonus === effective', () => {
+    expect(
+      effective(1, { priorityScore: 50, priorityEscalation: 'locked' }).priorityBreakdown,
+    ).toEqual({
+      base: 50,
+      effective: 50,
+      dueDateBonus: 0,
+      rawDueDateBonus: 0,
+      overdueBonus: 0,
+      daysUntilDue: null,
+      curve: null,
+      capped: false,
+      escalation: 'locked',
+    });
+    expect(effective(1, { priorityScore: null }).priorityBreakdown.effective).toBeNull();
+    expect(effective(1, { priorityScore: 45, status: 'done' }).priorityBreakdown.curve).toBeNull();
+    expect(effective(1, { priorityScore: 45, archived: true }).priorityBreakdown.curve).toBeNull();
+
+    for (const dueFirm of [true, false]) {
+      for (const floor of [0, 25, 55, 85, 100]) {
+        for (const days of [60, 21, 7, 1, 0, -2, -10]) {
+          const { priorityBreakdown: b } = effective(days, { dueFirm, priorityScore: floor });
+          expect(b.effective).toBe(b.base! + b.dueDateBonus);
+        }
+      }
+    }
   });
 });

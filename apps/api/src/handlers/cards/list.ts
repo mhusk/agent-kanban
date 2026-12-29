@@ -29,9 +29,12 @@ import {
   finalizeBoundedScanPage,
   paginateWindowByBytes,
   resolveBoundedScanWindow,
+  type PageCapReason,
 } from './pagination.js';
 import { presentPublicCards, toCompactCard, toPublicCard } from './presenters.js';
 import { listCardComparator, type CardReadClock } from './sorting.js';
+
+export const LIST_CARDS_MAX_LIMIT = 200;
 
 const ListCardsQuerySchema = z.object({
   status: z.string().trim().min(1).optional(),
@@ -46,9 +49,22 @@ const ListCardsQuerySchema = z.object({
   includeDeferred: z.enum(['true', 'false']).optional(),
   hasRecurrence: z.enum(['true', 'false']).optional(),
   view: z.enum(['compact', 'full']).optional(),
-  limit: z.coerce.number().int().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(LIST_CARDS_MAX_LIMIT).optional(),
   cursor: z.string().trim().min(1).optional(),
 });
+
+function countCardsByStatus(cards: readonly Pick<Card, 'status'>[]): Record<CardStatus, number> {
+  const counts: Record<CardStatus, number> = {
+    todo: 0,
+    doing: 0,
+    blocked: 0,
+    done: 0,
+  };
+  for (const card of cards) {
+    counts[card.status] += 1;
+  }
+  return counts;
+}
 
 async function hydrateFullCardsAndNoteVisibility(
   db: Firestore,
@@ -126,9 +142,13 @@ export async function listCardsHandler(
   compact: boolean;
   returned: number;
   limit: number | null;
+  maxLimit: number;
+  pageByteBudget: number | null;
+  cappedBy: PageCapReason;
   nextCursor: string | null;
   hasMore: boolean;
   totalCount: number;
+  statusCounts: Record<CardStatus, number>;
 }> {
   const query = parseWithSchema(ListCardsQuerySchema, rawQuery ?? {}, 'Invalid card list filters');
   const db = deps.db ?? getDb();
@@ -272,19 +292,26 @@ export async function listCardsHandler(
     }),
   );
 
+  const pageByteBudget = deps.maxPageBytes ?? null;
+
   if (!shouldPaginate) {
     const projected = compact
       ? cards.map((card) => toCompactCard(card, clock))
       : await presentPublicCards(db, auth.ownerUserId, cards, clock);
+    const statusCounts = countCardsByStatus(projected);
     if (scan.exhausted) {
       return {
         cards: projected,
         compact,
         returned: projected.length,
         limit: null,
+        maxLimit: LIST_CARDS_MAX_LIMIT,
+        pageByteBudget,
+        cappedBy: null,
         nextCursor: null,
         hasMore: false,
         totalCount: projected.length,
+        statusCounts,
       };
     }
     const finalized = finalizeBoundedScanPage(
@@ -293,6 +320,7 @@ export async function listCardsHandler(
         nextCursor: null,
         hasMore: false,
         totalCount: projected.length,
+        cappedBy: null,
       },
       {
         decoded: decodedCursor,
@@ -306,9 +334,13 @@ export async function listCardsHandler(
       compact,
       returned: finalized.items.length,
       limit: null,
+      maxLimit: LIST_CARDS_MAX_LIMIT,
+      pageByteBudget,
+      cappedBy: finalized.cappedBy,
       nextCursor: finalized.nextCursor,
       hasMore: finalized.hasMore,
       totalCount: finalized.totalCount,
+      statusCounts,
     };
   }
 
@@ -336,12 +368,23 @@ export async function listCardsHandler(
   }
 
   const droppedCount = window.candidates.length - projectedCandidates.length;
+  let statusCounts: Record<CardStatus, number>;
+  if (droppedCount > 0) {
+    const windowIds = new Set(window.candidates.map((card) => card.id));
+    const survivingIds = new Set(projectedCandidates.map((item) => item.id));
+    statusCounts = countCardsByStatus(
+      cards.filter((card) => !windowIds.has(card.id) || survivingIds.has(card.id)),
+    );
+  } else {
+    statusCounts = countCardsByStatus(cards);
+  }
+
   const page = paginateWindowByBytes(projectedCandidates, {
     startIndex: window.startIndex,
     totalCount: cards.length - droppedCount,
     limit: effectiveLimit,
     maxBytes: deps.maxPageBytes,
-    baseOverheadBytes: 240,
+    baseOverheadBytes: 400,
   });
   const finalized = finalizeBoundedScanPage(page, {
     decoded: window.decoded,
@@ -355,8 +398,12 @@ export async function listCardsHandler(
     compact,
     returned: finalized.items.length,
     limit: effectiveLimit ?? null,
+    maxLimit: LIST_CARDS_MAX_LIMIT,
+    pageByteBudget,
+    cappedBy: finalized.cappedBy,
     nextCursor: finalized.nextCursor,
     hasMore: finalized.hasMore,
     totalCount: finalized.totalCount,
+    statusCounts,
   };
 }

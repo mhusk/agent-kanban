@@ -26,7 +26,7 @@ export interface McpToolContext {
 }
 
 export const PRIORITY_SCORE_READ_NOTE =
-  '`priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` explains the bonus. `priorityEscalation: "locked"` keeps the score at the floor.';
+  '`priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalationReason` summarizes the bonus, and full card reads include `priorityBreakdown` (`{ base, effective, dueDateBonus, rawDueDateBonus, overdueBonus, daysUntilDue, curve, capped, escalation }`). `priorityEscalation: "locked"` keeps the score at the floor.';
 
 export const PRIORITY_SCORE_WRITE_NOTE =
   'Reads add a time bonus on top and return that effective score as `priorityScore`, with the floor in `priorityBaseScore`. Optional `priorityBaseScore` sets the floor and wins when both are sent. Sending the returned `priorityScore` back, without `priorityBaseScore`, does not raise the floor when it matches the effective score. `priorityEscalation: "locked"` keeps the score at the floor; `"auto"` lets it climb.';

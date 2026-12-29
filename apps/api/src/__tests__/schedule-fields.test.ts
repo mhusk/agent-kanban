@@ -84,6 +84,7 @@ describe('MCP schedule fields are consolidated and independent', () => {
         'nextActionInDays',
         'nextActionReason',
         'waitingOn',
+        'recurrence',
       ] as const) {
         const field = properties[key];
         expect(field, `${name}.${key} should be exposed`).toBeDefined();
