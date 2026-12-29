@@ -52,7 +52,9 @@ const ListTagsQuerySchema = z.object({
     .transform((value) => value === true || value === 'true'),
 });
 
-function isOpenCard(card: Card): boolean {
+export type TagSummaryCard = Pick<Card, 'tags' | 'archived' | 'status' | 'updatedAt'>;
+
+function isOpenCard(card: TagSummaryCard): boolean {
   return !card.archived && card.status !== 'done';
 }
 
@@ -107,7 +109,7 @@ export function rewriteTags(
  * `totalCount` counts every card in the provided set.
  * `lastUsedAt` is the latest `updatedAt` among cards carrying the tag.
  */
-export function aggregateTagSummaries(cards: readonly Card[]): TagSummary[] {
+export function aggregateTagSummaries(cards: readonly TagSummaryCard[]): TagSummary[] {
   const buckets = new Map<string, TagSummary>();
 
   for (const card of cards) {

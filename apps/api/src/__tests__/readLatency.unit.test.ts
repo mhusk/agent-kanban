@@ -16,7 +16,11 @@ import {
   CARD_PUBLIC_STORED_FIELDS,
   COMPACT_LIST_CARD_FIELDS,
   COMPACT_SNAPSHOT_CARD_FIELDS,
+  LIST_SCAN_CARD_FIELDS,
   SEARCH_SCAN_CARD_FIELDS,
+  SNAPSHOT_COMPACT_HYDRATION_FIELDS,
+  SNAPSHOT_DONE_METADATA_FIELDS,
+  SNAPSHOT_FULL_SCAN_CARD_FIELDS,
 } from '../lib/visibility.js';
 import { visibleEntityIds } from '../services/noteLinks.js';
 import type { AuthContext } from '../types/express.js';
@@ -71,6 +75,9 @@ interface Order {
 interface SpyStats {
   selects: Array<{ collection: string; fields: string[] }>;
   filters: Array<{ collection: string; filter: Filter }>;
+  orders: Array<{ collection: string; orders: Order[] }>;
+  limits: Array<{ collection: string; limit: number | undefined }>;
+  countQueries: Array<{ collection: string; filters: Filter[] }>;
   getAllCalls: Array<{ ids: string[]; fieldMask?: string[] }>;
   commentQueries: string[];
   usersCollectionReads: number;
@@ -105,14 +112,29 @@ function matchesFilter(doc: StoredDoc, filter: Filter): boolean {
   }
 }
 
+function compareValues(left: unknown, right: unknown): number {
+  if (left === right) {
+    return 0;
+  }
+  if (left === null || left === undefined) {
+    return -1;
+  }
+  if (right === null || right === undefined) {
+    return 1;
+  }
+  if (typeof left === 'number' && typeof right === 'number') {
+    return left - right;
+  }
+  const ls = String(left);
+  const rs = String(right);
+  return ls < rs ? -1 : ls > rs ? 1 : 0;
+}
+
 function compareDocs(left: StoredDoc, right: StoredDoc, orders: readonly Order[]): number {
   for (const order of orders) {
-    const lv = typeof left.data[order.field] === 'string' ? (left.data[order.field] as string) : '';
-    const rv =
-      typeof right.data[order.field] === 'string' ? (right.data[order.field] as string) : '';
-    if (lv !== rv) {
-      const asc = lv < rv ? -1 : 1;
-      return order.dir === 'asc' ? asc : -asc;
+    const cmp = compareValues(left.data[order.field], right.data[order.field]);
+    if (cmp !== 0) {
+      return order.dir === 'asc' ? cmp : -cmp;
     }
   }
   if (left.id === right.id) {
@@ -137,6 +159,9 @@ function createSpyFirestore(seed: {
   const stats: SpyStats = {
     selects: [],
     filters: [],
+    orders: [],
+    limits: [],
+    countQueries: [],
     getAllCalls: [],
     commentQueries: [],
     usersCollectionReads: 0,
@@ -149,6 +174,7 @@ function createSpyFirestore(seed: {
     private readonly orders: Order[] = [];
     private selectedFields: string[] | undefined;
     private limitN: number | undefined;
+    private cursor: StoredDoc | undefined;
 
     constructor(
       private readonly colName: string,
@@ -178,13 +204,39 @@ function createSpyFirestore(seed: {
       return this;
     }
 
+    startAfter(snap: { id: string; data?: () => Record<string, unknown> | undefined }): this {
+      this.cursor = { id: snap.id, data: snap.data?.() ?? {} };
+      return this;
+    }
+
+    count() {
+      const colName = this.colName;
+      const filters = [...this.filters];
+      const docs = this.docs;
+      return {
+        async get() {
+          stats.countQueries.push({ collection: colName, filters });
+          const matched = docs.filter((doc) => filters.every((f) => matchesFilter(doc, f)));
+          return {
+            data: () => ({ count: matched.length }),
+          };
+        },
+      };
+    }
+
     async get() {
       if (this.colName === 'users') {
         stats.usersCollectionReads += 1;
       }
+      stats.orders.push({ collection: this.colName, orders: [...this.orders] });
+      stats.limits.push({ collection: this.colName, limit: this.limitN });
       let rows = this.docs.filter((doc) => this.filters.every((f) => matchesFilter(doc, f)));
       if (this.orders.length > 0) {
         rows = [...rows].sort((a, b) => compareDocs(a, b, this.orders));
+      }
+      if (this.cursor !== undefined) {
+        const cursor = this.cursor;
+        rows = rows.filter((doc) => compareDocs(doc, cursor, this.orders) > 0);
       }
       if (this.limitN !== undefined) {
         rows = rows.slice(0, this.limitN);
@@ -358,7 +410,15 @@ describe('MCP read latency optimizations', () => {
     expect(stats.selects).toEqual([
       { collection: 'cards', fields: [...COMPACT_SNAPSHOT_CARD_FIELDS] },
     ]);
-    expect(stats.getAllCalls).toEqual([]);
+    expect(COMPACT_SNAPSHOT_CARD_FIELDS).not.toContain('checklists');
+    expect(COMPACT_SNAPSHOT_CARD_FIELDS).not.toContain('links');
+    expect(stats.countQueries).toHaveLength(1);
+    expect(stats.getAllCalls).toEqual([
+      {
+        ids: ['cards/card-0', 'cards/card-1'],
+        fieldMask: [...SNAPSHOT_COMPACT_HYDRATION_FIELDS],
+      },
+    ]);
     expect(stats.commentQueries).toEqual([]);
   });
 
@@ -425,16 +485,19 @@ describe('MCP read latency optimizations', () => {
     });
 
     expect(stats.selects).toEqual([
-      { collection: 'cards', fields: [...CARD_PUBLIC_STORED_FIELDS] },
+      { collection: 'cards', fields: [...SNAPSHOT_FULL_SCAN_CARD_FIELDS] },
     ]);
+    expect(stats.countQueries).toHaveLength(1);
     // card-zero skipped, card-page2 outside page window skipped, legacy card still checked!
     expect(stats.commentQueries).toEqual(['card-with-comment', 'card-legacy']);
-    expect(stats.getAllCalls).toEqual([
-      {
-        ids: ['notes/note-zero', 'notes/note-comment', 'notes/note-legacy'],
-        fieldMask: ['visibleToUserIds'],
-      },
-    ]);
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['cards/card-zero', 'cards/card-with-comment', 'cards/card-legacy'],
+      fieldMask: [...CARD_PUBLIC_STORED_FIELDS],
+    });
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['notes/note-zero', 'notes/note-comment', 'notes/note-legacy'],
+      fieldMask: ['visibleToUserIds'],
+    });
     const withComment = snapshot.cards.find((c) => c.id === 'card-with-comment');
     expect(
       withComment && 'latestComment' in withComment ? withComment.latestComment?.text : null,
@@ -495,12 +558,17 @@ describe('MCP read latency optimizations', () => {
       value: ['todo', 'doing'],
     });
     expect(multi.stats.selects).toEqual([
-      { collection: 'cards', fields: [...CARD_PUBLIC_STORED_FIELDS] },
+      { collection: 'cards', fields: [...LIST_SCAN_CARD_FIELDS] },
     ]);
     expect(fullPage.cards.map((c) => c.id)).toEqual(['c1']);
-    expect(multi.stats.getAllCalls).toEqual([
-      { ids: ['notes/n1'], fieldMask: ['visibleToUserIds'] },
-    ]);
+    expect(multi.stats.getAllCalls).toContainEqual({
+      ids: ['cards/c1'],
+      fieldMask: [...CARD_PUBLIC_STORED_FIELDS],
+    });
+    expect(multi.stats.getAllCalls).toContainEqual({
+      ids: ['notes/n1'],
+      fieldMask: ['visibleToUserIds'],
+    });
 
     const allStatuses = createSpyFirestore({ cards, notes });
     await listCardsHandler(
@@ -627,5 +695,243 @@ describe('MCP read latency optimizations', () => {
     const sorted = [...cards].sort(compareTodoCardsByEffectivePriority(now, tz));
     expect(sorted).toHaveLength(120);
     expect(sorted.slice(0, 3).every((c) => c.pinned)).toBe(true);
+  });
+
+  it('uses .orderBy() and .limit() on updated list_cards scans and resumes across bounded windows', async () => {
+    const cards = Array.from({ length: 5 }, (_, i) =>
+      makeCardDoc({
+        id: `upd-${i}`,
+        status: i % 2 === 0 ? 'todo' : 'done',
+        updatedAt: `2026-05-0${i + 1}T12:00:00.000Z`,
+        createdAt: `2026-05-0${i + 1}T12:00:00.000Z`,
+      }),
+    );
+    const { db, stats } = createSpyFirestore({ cards });
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let pageIndex = 0; pageIndex < 6; pageIndex += 1) {
+      const page = await listCardsHandler(
+        alex,
+        { view: 'compact', limit: 2, ...(cursor ? { cursor } : {}) },
+        { db, maxDocsScanned: 2 },
+      );
+      seen.push(...page.cards.map((c) => c.id));
+      if (!page.hasMore) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      expect(page.nextCursor).toEqual(expect.any(String));
+      cursor = page.nextCursor ?? undefined;
+    }
+
+    expect(seen).toEqual(['upd-4', 'upd-3', 'upd-2', 'upd-1', 'upd-0']);
+    const cardOrders = stats.orders.filter((o) => o.collection === 'cards');
+    const cardLimits = stats.limits.filter((l) => l.collection === 'cards');
+    expect(cardOrders.length).toBeGreaterThanOrEqual(3);
+    for (const orderEntry of cardOrders) {
+      expect(orderEntry.orders).toEqual([{ field: 'updatedAt', dir: 'desc' }]);
+    }
+    for (const limitEntry of cardLimits) {
+      expect(limitEntry.limit).toBe(3);
+    }
+  });
+
+  it('uses indexed priority scan with .orderBy() and .limit() while preserving pinned-first and time-escalated order', async () => {
+    const now = new Date('2026-05-10T16:00:00.000Z');
+    const cards = [
+      makeCardDoc({
+        id: 'pinned-low',
+        status: 'todo',
+        pinned: true,
+        priorityScore: 10,
+      }),
+      makeCardDoc({
+        id: 'escalated-overdue',
+        status: 'todo',
+        priorityScore: 55,
+        due: '2026-05-08',
+        dueFirm: true,
+      }),
+      makeCardDoc({
+        id: 'high-unpinned',
+        status: 'todo',
+        priorityScore: 70,
+      }),
+    ];
+    const { db, stats } = createSpyFirestore({ cards });
+
+    const result = await listCardsHandler(
+      alex,
+      { status: 'todo', view: 'compact' },
+      { db, now: () => now, householdTimezone: 'America/New_York' },
+    );
+
+    expect(result.cards.map((c) => c.id)).toEqual([
+      'pinned-low',
+      'escalated-overdue',
+      'high-unpinned',
+    ]);
+    const cardOrders = stats.orders.filter((o) => o.collection === 'cards');
+    const cardLimits = stats.limits.filter((l) => l.collection === 'cards');
+    expect(cardOrders).toEqual([
+      {
+        collection: 'cards',
+        orders: [
+          { field: 'priorityScore', dir: 'desc' },
+          { field: 'due', dir: 'asc' },
+          { field: 'createdAt', dir: 'asc' },
+        ],
+      },
+    ]);
+    expect(cardLimits).toEqual([{ collection: 'cards', limit: 201 }]);
+  });
+
+  it('skips CARD_PUBLIC_STORED_FIELDS for non-page cards in paginated full list_cards and enforces phase-2 visibility', async () => {
+    const cards = [
+      makeCardDoc({
+        id: 'page-1',
+        updatedAt: '2026-05-05T12:00:00.000Z',
+        description: 'Full description 1',
+        linkedNoteIds: ['note-1'],
+      }),
+      makeCardDoc({
+        id: 'page-revoked',
+        updatedAt: '2026-05-04T12:00:00.000Z',
+        description: 'Should be dropped in phase 2',
+      }),
+      makeCardDoc({
+        id: 'offpage-3',
+        updatedAt: '2026-05-03T12:00:00.000Z',
+        description: 'Must not be hydrated',
+        linkedNoteIds: ['note-3'],
+      }),
+    ];
+    const notes = [makeNoteDoc({ id: 'note-1' }), makeNoteDoc({ id: 'note-3' })];
+    const { db, stats } = createSpyFirestore({
+      cards,
+      notes,
+      onGetAll: (ids, store) => {
+        if (ids.includes('cards/page-revoked')) {
+          const target = store.cards.find((c) => c.id === 'page-revoked');
+          if (target) {
+            target.data = { ...target.data, visibleToUserIds: ['user-sam'] };
+          }
+        }
+      },
+    });
+
+    const result = await listCardsHandler(alex, { view: 'full', limit: 2 }, { db });
+
+    expect(stats.selects).toEqual([{ collection: 'cards', fields: [...LIST_SCAN_CARD_FIELDS] }]);
+    expect(stats.selects[0]?.fields).not.toContain('description');
+    expect(stats.selects[0]?.fields).not.toContain('checklists');
+    expect(stats.selects[0]?.fields).not.toContain('links');
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['cards/page-1', 'cards/page-revoked'],
+      fieldMask: [...CARD_PUBLIC_STORED_FIELDS],
+    });
+    expect(stats.getAllCalls.some((call) => call.ids.includes('cards/offpage-3'))).toBe(false);
+    expect(result.cards.map((c) => c.id)).toEqual(['page-1']);
+    expect(result.hasMore).toBe(true);
+  });
+
+  it('partitions done cards via .count(), projects only minimal done metadata, and skips checklists/links for off-page snapshot cards', async () => {
+    const cards = [
+      makeCardDoc({
+        id: 'open-1',
+        status: 'todo',
+        priorityScore: 95,
+        tags: ['home'],
+        links: [{ id: 'l1', url: 'https://example.test/1', label: 'Link 1' }],
+        checklists: [
+          {
+            id: 'chk-1',
+            title: 'Checklist',
+            items: [
+              { id: 'i1', text: 'One', checked: true, declined: false, due: null },
+              { id: 'i2', text: 'Two', checked: false, declined: false, due: null },
+            ],
+          },
+        ],
+      }),
+      makeCardDoc({
+        id: 'open-revoked',
+        status: 'todo',
+        priorityScore: 90,
+        tags: ['home'],
+      }),
+      makeCardDoc({
+        id: 'open-offpage',
+        status: 'doing',
+        priorityScore: 50,
+        tags: ['work'],
+        links: [{ id: 'l2', url: 'https://example.test/2', label: 'Offpage Link' }],
+      }),
+      makeCardDoc({
+        id: 'done-1',
+        status: 'done',
+        description: 'Huge done description that must never be selected',
+        tags: ['done-only-tag'],
+        recurrence: { type: 'interval_after_completion', every: 7, unit: 'days' },
+        links: [{ id: 'l3', url: 'https://example.test/3', label: 'Done Link' }],
+      }),
+    ];
+
+    const { db, stats } = createSpyFirestore({
+      cards,
+      onGetAll: (ids, store) => {
+        if (ids.includes('cards/open-revoked')) {
+          const target = store.cards.find((c) => c.id === 'open-revoked');
+          if (target) {
+            target.data = { ...target.data, visibleToUserIds: ['user-sam'] };
+          }
+        }
+      },
+    });
+
+    const snapshot = await workspaceSnapshotHandler(alex, {
+      db,
+      householdTimezone: 'America/New_York',
+      now: () => new Date('2026-05-10T16:00:00.000Z'),
+      query: { view: 'compact', limit: 2 },
+    });
+
+    expect(snapshot.counts.done).toBe(1);
+    expect(snapshot.counts.recurring).toBe(1);
+    expect(snapshot.tags).toContainEqual({ tag: 'done-only-tag', openCount: 0 });
+    expect(snapshot.cards.map((c) => c.id)).toEqual(['open-1']);
+    expect(snapshot.cards[0]?.checklistCounts).toEqual({ checked: 1, total: 2 });
+    expect(snapshot.cards[0]?.linkCount).toBe(1);
+
+    // Open query uses status in ['todo', 'doing', 'blocked'] without checklists/links.
+    expect(stats.filters.map((f) => f.filter)).toContainEqual({
+      field: 'status',
+      op: 'in',
+      value: ['todo', 'doing', 'blocked'],
+    });
+    // Done cards counted via .count() aggregation and only minimal metadata projected.
+    expect(stats.countQueries).toHaveLength(1);
+    expect(stats.countQueries[0]?.filters).toContainEqual({
+      field: 'status',
+      op: '==',
+      value: 'done',
+    });
+    expect(stats.selects).toEqual([
+      { collection: 'cards', fields: [...COMPACT_SNAPSHOT_CARD_FIELDS] },
+      { collection: 'cards', fields: [...SNAPSHOT_DONE_METADATA_FIELDS] },
+    ]);
+    for (const sel of stats.selects) {
+      expect(sel.fields).not.toContain('description');
+      expect(sel.fields).not.toContain('checklists');
+      expect(sel.fields).not.toContain('links');
+    }
+    // Phase-2 hydration touches only page cards, never off-page or done cards.
+    expect(stats.getAllCalls).toEqual([
+      {
+        ids: ['cards/open-1', 'cards/open-revoked'],
+        fieldMask: [...SNAPSHOT_COMPACT_HYDRATION_FIELDS],
+      },
+    ]);
   });
 });

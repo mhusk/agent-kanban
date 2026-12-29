@@ -174,11 +174,57 @@ export const COMPACT_LIST_CARD_FIELDS = [
   'trelloShortLink',
 ] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
 
-/** Fields needed for compact `get_workspace_snapshot` rows (adds checklist/link counts). */
+/** Narrow phase-1 fields for paginated full `list_cards` scans (excludes heavy payloads). */
+export const LIST_SCAN_CARD_FIELDS = [
+  'title',
+  'status',
+  'tags',
+  'assignedUserIds',
+  'awareUserIds',
+  'visibleToUserIds',
+  'priorityScore',
+  'priorityReason',
+  'priorityEscalation',
+  'due',
+  'dueFirm',
+  'dueHasTime',
+  'recurrence',
+  'pinned',
+  'sortOrder',
+  'deferUntil',
+  'archived',
+  'enteredStatusAt',
+  'lastTouchedAt',
+  'createdBy',
+  'createdAt',
+  'updatedAt',
+  'linkedNoteIds',
+] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
+
+/** Fields needed for phase-1 compact `get_workspace_snapshot` scans (checklists/links hydrated for page items). */
 export const COMPACT_SNAPSHOT_CARD_FIELDS = [
   ...COMPACT_LIST_CARD_FIELDS,
+] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
+
+/** Fields hydrated in phase 2 for compact `get_workspace_snapshot` page items. */
+export const SNAPSHOT_COMPACT_HYDRATION_FIELDS = [
+  'visibleToUserIds',
   'checklists',
   'links',
+] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
+
+/** Narrow phase-1 fields for full `get_workspace_snapshot` scans (excludes heavy payloads). */
+export const SNAPSHOT_FULL_SCAN_CARD_FIELDS = [
+  ...LIST_SCAN_CARD_FIELDS,
+  'commentCount',
+] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
+
+/** Minimal fields projected for unarchived `done` cards when computing snapshot tags/recurring counts. */
+export const SNAPSHOT_DONE_METADATA_FIELDS = [
+  'tags',
+  'recurrence',
+  'deferUntil',
+  'updatedAt',
 ] as const satisfies ReadonlyArray<keyof typeof CARD_PUBLIC_STORED_FIELD_MAP>;
 
 /** Minimal fields scanned during phase 1 of `search_cards`. */
