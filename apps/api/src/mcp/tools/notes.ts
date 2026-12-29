@@ -10,7 +10,7 @@ import {
   updateNoteHandler,
 } from '../../handlers/notes.js';
 import { AppError } from '../../lib/errors.js';
-import type { McpToolContext } from './shared.js';
+import { idempotencyKeyInputSchema, type McpToolContext } from './shared.js';
 
 export function registerNoteTools(ctx: McpToolContext): void {
   const { registerTool, invokeTool, agentAuth } = ctx;
@@ -96,7 +96,7 @@ export function registerNoteTools(ctx: McpToolContext): void {
         linkedCardIds: z.array(EntityIdSchema).max(50).optional(),
         assignedUserIds: z.array(EntityIdSchema).optional(),
         awareUserIds: z.array(EntityIdSchema).optional(),
-        idempotencyKey: z.string().optional(),
+        idempotencyKey: idempotencyKeyInputSchema().optional(),
         agentName: z.string().trim().min(1).max(120).optional(),
       },
     },

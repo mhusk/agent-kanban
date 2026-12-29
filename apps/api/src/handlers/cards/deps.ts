@@ -203,8 +203,11 @@ export function parseDateFilterMs(raw: string, boundary: 'start' | 'end'): numbe
   return Date.parse(iso);
 }
 
-export interface CreateCardHandlerOptions extends HandlerDeps {
+export interface IdempotentHandlerDeps extends HandlerDeps {
   idempotencyKey?: string;
+}
+
+export interface CreateCardHandlerOptions extends IdempotentHandlerDeps {
   publicOrigin?: string;
 }
 
@@ -221,7 +224,7 @@ export interface SearchCardsHandlerDeps extends HandlerDeps {
   maxPageBytes?: number;
 }
 
-export interface CompleteCardHandlerDeps extends HandlerDeps {
+export interface CompleteCardHandlerDeps extends IdempotentHandlerDeps {
   householdTimezone?: string;
 }
 

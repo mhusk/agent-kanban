@@ -241,11 +241,13 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
       const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await completeCardHandler(auth, req.params.id, req.body, {
+        idempotencyKey,
         householdTimezone,
       });
-      res.status(200).json(result);
+      sendIdempotent(res, result);
     }),
   );
 
@@ -277,8 +279,13 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await createCardCommentHandler(auth, req.params.id, req.body);
-      res.status(201).json(result);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await createCardCommentHandler(auth, req.params.id, req.body, {
+        idempotencyKey,
+        householdTimezone,
+      });
+      sendIdempotent(res, result);
     }),
   );
 
@@ -297,8 +304,13 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await createChecklistHandler(auth, req.params.id, req.body);
-      res.status(201).json(result);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await createChecklistHandler(auth, req.params.id, req.body, {
+        idempotencyKey,
+        householdTimezone,
+      });
+      sendIdempotent(res, result);
     }),
   );
 
@@ -307,13 +319,19 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await updateChecklistHandler(
         auth,
         req.params.id,
         req.params.checklistId,
         req.body,
+        {
+          idempotencyKey,
+          householdTimezone,
+        },
       );
-      res.status(200).json(result);
+      sendIdempotent(res, result);
     }),
   );
 
@@ -322,13 +340,19 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await deleteChecklistHandler(
         auth,
         req.params.id,
         req.params.checklistId,
         req.body,
+        {
+          idempotencyKey,
+          householdTimezone,
+        },
       );
-      res.status(200).json(result);
+      sendIdempotent(res, result);
     }),
   );
 
@@ -337,13 +361,19 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await addChecklistItemHandler(
         auth,
         req.params.id,
         req.params.checklistId,
         req.body,
+        {
+          idempotencyKey,
+          householdTimezone,
+        },
       );
-      res.status(201).json(result);
+      sendIdempotent(res, result);
     }),
   );
 
@@ -352,14 +382,20 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await updateChecklistItemHandler(
         auth,
         req.params.id,
         req.params.checklistId,
         req.params.itemId,
         req.body,
+        {
+          idempotencyKey,
+          householdTimezone,
+        },
       );
-      res.status(200).json(result);
+      sendIdempotent(res, result);
     }),
   );
 
@@ -368,14 +404,20 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await deleteChecklistItemHandler(
         auth,
         req.params.id,
         req.params.checklistId,
         req.params.itemId,
         req.body,
+        {
+          idempotencyKey,
+          householdTimezone,
+        },
       );
-      res.status(200).json(result);
+      sendIdempotent(res, result);
     }),
   );
 
@@ -384,8 +426,13 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await addCardLinkHandler(auth, req.params.id, req.body);
-      res.status(201).json(result);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await addCardLinkHandler(auth, req.params.id, req.body, {
+        idempotencyKey,
+        householdTimezone,
+      });
+      sendIdempotent(res, result);
     }),
   );
 
@@ -419,8 +466,13 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await deleteCardLinkHandler(auth, req.params.id, req.params.linkId, req.body);
-      res.status(200).json(result);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await deleteCardLinkHandler(auth, req.params.id, req.params.linkId, req.body, {
+        idempotencyKey,
+        householdTimezone,
+      });
+      sendIdempotent(res, result);
     }),
   );
 

@@ -612,4 +612,54 @@ describe('Comments with @mentions & in-place recurring card resets (Emulator)', 
     expect(plainComplete.data.card.checklists[0]?.items[0]?.checked).toBe(false);
     expect(plainComplete.data.card.checklists[0]?.items[0]?.declined).toBe(false);
   });
+
+  it('deduplicates POST /api/cards/:id/comments with Idempotency-Key and returns PublicCard without searchTokens', async () => {
+    const cardRes = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Idempotent comment test card',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+      },
+    });
+    expect(cardRes.status).toBe(201);
+    const cardId = cardRes.data.card.id;
+
+    const first = await apiRequest<{ comment: Comment; card: Card }>(
+      `/api/cards/${cardId}/comments`,
+      {
+        method: 'POST',
+        token: alexToken,
+        headers: { 'Idempotency-Key': 'rest-comment-idem-1' },
+        body: { text: 'Initial status update' },
+      },
+    );
+    expect(first.status).toBe(201);
+    expect(first.headers.get('x-idempotent-replay')).toBeNull();
+    expect('searchTokens' in first.data.card).toBe(false);
+    expect(first.data.card.commentCount).toBe(1);
+
+    const retry = await apiRequest<{ comment: Comment; card: Card }>(
+      `/api/cards/${cardId}/comments`,
+      {
+        method: 'POST',
+        token: alexToken,
+        headers: { 'Idempotency-Key': 'rest-comment-idem-1' },
+        body: { text: 'Initial status update' },
+      },
+    );
+    expect(retry.status).toBe(201);
+    expect(retry.headers.get('x-idempotent-replay')).toBe('true');
+    expect(retry.data.comment.id).toBe(first.data.comment.id);
+    expect(retry.data.card.commentCount).toBe(1);
+    expect('searchTokens' in retry.data.card).toBe(false);
+
+    const listed = await apiRequest<{ comments: Comment[] }>(`/api/cards/${cardId}/comments`, {
+      token: alexToken,
+    });
+    expect(listed.status).toBe(200);
+    expect(listed.data.comments).toHaveLength(1);
+    expect(listed.data.comments[0]?.id).toBe(first.data.comment.id);
+  });
 });

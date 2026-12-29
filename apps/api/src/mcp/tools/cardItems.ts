@@ -22,26 +22,33 @@ import {
 import { createCardCommentHandler } from '../../handlers/comments.js';
 import { addCardShipmentHandler, removeCardShipmentHandler } from '../../handlers/shipments.js';
 import { AppError } from '../../lib/errors.js';
-import type { McpToolContext } from './shared.js';
+import { idempotencyKeyInputSchema, type McpToolContext } from './shared.js';
 
 export function registerCardItemTools(ctx: McpToolContext): void {
-  const { registerTool, invokeTool, agentAuth } = ctx;
+  const { registerTool, invokeTool, agentAuth, options } = ctx;
 
   // 15. add_comment
   registerTool(
     'add_comment',
     {
       description:
-        "Post a comment on a card. @ handles resolve to household users and to the caller's own agent connections.",
+        "Post a comment on a card. @ handles resolve to household users and to the caller's own agent connections. Pass optional `idempotencyKey` for safe retries (`replayed: true` on replay).",
       inputSchema: {
         cardId: EntityIdSchema,
         text: z.string().trim().min(1).max(10000),
+        idempotencyKey: idempotencyKeyInputSchema().optional(),
         note: NoteSchema.optional(),
         agentName: z.string().trim().min(1).max(120).optional(),
       },
     },
-    async ({ cardId, agentName, ...body }) =>
-      invokeTool(() => createCardCommentHandler(agentAuth(agentName), cardId, body)),
+    async ({ cardId, idempotencyKey, agentName, ...body }) =>
+      invokeTool(async () => {
+        const res = await createCardCommentHandler(agentAuth(agentName), cardId, body, {
+          idempotencyKey,
+          householdTimezone: options.householdTimezone,
+        });
+        return { ...res.body, replayed: res.replayed };
+      }),
   );
 
   // 16. manage_checklist
@@ -49,7 +56,7 @@ export function registerCardItemTools(ctx: McpToolContext): void {
     'manage_checklist',
     {
       description:
-        'Create, update, or delete checklists and checklist items. An item is unanswered (both false), yes (`checked: true`, which clears no), or no (`declined: true`, which clears yes). `checked: false` clears yes and leaves no. `declined: false` clears no and leaves yes. Both true is rejected. Optional `due` is YYYY-MM-DD or null.',
+        'Create, update, or delete checklists and checklist items. An item is unanswered (both false), yes (`checked: true`, which clears no), or no (`declined: true`, which clears yes). `checked: false` clears yes and leaves no. `declined: false` clears no and leaves yes. Both true is rejected. Optional `due` is YYYY-MM-DD or null. Pass optional `idempotencyKey` for safe retries (`replayed: true` on replay).',
       inputSchema: {
         action: z.enum([
           'create_checklist',
@@ -91,27 +98,40 @@ export function registerCardItemTools(ctx: McpToolContext): void {
           .describe('No when true (clears yes). False clears no and leaves yes.'),
         due: IsoDateOnlySchema.nullable().optional(),
         ifUpdatedAt: IsoDateTimeSchema.optional(),
+        idempotencyKey: idempotencyKeyInputSchema().optional(),
         note: NoteSchema.optional(),
         agentName: z.string().trim().min(1).max(120).optional(),
       },
     },
-    async ({ action, cardId, checklistId, itemId, agentName, ...rest }) =>
-      invokeTool(() => {
+    async ({ action, cardId, checklistId, itemId, idempotencyKey, agentName, ...rest }) =>
+      invokeTool(async () => {
         const auth = agentAuth(agentName);
+        const deps = {
+          idempotencyKey,
+          householdTimezone: options.householdTimezone,
+        };
+        let res;
         switch (action) {
           case 'create_checklist':
-            return createChecklistHandler(auth, cardId, rest);
+            res = await createChecklistHandler(auth, cardId, rest, deps);
+            break;
           case 'update_checklist':
-            return updateChecklistHandler(auth, cardId, checklistId, rest);
+            res = await updateChecklistHandler(auth, cardId, checklistId, rest, deps);
+            break;
           case 'delete_checklist':
-            return deleteChecklistHandler(auth, cardId, checklistId, rest);
+            res = await deleteChecklistHandler(auth, cardId, checklistId, rest, deps);
+            break;
           case 'add_item':
-            return addChecklistItemHandler(auth, cardId, checklistId, rest);
+            res = await addChecklistItemHandler(auth, cardId, checklistId, rest, deps);
+            break;
           case 'update_item':
-            return updateChecklistItemHandler(auth, cardId, checklistId, itemId, rest);
+            res = await updateChecklistItemHandler(auth, cardId, checklistId, itemId, rest, deps);
+            break;
           case 'delete_item':
-            return deleteChecklistItemHandler(auth, cardId, checklistId, itemId, rest);
+            res = await deleteChecklistItemHandler(auth, cardId, checklistId, itemId, rest, deps);
+            break;
         }
+        return { ...res.body, replayed: res.replayed };
       }),
   );
 
@@ -120,7 +140,7 @@ export function registerCardItemTools(ctx: McpToolContext): void {
     'toggle_checklist_item',
     {
       description:
-        'Set a checklist item to yes (`checked`), no (`declined`), or unanswered, or update `text` or `due` (YYYY-MM-DD or null). Yes clears no. No clears yes. `checked: false` alone clears yes and leaves no. `declined: false` alone clears no and leaves yes. Both true is rejected.',
+        'Set a checklist item to yes (`checked`), no (`declined`), or unanswered, or update `text` or `due` (YYYY-MM-DD or null). Yes clears no. No clears yes. `checked: false` alone clears yes and leaves no. `declined: false` alone clears no and leaves yes. Both true is rejected. Pass optional `idempotencyKey` for safe retries (`replayed: true` on replay).',
       inputSchema: {
         cardId: EntityIdSchema,
         checklistId: EntityIdSchema,
@@ -136,21 +156,34 @@ export function registerCardItemTools(ctx: McpToolContext): void {
         text: z.string().trim().min(1).max(500).optional(),
         due: IsoDateOnlySchema.nullable().optional(),
         ifUpdatedAt: IsoDateTimeSchema.optional(),
+        idempotencyKey: idempotencyKeyInputSchema().optional(),
         note: NoteSchema.optional(),
         agentName: z.string().trim().min(1).max(120).optional(),
       },
     },
-    async ({ cardId, checklistId, itemId, agentName, ...body }) =>
-      invokeTool(() =>
-        updateChecklistItemHandler(agentAuth(agentName), cardId, checklistId, itemId, body),
-      ),
+    async ({ cardId, checklistId, itemId, idempotencyKey, agentName, ...body }) =>
+      invokeTool(async () => {
+        const res = await updateChecklistItemHandler(
+          agentAuth(agentName),
+          cardId,
+          checklistId,
+          itemId,
+          body,
+          {
+            idempotencyKey,
+            householdTimezone: options.householdTimezone,
+          },
+        );
+        return { ...res.body, replayed: res.replayed };
+      }),
   );
 
   // 18. manage_link
   registerTool(
     'manage_link',
     {
-      description: 'Add or remove an HTTP/HTTPS link attachment on a card.',
+      description:
+        'Add or remove an HTTP/HTTPS link attachment on a card. Pass optional `idempotencyKey` for safe retries (`replayed: true` on replay).',
       inputSchema: {
         action: z.enum(['add', 'delete']),
         cardId: EntityIdSchema,
@@ -158,17 +191,23 @@ export function registerCardItemTools(ctx: McpToolContext): void {
         url: z.string().url().optional(),
         label: z.string().trim().min(1).max(200).optional(),
         ifUpdatedAt: IsoDateTimeSchema.optional(),
+        idempotencyKey: idempotencyKeyInputSchema().optional(),
         note: NoteSchema.optional(),
         agentName: z.string().trim().min(1).max(120).optional(),
       },
     },
-    async ({ action, cardId, linkId, agentName, ...rest }) =>
-      invokeTool(() => {
+    async ({ action, cardId, linkId, idempotencyKey, agentName, ...rest }) =>
+      invokeTool(async () => {
         const auth = agentAuth(agentName);
-        if (action === 'add') {
-          return addCardLinkHandler(auth, cardId, rest);
-        }
-        return deleteCardLinkHandler(auth, cardId, linkId, rest);
+        const deps = {
+          idempotencyKey,
+          householdTimezone: options.householdTimezone,
+        };
+        const res =
+          action === 'add'
+            ? await addCardLinkHandler(auth, cardId, rest, deps)
+            : await deleteCardLinkHandler(auth, cardId, linkId, rest, deps);
+        return { ...res.body, replayed: res.replayed };
       }),
   );
 
