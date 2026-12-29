@@ -2,6 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import {
   ActivitySchema,
   computeCardAttention,
+  describeRecurrence,
   extractDueCalendarDate,
   type Activity,
   type Card,
@@ -45,6 +46,8 @@ export function toPublicCard(
     priorityBaseScore: effective.priorityBaseScore,
     priorityEscalation: effective.priorityEscalation,
     priorityEscalationReason: effective.priorityEscalationReason,
+    priorityBreakdown: effective.priorityBreakdown,
+    cadence: card.recurrence !== null ? describeRecurrence(card.recurrence) : null,
     attention: computeCardAttention(card, resolved),
   };
 }
@@ -103,6 +106,7 @@ export function toCompactCard(card: Card | PublicCard, clock?: CardReadClock): C
     tags: card.tags,
     assignedUserIds: card.assignedUserIds,
     trelloShortLink: card.trelloShortLink,
+    ...(card.recurrence !== null ? { cadence: describeRecurrence(card.recurrence) } : {}),
     updatedAt: card.updatedAt,
   };
 }

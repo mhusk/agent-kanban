@@ -4,6 +4,7 @@ import type { Card, RecurrenceUnit, User } from '@agent-kanban/shared';
 import { updateCard } from '../../lib/api.js';
 import { useAppAuth } from '../../lib/auth.js';
 import {
+  MONTHLY_WEEKDAY_ORDINALS,
   WEEKDAY_OPTIONS,
   createDefaultRecurrenceFormState,
   describeRecurrence,
@@ -12,6 +13,7 @@ import {
   parseLeadDaysInput,
   recurrenceToFormState,
   recurrencesEqual,
+  type MonthlyWeekdayOrdinal,
   type RecurrenceFormState,
   type RecurrenceMode,
 } from '../../lib/recurrenceUi.js';
@@ -406,6 +408,7 @@ export function CardDetailsForm({
           <option value="daily">Every day</option>
           <option value="weekly">Every week</option>
           <option value="monthly">Every month</option>
+          <option value="monthly_nth_weekday">Monthly on weekday</option>
           <option value="interval_after_completion">
             After completion (every N days/weeks/months)
           </option>
@@ -508,6 +511,72 @@ export function CardDetailsForm({
                 }
                 className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
               />
+            </div>
+            <div>
+              <label htmlFor="detail-recurrence-time" className="block text-xs text-slate-600">
+                At time
+              </label>
+              <input
+                id="detail-recurrence-time"
+                type="time"
+                value={recurrenceForm.time}
+                onChange={(event) =>
+                  setRecurrenceForm((prev) => ({ ...prev, time: event.target.value || '09:00' }))
+                }
+                className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {recurrenceForm.mode === 'monthly_nth_weekday' ? (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div>
+              <label htmlFor="detail-recurrence-ordinal" className="block text-xs text-slate-600">
+                Week of month
+              </label>
+              <Select
+                id="detail-recurrence-ordinal"
+                value={recurrenceForm.monthlyOrdinal}
+                onChange={(event) =>
+                  setRecurrenceForm((prev) => ({
+                    ...prev,
+                    monthlyOrdinal: Number(event.target.value) as MonthlyWeekdayOrdinal,
+                  }))
+                }
+                wrapperClassName="mt-1 w-full"
+              >
+                {MONTHLY_WEEKDAY_ORDINALS.map((ordinal) => (
+                  <option key={ordinal.value} value={ordinal.value}>
+                    {ordinal.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label
+                htmlFor="detail-recurrence-monthly-weekday"
+                className="block text-xs text-slate-600"
+              >
+                Day of week
+              </label>
+              <Select
+                id="detail-recurrence-monthly-weekday"
+                value={recurrenceForm.monthlyWeekday}
+                onChange={(event) =>
+                  setRecurrenceForm((prev) => ({
+                    ...prev,
+                    monthlyWeekday: Number(event.target.value),
+                  }))
+                }
+                wrapperClassName="mt-1 w-full"
+              >
+                {WEEKDAY_OPTIONS.map((day) => (
+                  <option key={day.value} value={day.value}>
+                    {day.fullLabel}
+                  </option>
+                ))}
+              </Select>
             </div>
             <div>
               <label htmlFor="detail-recurrence-time" className="block text-xs text-slate-600">

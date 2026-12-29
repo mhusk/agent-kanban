@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import type { CardStatus } from '../schemas/card.js';
+import type { CardStatus, PriorityBreakdown } from '../schemas/card.js';
 import { isValidIanaTimezone, isValidIsoDateOnly } from '../schemas/common.js';
 import { extractDueCalendarDate, formatCalendarDateInZone, parseIsoInstantMs } from './dates.js';
 
@@ -86,6 +86,8 @@ export interface EffectivePriority {
    * knot bonus. A raw bonus that would pass the cap appends ` · capped at 100`.
    */
   priorityEscalationReason: string | null;
+  /** Structured explanation of how the effective priority score was composed. */
+  priorityBreakdown: PriorityBreakdown;
 }
 
 const CAPPED_SUFFIX = ' · capped at 100';
@@ -143,6 +145,17 @@ function floorResult(floor: number | null, mode: PriorityEscalationMode): Effect
     priorityBaseScore: floor,
     priorityEscalation: mode,
     priorityEscalationReason: null,
+    priorityBreakdown: {
+      base: floor,
+      effective: floor,
+      dueDateBonus: 0,
+      rawDueDateBonus: 0,
+      overdueBonus: 0,
+      daysUntilDue: null,
+      curve: null,
+      capped: false,
+      escalation: mode,
+    },
   };
 }
 
@@ -310,6 +323,7 @@ export function computeEffectivePriority(input: ComputeEffectivePriorityInput): 
   const priorityScore = Math.min(PRIORITY_SCORE_CAP, Math.max(floor, sum));
   const appliedBonus = priorityScore - floor;
   const capped = sum > PRIORITY_SCORE_CAP;
+  const overdueBonus = daysUntil < 0 ? Math.round(-daysUntil * OVERDUE_PRIORITY_BONUS_PER_DAY) : 0;
 
   return {
     priorityScore,
@@ -317,6 +331,17 @@ export function computeEffectivePriority(input: ComputeEffectivePriorityInput): 
     priorityEscalation: mode,
     priorityEscalationReason:
       appliedBonus > 0 ? formatReason(input.dueFirm, daysUntil, appliedBonus, capped) : null,
+    priorityBreakdown: {
+      base: floor,
+      effective: priorityScore,
+      dueDateBonus: appliedBonus,
+      rawDueDateBonus: rawBonus,
+      overdueBonus,
+      daysUntilDue: daysUntil,
+      curve: input.dueFirm ? 'firm' : 'soft',
+      capped,
+      escalation: mode,
+    },
   };
 }
 

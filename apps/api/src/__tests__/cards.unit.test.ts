@@ -540,5 +540,58 @@ describe('Card handler & service unit tests', () => {
     expect(lockedPub.priorityBaseScore).toBe(30);
     expect(lockedPub.priorityEscalation).toBe('locked');
     expect(lockedPub.priorityEscalationReason).toBeNull();
+    expect(lockedPub.priorityBreakdown).toEqual({
+      base: 30,
+      effective: 30,
+      dueDateBonus: 0,
+      rawDueDateBonus: 0,
+      overdueBonus: 0,
+      daysUntilDue: null,
+      curve: null,
+      capped: false,
+      escalation: 'locked',
+    });
+    expect(projected.priorityBreakdown).toEqual({
+      base: 30,
+      effective: 100,
+      dueDateBonus: 70,
+      rawDueDateBonus: 70,
+      overdueBonus: 0,
+      daysUntilDue: 1,
+      curve: 'firm',
+      capped: false,
+      escalation: 'auto',
+    });
+    expect(toPublicCard(threeDays, new Set(), clock).priorityBreakdown).toEqual({
+      base: 30,
+      effective: 80,
+      dueDateBonus: 50,
+      rawDueDateBonus: 50,
+      overdueBonus: 15,
+      daysUntilDue: -3,
+      curve: 'soft',
+      capped: false,
+      escalation: 'auto',
+    });
+    expect(projected.cadence).toBeNull();
+    expect('cadence' in toCompactCard(firm, clock)).toBe(false);
+
+    const recurringCard = makeCard({
+      id: 'card-rec-cadence',
+      recurrence: {
+        type: 'monthly_nth_weekday',
+        nth: -1,
+        weekday: 6,
+        hour: 9,
+        minute: 0,
+        timezone: 'America/New_York',
+      },
+    });
+    expect(toPublicCard(recurringCard, new Set(), clock).cadence).toBe(
+      'Last Saturday of each month at 9:00 AM',
+    );
+    expect(toCompactCard(recurringCard, clock).cadence).toBe(
+      'Last Saturday of each month at 9:00 AM',
+    );
   });
 });

@@ -24,6 +24,68 @@ function toLuxonInZone(input: Date | string, zone: string): DateTime {
   return dt;
 }
 
+function resolveFixedScheduleAnchor(
+  completedInTz: DateTime,
+  currentDue: string | null,
+  tz: string,
+  dueHasTime?: boolean,
+): DateTime {
+  let anchor = completedInTz;
+  if (currentDue !== null) {
+    let dueInZone: DateTime;
+    if (
+      dueHasTime === false &&
+      (isIsoDateOnly(currentDue) || isLegacyMidnightUtcDateOnly(currentDue))
+    ) {
+      dueInZone = DateTime.fromISO(`${currentDue.slice(0, 10)}T23:59:59.999`, { zone: tz });
+    } else {
+      dueInZone = DateTime.fromISO(currentDue, { zone: tz });
+    }
+    if (dueInZone.isValid && dueInZone.toMillis() > anchor.toMillis()) {
+      anchor = dueInZone;
+    }
+  }
+  return anchor;
+}
+
+function nthWeekdayDateInMonth(
+  year: number,
+  month: number,
+  nth: 1 | 2 | 3 | 4 | -1,
+  weekday: number,
+  hour: number,
+  minute: number,
+  tz: string,
+): DateTime {
+  const luxonWeekday = weekday === 0 ? 7 : weekday;
+  const first = DateTime.fromObject({ year, month, day: 1 }, { zone: tz });
+  if (!first.isValid) {
+    throw new Error(`Invalid month ${year}-${month} in timezone ${tz}`);
+  }
+  let day: number;
+  if (nth === -1) {
+    const daysInMonth = first.daysInMonth;
+    if (daysInMonth === undefined) {
+      throw new Error(`Unable to determine days in month ${year}-${month}`);
+    }
+    const last = DateTime.fromObject({ year, month, day: daysInMonth }, { zone: tz });
+    const backOffset = (last.weekday - luxonWeekday + 7) % 7;
+    day = daysInMonth - backOffset;
+  } else {
+    const offset = (luxonWeekday - first.weekday + 7) % 7;
+    day = 1 + offset + (nth - 1) * 7;
+  }
+
+  const candidate = DateTime.fromObject(
+    { year, month, day, hour, minute, second: 0, millisecond: 0 },
+    { zone: tz },
+  );
+  if (!candidate.isValid) {
+    throw new Error(`Invalid monthly_nth_weekday date ${year}-${month}-${day} in timezone ${tz}`);
+  }
+  return candidate;
+}
+
 /**
  * Computes the next UTC ISO due date/time for a recurring card upon completion.
  */
@@ -46,21 +108,7 @@ export function computeNextDueDate(
       throw new Error(`Invalid 5-field cron expression: ${recurrence.expression}`);
     }
 
-    let anchor = completedInTz;
-    if (currentDue !== null) {
-      let dueInZone: DateTime;
-      if (
-        options?.dueHasTime === false &&
-        (isIsoDateOnly(currentDue) || isLegacyMidnightUtcDateOnly(currentDue))
-      ) {
-        dueInZone = DateTime.fromISO(`${currentDue.slice(0, 10)}T23:59:59.999`, { zone: tz });
-      } else {
-        dueInZone = DateTime.fromISO(currentDue, { zone: tz });
-      }
-      if (dueInZone.isValid && dueInZone.toMillis() > anchor.toMillis()) {
-        anchor = dueInZone;
-      }
-    }
+    const anchor = resolveFixedScheduleAnchor(completedInTz, currentDue, tz, options?.dueHasTime);
 
     const expr = CronExpressionParser.parse(recurrence.expression, {
       currentDate: anchor.toJSDate(),
@@ -73,6 +121,30 @@ export function computeNextDueDate(
     }
 
     return nextDate.toISOString();
+  }
+
+  if (recurrence.type === 'monthly_nth_weekday') {
+    const anchor = resolveFixedScheduleAnchor(completedInTz, currentDue, tz, options?.dueHasTime);
+    let monthCursor = DateTime.fromObject(
+      { year: anchor.year, month: anchor.month, day: 1 },
+      { zone: tz },
+    );
+    for (let step = 0; step < 24; step += 1) {
+      const candidate = nthWeekdayDateInMonth(
+        monthCursor.year,
+        monthCursor.month,
+        recurrence.nth,
+        recurrence.weekday,
+        recurrence.hour,
+        recurrence.minute,
+        tz,
+      );
+      if (candidate.toMillis() > anchor.toMillis()) {
+        return candidate.toJSDate().toISOString();
+      }
+      monthCursor = monthCursor.plus({ months: 1 });
+    }
+    throw new Error('Failed to compute next monthly_nth_weekday occurrence');
   }
 
   if (!Number.isInteger(recurrence.every) || recurrence.every < 1) {
@@ -324,7 +396,8 @@ export function projectNextOccurrences(
   }
 
   switch (recurrence.type) {
-    case 'cron': {
+    case 'cron':
+    case 'monthly_nth_weekday': {
       const occurrences: string[] = [];
       let cursorFrom: Date | string = fromDate;
       let cursorDue = currentDue;

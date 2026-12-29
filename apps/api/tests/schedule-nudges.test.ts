@@ -1,7 +1,13 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { type Activity, type AgentConnection, type Card, type Event } from '@agent-kanban/shared';
+import {
+  type Activity,
+  type AgentConnection,
+  type Card,
+  type Event,
+  type PublicCard,
+} from '@agent-kanban/shared';
 import { computeRecurrenceDeferUntil } from '@agent-kanban/shared/server';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 
@@ -19,9 +25,10 @@ interface ApiErrorBody {
 }
 
 interface ScheduleEntry {
-  card: Card;
+  card: PublicCard;
   nextOccurrences: string[];
   cadence: string;
+  cadenceLabel: string;
   effectiveLeadDays: number;
 }
 
@@ -30,9 +37,17 @@ interface SchedulePayload {
   timezone: string;
   horizonDays: number;
   recurring: ScheduleEntry[];
-  deferredCards: Card[];
-  followUpCards?: Card[];
-  checkBackCards?: Card[];
+  deferredCards: PublicCard[];
+  followUpCards?: PublicCard[];
+  checkBackCards?: PublicCard[];
+  totalCount: number;
+  counts: {
+    recurring: number;
+    deferredCards: number;
+    followUpCards: number;
+    checkBackCards: number;
+  };
+  maxLimit: number;
 }
 
 interface SnapshotPayload {
@@ -678,5 +693,67 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
     expect(schedule.data.checkBackCards?.some((card) => card.id === checkBack.data.card.id)).toBe(
       true,
     );
+  });
+
+  it('creates a monthly_nth_weekday preset card via REST and projects last-Saturday occurrences with schedule counts', async () => {
+    const created = await apiRequest<{ card: PublicCard }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Monthly dishwasher maintenance',
+        priorityScore: 35,
+        dueFirm: false,
+        due: '2027-01-30',
+        recurrence: {
+          preset: 'last_saturday_monthly',
+          time: '09:00',
+          timezone: 'UTC',
+        },
+        assignedUserIds: ['user-alex'],
+        awareUserIds: [],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.data.card.recurrence).toEqual({
+      type: 'monthly_nth_weekday',
+      nth: -1,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+      timezone: 'UTC',
+    });
+    expect(created.data.card.cadence).toBe('Last Saturday of each month at 9:00 AM');
+    expect(created.data.card.priorityBreakdown).toMatchObject({
+      base: 35,
+      curve: 'soft',
+      escalation: 'auto',
+    });
+
+    const schedule = await apiRequest<SchedulePayload>('/api/cards/recurring?horizonDays=90', {
+      token: alexToken,
+    });
+    expect(schedule.status).toBe(200);
+    expect(schedule.data.maxLimit).toBe(50);
+    expect(schedule.data.totalCount).toBe(
+      schedule.data.counts.recurring +
+        schedule.data.counts.deferredCards +
+        schedule.data.counts.followUpCards +
+        schedule.data.counts.checkBackCards,
+    );
+    expect(schedule.data.counts.recurring).toBe(schedule.data.recurring.length);
+
+    const entry = schedule.data.recurring.find((row) => row.card.id === created.data.card.id);
+    expect(entry).toBeDefined();
+    expect(entry?.cadence).toBe('Last Saturday of each month at 9:00 AM');
+    expect(entry?.cadenceLabel).toBe('Last Saturday of each month at 9:00 AM');
+    expect(entry?.nextOccurrences.length).toBeGreaterThanOrEqual(2);
+    for (const occurrence of entry?.nextOccurrences ?? []) {
+      const dt = new Date(occurrence);
+      expect(dt.getUTCDay()).toBe(6);
+      expect(dt.getUTCHours()).toBe(9);
+      expect(dt.getUTCMinutes()).toBe(0);
+      const nextWeek = new Date(dt.getTime() + 7 * 86_400_000);
+      expect(nextWeek.getUTCMonth()).not.toBe(dt.getUTCMonth());
+    }
   });
 });

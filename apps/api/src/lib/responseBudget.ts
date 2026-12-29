@@ -185,6 +185,8 @@ export function fitToByteBudget<T>(value: T, maxBytes: number): T & { textTrimme
   return clone;
 }
 
+export type PageCapReason = 'byte_budget' | 'limit' | 'scan_limit' | null;
+
 export function takeByteLimitedPage<T>(
   items: readonly T[],
   options: {
@@ -192,7 +194,7 @@ export function takeByteLimitedPage<T>(
     maxBytes: number;
     byteLength: (prefix: readonly T[]) => number;
   },
-): { items: T[]; hasMore: boolean } {
+): { items: T[]; hasMore: boolean; cappedBy: Exclude<PageCapReason, 'scan_limit'> } {
   const chosen: T[] = [];
   for (let index = 0; index < items.length && chosen.length < options.limit; index += 1) {
     const candidate = [...chosen, items[index]!];
@@ -205,9 +207,10 @@ export function takeByteLimitedPage<T>(
           { sizeBytes: options.byteLength(candidate), maxBytes: options.maxBytes },
         );
       }
-      return { items: chosen, hasMore: true };
+      return { items: chosen, hasMore: true, cappedBy: 'byte_budget' };
     }
     chosen.push(items[index]!);
   }
-  return { items: chosen, hasMore: chosen.length < items.length };
+  const hasMore = chosen.length < items.length;
+  return { items: chosen, hasMore, cappedBy: hasMore ? 'limit' : null };
 }

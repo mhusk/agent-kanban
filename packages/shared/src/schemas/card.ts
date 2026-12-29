@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import { rejectConflictingChecklistMarks } from '../utils/checklistItem.js';
+import {
+  parseClockTimeString,
+  parseMonthlyOrdinalInput,
+  parseNthWeekdayPresetName,
+  parsePresetString,
+  parseWeekdayInput,
+} from '../utils/recurrenceFormat.js';
 import { deriveNextActionFromLegacy, parseLegacyWaitingOnString } from '../utils/schedule.js';
 import {
   CardDueSchema,
@@ -11,6 +18,7 @@ import {
   cardDueSchema,
   dueInDaysInputSchema,
   dueInputSchema,
+  isValidIanaTimezone,
   isoDateTimeSchema,
   nextActionAtInputSchema,
   nextActionInDaysInputSchema,
@@ -104,11 +112,348 @@ export const IntervalRecurrenceSchema = z.object({
 });
 export type IntervalRecurrence = z.infer<typeof IntervalRecurrenceSchema>;
 
+export const MonthlyWeekdayOrdinalSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(-1),
+]);
+
+export const MonthlyNthWeekdayRecurrenceSchema = z.object({
+  type: z.literal('monthly_nth_weekday'),
+  nth: MonthlyWeekdayOrdinalSchema,
+  weekday: z.number().int().min(0).max(6),
+  hour: z.number().int().min(0).max(23).default(9),
+  minute: z.number().int().min(0).max(59).default(0),
+  timezone: IanaTimezoneSchema.optional(),
+  autoDefer: z.boolean().optional(),
+  leadDays: RecurrenceLeadDaysSchema,
+});
+export type MonthlyNthWeekdayRecurrence = z.infer<typeof MonthlyNthWeekdayRecurrenceSchema>;
+
 export const RecurrenceSchema = z.discriminatedUnion('type', [
   CronRecurrenceSchema,
   IntervalRecurrenceSchema,
+  MonthlyNthWeekdayRecurrenceSchema,
 ]);
 export type Recurrence = z.infer<typeof RecurrenceSchema>;
+
+function pickRecurrenceOptions(value: {
+  timezone?: string;
+  autoDefer?: boolean;
+  leadDays?: number;
+}): { timezone?: string; autoDefer?: boolean; leadDays?: number } {
+  return {
+    ...(value.timezone !== undefined ? { timezone: value.timezone } : {}),
+    ...(value.autoDefer !== undefined ? { autoDefer: value.autoDefer } : {}),
+    ...(value.leadDays !== undefined ? { leadDays: value.leadDays } : {}),
+  };
+}
+
+function resolveRecurrenceTime(
+  value: { time?: string; hour?: number; minute?: number },
+  ctx: z.RefinementCtx,
+): { hour: number; minute: number } | null {
+  if (value.time !== undefined && (value.hour !== undefined || value.minute !== undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Do not pass "time" together with "hour" or "minute"',
+      path: ['time'],
+    });
+    return null;
+  }
+  if (value.time !== undefined) {
+    const parsed = parseClockTimeString(value.time);
+    if (!parsed) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Expected 24-hour clock time HH:MM',
+        path: ['time'],
+      });
+      return null;
+    }
+    return parsed;
+  }
+  return { hour: value.hour ?? 9, minute: value.minute ?? 0 };
+}
+
+/**
+ * Fresh Zod instance per call so MCP JSON Schema does not alias recurrence sub-schemas via `$ref`.
+ * Accepts canonical `cron`, `interval_after_completion`, `monthly_nth_weekday`, or plain-language presets.
+ */
+export function recurrenceInputSchema() {
+  const freshCronExpression = () =>
+    z.string().trim().min(9).max(120).refine(isValidFiveFieldCron, {
+      message: 'Cron expression must contain exactly 5 valid cron fields',
+    });
+  const freshTimezone = () =>
+    z.string().min(1).max(100).refine(isValidIanaTimezone, {
+      message: 'Invalid IANA timezone',
+    });
+  const freshLeadDays = () => z.number().int().min(0).max(365);
+  const freshClockTime = () =>
+    z
+      .string()
+      .trim()
+      .refine((v) => parseClockTimeString(v) !== null, {
+        message: 'Expected 24-hour clock time HH:MM',
+      });
+  const freshHour = () => z.number().int().min(0).max(23);
+  const freshMinute = () => z.number().int().min(0).max(59);
+  const freshWeekdayInput = () =>
+    z.union([
+      z.number().int().min(0).max(6),
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(16)
+        .refine((v) => parseWeekdayInput(v) !== null, {
+          message: 'Expected weekday name (sunday..saturday or sun..sat)',
+        }),
+    ]);
+  const freshOrdinalInput = () =>
+    z.union([
+      z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(-1)]),
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(16)
+        .refine((v) => parseMonthlyOrdinalInput(v) !== null, {
+          message: 'Expected ordinal (first, second, third, fourth, last, or 1st..4th)',
+        }),
+    ]);
+
+  const cronBranch = z
+    .object({
+      type: z.literal('cron'),
+      expression: freshCronExpression(),
+      timezone: freshTimezone().optional(),
+      autoDefer: z.boolean().optional(),
+      leadDays: freshLeadDays().optional(),
+    })
+    .strict();
+
+  const intervalBranch = z
+    .object({
+      type: z.literal('interval_after_completion'),
+      every: z.number().int().min(1).max(3650),
+      unit: z.enum(['days', 'weeks', 'months']),
+      timezone: freshTimezone().optional(),
+      autoDefer: z.boolean().optional(),
+      leadDays: freshLeadDays().optional(),
+    })
+    .strict();
+
+  const monthlyNthBranch = z
+    .object({
+      type: z.literal('monthly_nth_weekday'),
+      nth: freshOrdinalInput(),
+      weekday: freshWeekdayInput(),
+      time: freshClockTime().optional(),
+      hour: freshHour().optional(),
+      minute: freshMinute().optional(),
+      timezone: freshTimezone().optional(),
+      autoDefer: z.boolean().optional(),
+      leadDays: freshLeadDays().optional(),
+    })
+    .strict()
+    .transform((value, ctx): Recurrence => {
+      const nth = parseMonthlyOrdinalInput(value.nth);
+      const weekday = parseWeekdayInput(value.weekday);
+      const clock = resolveRecurrenceTime(value, ctx);
+      if (nth === null || weekday === null || clock === null) {
+        return z.NEVER;
+      }
+      return {
+        type: 'monthly_nth_weekday',
+        nth,
+        weekday,
+        hour: clock.hour,
+        minute: clock.minute,
+        ...pickRecurrenceOptions(value),
+      };
+    });
+
+  const presetObjectBranch = z
+    .object({
+      preset: z.string().trim().min(1).max(80),
+      dayOfMonth: z.number().int().min(1).max(31).optional(),
+      weekday: freshWeekdayInput().optional(),
+      weekdays: z.array(freshWeekdayInput()).min(1).max(7).optional(),
+      every: z.number().int().min(1).max(3650).optional(),
+      n: z.number().int().min(1).max(3650).optional(),
+      time: freshClockTime().optional(),
+      hour: freshHour().optional(),
+      minute: freshMinute().optional(),
+      timezone: freshTimezone().optional(),
+      autoDefer: z.boolean().optional(),
+      leadDays: freshLeadDays().optional(),
+    })
+    .strict()
+    .transform((value, ctx): Recurrence => {
+      const preset = value.preset.trim().toLowerCase();
+      const opts = pickRecurrenceOptions(value);
+
+      const hasDay = value.dayOfMonth !== undefined;
+      const hasWeekday = value.weekday !== undefined;
+      const hasWeekdays = value.weekdays !== undefined;
+      const hasInterval = value.every !== undefined || value.n !== undefined;
+      const hasTime =
+        value.time !== undefined || value.hour !== undefined || value.minute !== undefined;
+
+      const nthPreset = parseNthWeekdayPresetName(preset);
+      if (nthPreset) {
+        if (hasDay || hasWeekday || hasWeekdays || hasInterval) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Preset "${value.preset}" does not accept dayOfMonth, weekday, weekdays, every, or n`,
+          });
+          return z.NEVER;
+        }
+        const clock = resolveRecurrenceTime(value, ctx);
+        if (clock === null) {
+          return z.NEVER;
+        }
+        return {
+          type: 'monthly_nth_weekday',
+          nth: nthPreset.nth,
+          weekday: nthPreset.weekday,
+          hour: clock.hour,
+          minute: clock.minute,
+          ...opts,
+        };
+      }
+
+      if (preset === 'daily') {
+        if (hasDay || hasWeekday || hasWeekdays || hasInterval) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Preset "daily" does not accept dayOfMonth, weekday, weekdays, every, or n',
+          });
+          return z.NEVER;
+        }
+        const clock = resolveRecurrenceTime(value, ctx);
+        if (clock === null) {
+          return z.NEVER;
+        }
+        return { type: 'cron', expression: `${clock.minute} ${clock.hour} * * *`, ...opts };
+      }
+
+      if (preset === 'monthly_on_day') {
+        if (value.dayOfMonth === undefined || hasWeekday || hasWeekdays || hasInterval) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Preset "monthly_on_day" requires dayOfMonth (1..31) only',
+          });
+          return z.NEVER;
+        }
+        const clock = resolveRecurrenceTime(value, ctx);
+        if (clock === null) {
+          return z.NEVER;
+        }
+        return {
+          type: 'cron',
+          expression: `${clock.minute} ${clock.hour} ${value.dayOfMonth} * *`,
+          ...opts,
+        };
+      }
+
+      if (preset === 'weekly_on_day') {
+        if (hasDay || hasInterval || hasWeekday === hasWeekdays) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Preset "weekly_on_day" requires exactly one of weekday or weekdays',
+          });
+          return z.NEVER;
+        }
+        const clock = resolveRecurrenceTime(value, ctx);
+        if (clock === null) {
+          return z.NEVER;
+        }
+        const rawDays = hasWeekday ? [value.weekday!] : value.weekdays!;
+        const parsedDays = rawDays.map((day) => parseWeekdayInput(day));
+        if (parsedDays.some((day) => day === null)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Invalid weekday in "weekly_on_day" preset',
+          });
+          return z.NEVER;
+        }
+        const uniqueDays = Array.from(new Set(parsedDays as number[])).sort((a, b) => a - b);
+        return {
+          type: 'cron',
+          expression: `${clock.minute} ${clock.hour} * * ${uniqueDays.join(',')}`,
+          ...opts,
+        };
+      }
+
+      const intervalMatch = /^every_n_(days|weeks|months)_after_completion$/.exec(preset);
+      if (intervalMatch) {
+        if (hasDay || hasWeekday || hasWeekdays || hasTime) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Preset "${value.preset}" does not accept dayOfMonth, weekday, weekdays, time, hour, or minute`,
+          });
+          return z.NEVER;
+        }
+        if (value.every === undefined && value.n === undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Preset "${value.preset}" requires "every" or "n" (1..3650)`,
+          });
+          return z.NEVER;
+        }
+        if (value.every !== undefined && value.n !== undefined && value.every !== value.n) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: '"every" and "n" must match when both are provided',
+          });
+          return z.NEVER;
+        }
+        return {
+          type: 'interval_after_completion',
+          every: (value.every ?? value.n)!,
+          unit: intervalMatch[1] as RecurrenceUnit,
+          ...opts,
+        };
+      }
+
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'Unknown recurrence preset. Expected "<first|second|third|fourth|last>_<weekday>_monthly", "monthly_on_day", "weekly_on_day", "daily", "every_n_days_after_completion", "every_n_weeks_after_completion", or "every_n_months_after_completion".',
+        path: ['preset'],
+      });
+      return z.NEVER;
+    });
+
+  const presetStringBranch = z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .transform((value, ctx): Recurrence => {
+      const parsed = parsePresetString(value);
+      if (!parsed) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'Unknown recurrence preset string. Examples: "last_saturday_monthly", "second_saturday_monthly", "daily", "every_saturday", "monthly_on_day_15", "every_2_weeks_after_completion".',
+        });
+        return z.NEVER;
+      }
+      return parsed;
+    });
+
+  return z
+    .union([cronBranch, intervalBranch, monthlyNthBranch, presetObjectBranch, presetStringBranch])
+    .describe(
+      'Optional repeat rule. Accepts plain-language presets such as "last_saturday_monthly", "second_saturday_monthly", "daily", "every_saturday", "monthly_on_day_15", "every_2_weeks_after_completion", or objects { preset: "last_saturday_monthly" | "monthly_on_day" | "weekly_on_day" | "daily" | "every_n_days_after_completion" | "every_n_weeks_after_completion" | "every_n_months_after_completion", time?, dayOfMonth?, weekday?, weekdays?, every?, n?, timezone?, autoDefer?, leadDays? }, or canonical { type: "monthly_nth_weekday" | "cron" | "interval_after_completion", ... }. Prefer monthly_nth_weekday / presets over 5-field cron for Nth/last weekday of month (standard cron ORs day-of-month and day-of-week). Completing a recurring card resets it and schedules the next deferred resurface.',
+    );
+}
 
 export const PriorityScoreSchema = z.number().min(0).max(100).nullable();
 export type PriorityScore = z.infer<typeof PriorityScoreSchema>;
@@ -119,6 +464,22 @@ export type PriorityReason = z.infer<typeof PriorityReasonSchema>;
 /** Missing on old documents. Reads as `auto`. */
 export const PriorityEscalationSchema = z.enum(['auto', 'locked']);
 export type PriorityEscalation = z.infer<typeof PriorityEscalationSchema>;
+
+export const PriorityCurveSchema = z.enum(['firm', 'soft']);
+export type PriorityCurve = z.infer<typeof PriorityCurveSchema>;
+
+export const PriorityBreakdownSchema = z.object({
+  base: PriorityScoreSchema,
+  effective: PriorityScoreSchema,
+  dueDateBonus: z.number().min(0),
+  rawDueDateBonus: z.number().min(0),
+  overdueBonus: z.number().min(0),
+  daysUntilDue: z.number().int().nullable(),
+  curve: PriorityCurveSchema.nullable(),
+  capped: z.boolean(),
+  escalation: PriorityEscalationSchema,
+});
+export type PriorityBreakdown = z.infer<typeof PriorityBreakdownSchema>;
 
 export const NextActionReasonSchema = z.enum([
   'waiting_on_person',
@@ -302,6 +663,8 @@ export const PublicCardSchema = CardObjectSchema.omit({ searchTokens: true }).ex
   priorityBaseScore: PriorityScoreSchema,
   /** Null when the time bonus is zero, the card is locked, done, archived, or unscored. */
   priorityEscalationReason: z.string().nullable(),
+  priorityBreakdown: PriorityBreakdownSchema,
+  cadence: z.string().nullable(),
   attention: CardAttentionSchema,
 });
 export type PublicCard = z.infer<typeof PublicCardSchema>;
@@ -325,6 +688,7 @@ export const CompactCardSchema = z.object({
   tags: z.array(TagSchema),
   assignedUserIds: z.array(EntityIdSchema),
   trelloShortLink: z.string().trim().min(1).max(64).nullable(),
+  cadence: z.string().nullable().optional(),
   updatedAt: IsoDateTimeSchema,
 });
 export type CompactCard = z.infer<typeof CompactCardSchema>;
@@ -509,12 +873,7 @@ export const CreateCardInputSchema = z.object({
     .describe('Deprecated alias for nextActionAt with nextActionReason="not_yet_actionable".')
     .nullable()
     .optional(),
-  recurrence: RecurrenceSchema.nullable()
-    .optional()
-    .default(null)
-    .describe(
-      'Optional repeat rule (cron or interval_after_completion). Completing a recurring card resets it and schedules the next deferred resurface.',
-    ),
+  recurrence: recurrenceInputSchema().nullable().optional().default(null),
   pinned: z.boolean().optional().default(false),
   sortOrder: z.number().finite().nullable().optional(),
   deferUntil: isoDateTimeSchema()
@@ -572,11 +931,7 @@ export const UpdateCardInputSchema = z
       .describe('Deprecated alias for nextActionAt with nextActionReason="not_yet_actionable".')
       .nullable()
       .optional(),
-    recurrence: RecurrenceSchema.nullable()
-      .optional()
-      .describe(
-        'Optional repeat rule (cron or interval_after_completion). Completing a recurring card resets it and schedules the next deferred resurface.',
-      ),
+    recurrence: recurrenceInputSchema().nullable().optional(),
     pinned: z.boolean().optional(),
     sortOrder: z.number().finite().nullable().optional(),
     deferUntil: isoDateTimeSchema()

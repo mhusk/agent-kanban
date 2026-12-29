@@ -1,13 +1,32 @@
-import type { Recurrence, RecurrenceUnit } from '@agent-kanban/shared';
+import {
+  MONTHLY_WEEKDAY_ORDINALS,
+  WEEKDAY_OPTIONS,
+  describeRecurrence,
+  parseStandardCron,
+  type MonthlyWeekdayOrdinal,
+  type Recurrence,
+  type RecurrenceUnit,
+} from '@agent-kanban/shared';
+
+export { MONTHLY_WEEKDAY_ORDINALS, WEEKDAY_OPTIONS, describeRecurrence, parseStandardCron };
+export type { MonthlyWeekdayOrdinal };
 
 export type RecurrenceMode =
-  'none' | 'daily' | 'weekly' | 'monthly' | 'interval_after_completion' | 'cron';
+  | 'none'
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'monthly_nth_weekday'
+  | 'interval_after_completion'
+  | 'cron';
 
 export interface RecurrenceFormState {
   mode: RecurrenceMode;
   time: string;
   weekdays: number[];
   dayOfMonth: number;
+  monthlyOrdinal: MonthlyWeekdayOrdinal;
+  monthlyWeekday: number;
   intervalEvery: number;
   intervalUnit: RecurrenceUnit;
   cronExpression: string;
@@ -18,26 +37,14 @@ export interface RecurrenceFormState {
   leadDaysInput: string;
 }
 
-export const WEEKDAY_OPTIONS: ReadonlyArray<{
-  value: number;
-  shortLabel: string;
-  fullLabel: string;
-}> = [
-  { value: 0, shortLabel: 'Sun', fullLabel: 'Sunday' },
-  { value: 1, shortLabel: 'Mon', fullLabel: 'Monday' },
-  { value: 2, shortLabel: 'Tue', fullLabel: 'Tuesday' },
-  { value: 3, shortLabel: 'Wed', fullLabel: 'Wednesday' },
-  { value: 4, shortLabel: 'Thu', fullLabel: 'Thursday' },
-  { value: 5, shortLabel: 'Fri', fullLabel: 'Friday' },
-  { value: 6, shortLabel: 'Sat', fullLabel: 'Saturday' },
-];
-
 export function createDefaultRecurrenceFormState(defaultWeekday = 6): RecurrenceFormState {
   return {
     mode: 'none',
     time: '09:00',
     weekdays: [defaultWeekday],
     dayOfMonth: 1,
+    monthlyOrdinal: 1,
+    monthlyWeekday: defaultWeekday,
     intervalEvery: 7,
     intervalUnit: 'days',
     cronExpression: '0 9 * * 6',
@@ -127,6 +134,8 @@ export function estimateSmartLeadDays(recurrence: Recurrence): number {
         }
       }
     }
+    case 'monthly_nth_weekday':
+      return 3;
     default: {
       const unsupported: never = recurrence;
       throw new Error(`Unsupported recurrence type: ${String(unsupported)}`);
@@ -193,86 +202,6 @@ function parseTimeParts(time: string): { hour: number; minute: number } {
   return { hour, minute };
 }
 
-function formatClockTime(hour: number, minute: number): string {
-  const period = hour >= 12 ? 'PM' : 'AM';
-  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
-  return `${hour12}:${pad2(minute)} ${period}`;
-}
-
-function formatOrdinal(day: number): string {
-  const mod100 = day % 100;
-  if (mod100 >= 11 && mod100 <= 13) {
-    return `${day}th`;
-  }
-  switch (day % 10) {
-    case 1:
-      return `${day}st`;
-    case 2:
-      return `${day}nd`;
-    case 3:
-      return `${day}rd`;
-    default:
-      return `${day}th`;
-  }
-}
-
-interface ParsedStandardCron {
-  mode: 'daily' | 'weekly' | 'monthly';
-  hour: number;
-  minute: number;
-  weekdays: number[];
-  dayOfMonth: number;
-}
-
-function parseStandardCron(expression: string): ParsedStandardCron | null {
-  const fields = expression.trim().split(/\s+/);
-  if (fields.length !== 5) {
-    return null;
-  }
-  const [minStr, hourStr, domStr, monthStr, dowStr] = fields as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
-  if (!/^\d{1,2}$/.test(minStr) || !/^\d{1,2}$/.test(hourStr) || monthStr !== '*') {
-    return null;
-  }
-  const minute = Number(minStr);
-  const hour = Number(hourStr);
-  if (minute < 0 || minute > 59 || hour < 0 || hour > 23) {
-    return null;
-  }
-
-  if (domStr === '*' && dowStr === '*') {
-    return { mode: 'daily', hour, minute, weekdays: [6], dayOfMonth: 1 };
-  }
-
-  if (domStr === '*' && /^[0-7](?:,[0-7])*$/.test(dowStr)) {
-    const normalized = Array.from(
-      new Set(
-        dowStr
-          .split(',')
-          .map((d) => Number(d) % 7)
-          .filter((d) => d >= 0 && d <= 6),
-      ),
-    ).sort((a, b) => a - b);
-    if (normalized.length > 0) {
-      return { mode: 'weekly', hour, minute, weekdays: normalized, dayOfMonth: 1 };
-    }
-  }
-
-  if (dowStr === '*' && /^\d{1,2}$/.test(domStr)) {
-    const dayOfMonth = Number(domStr);
-    if (dayOfMonth >= 1 && dayOfMonth <= 31) {
-      return { mode: 'monthly', hour, minute, weekdays: [6], dayOfMonth };
-    }
-  }
-
-  return null;
-}
-
 export function recurrenceToFormState(
   recurrence: Recurrence | null,
   defaultWeekday = 6,
@@ -289,6 +218,20 @@ export function recurrenceToFormState(
         mode: 'interval_after_completion',
         intervalEvery: recurrence.every,
         intervalUnit: recurrence.unit,
+        timezone: recurrence.timezone ?? '',
+      },
+      recurrence,
+    );
+  }
+
+  if (recurrence.type === 'monthly_nth_weekday') {
+    return attachStoredNudges(
+      {
+        ...base,
+        mode: 'monthly_nth_weekday',
+        monthlyOrdinal: recurrence.nth,
+        monthlyWeekday: recurrence.weekday,
+        time: `${pad2(recurrence.hour)}:${pad2(recurrence.minute)}`,
         timezone: recurrence.timezone ?? '',
       },
       recurrence,
@@ -359,6 +302,16 @@ export function formStateToRecurrence(state: RecurrenceFormState): Recurrence | 
         ...nudgeFields,
       };
     }
+    case 'monthly_nth_weekday':
+      return {
+        type: 'monthly_nth_weekday',
+        nth: state.monthlyOrdinal,
+        weekday: ((state.monthlyWeekday % 7) + 7) % 7,
+        hour,
+        minute,
+        ...tzField,
+        ...nudgeFields,
+      };
     case 'interval_after_completion':
       return {
         type: 'interval_after_completion',
@@ -381,42 +334,6 @@ export function formStateToRecurrence(state: RecurrenceFormState): Recurrence | 
   }
 }
 
-export function describeRecurrence(recurrence: Recurrence | null): string {
-  if (recurrence === null) {
-    return 'Does not repeat';
-  }
-
-  if (recurrence.type === 'interval_after_completion') {
-    const unitLabel = recurrence.every === 1 ? recurrence.unit.replace(/s$/, '') : recurrence.unit;
-    return `Every ${recurrence.every} ${unitLabel} after completion`;
-  }
-
-  const parsed = parseStandardCron(recurrence.expression);
-  if (!parsed) {
-    return `Custom schedule (${recurrence.expression})`;
-  }
-
-  const clock = formatClockTime(parsed.hour, parsed.minute);
-  if (parsed.mode === 'daily') {
-    return `Every day at ${clock}`;
-  }
-  if (parsed.mode === 'weekly') {
-    if (parsed.weekdays.length === 7) {
-      return `Every day at ${clock}`;
-    }
-    if (parsed.weekdays.length === 1) {
-      const full = WEEKDAY_OPTIONS[parsed.weekdays[0]!]?.fullLabel ?? 'week';
-      return `Every ${full} at ${clock}`;
-    }
-    const shortList = parsed.weekdays
-      .map((day) => WEEKDAY_OPTIONS[day]?.shortLabel ?? String(day))
-      .join(', ');
-    return `Every ${shortList} at ${clock}`;
-  }
-
-  return `Monthly on the ${formatOrdinal(parsed.dayOfMonth)} at ${clock}`;
-}
-
 export function recurrencesEqual(a: Recurrence | null, b: Recurrence | null): boolean {
   if (a === null || b === null) {
     return a === b;
@@ -429,6 +346,15 @@ export function recurrencesEqual(a: Recurrence | null, b: Recurrence | null): bo
   }
   if (a.type === 'interval_after_completion' && b.type === 'interval_after_completion') {
     return a.every === b.every && a.unit === b.unit && nudgesEqual(a, b);
+  }
+  if (a.type === 'monthly_nth_weekday' && b.type === 'monthly_nth_weekday') {
+    return (
+      a.nth === b.nth &&
+      a.weekday === b.weekday &&
+      a.hour === b.hour &&
+      a.minute === b.minute &&
+      nudgesEqual(a, b)
+    );
   }
   return false;
 }

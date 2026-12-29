@@ -144,6 +144,22 @@ describe('formatActivitySummary', () => {
       'Waiting on: None → "Clinic — Callback"',
       'Recurrence: None → Every 7 days after completion',
     ]);
+
+    const nthSummary = formatActivitySummary(
+      {
+        action: 'card.updated',
+        diff: {
+          recurrence: {
+            from: null,
+            to: { type: 'monthly_nth_weekday', nth: -1, weekday: 6, hour: 9, minute: 0 },
+          },
+        },
+      },
+      USERS_BY_ID,
+    );
+    expect(nthSummary.details).toEqual([
+      'Recurrence: None → Last Saturday of each month at 9:00 AM',
+    ]);
   });
 
   it('formats checklists, links, comments, attachments, and completion resets', () => {

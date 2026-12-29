@@ -9,11 +9,13 @@ import {
 import { cardLinkUrl } from '../lib/cardLink.js';
 import { CardLinkMark } from './CardLinkMark.js';
 import {
+  MONTHLY_WEEKDAY_ORDINALS,
   WEEKDAY_OPTIONS,
   describeRecurrence,
   formStateToRecurrence,
   recurrenceToFormState,
   recurrencesEqual,
+  type MonthlyWeekdayOrdinal,
   type RecurrenceFormState,
   type RecurrenceMode,
 } from '../lib/recurrenceUi.js';
@@ -34,6 +36,7 @@ const REPEAT_MODES: ReadonlyArray<{ id: RecurrenceMode; label: string }> = [
   { id: 'daily', label: 'Every day' },
   { id: 'weekly', label: 'Every week' },
   { id: 'monthly', label: 'Every month' },
+  { id: 'monthly_nth_weekday', label: 'Monthly on weekday' },
 ];
 
 function ChoiceButton({
@@ -441,7 +444,58 @@ export function RepeatForm({
           />
         </label>
       ) : null}
-      {form.mode === 'daily' || form.mode === 'weekly' || form.mode === 'monthly' ? (
+      {form.mode === 'monthly_nth_weekday' ? (
+        <div className="space-y-2">
+          <label
+            htmlFor="panel-repeat-ordinal"
+            className="block text-xs font-semibold text-slate-700"
+          >
+            Week of month
+            <select
+              id="panel-repeat-ordinal"
+              value={form.monthlyOrdinal}
+              disabled={disabled}
+              onChange={(event) => {
+                const monthlyOrdinal = Number(event.target.value) as MonthlyWeekdayOrdinal;
+                save({ ...form, monthlyOrdinal });
+              }}
+              className="mt-1 h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+            >
+              {MONTHLY_WEEKDAY_ORDINALS.map((ordinal) => (
+                <option key={ordinal.value} value={ordinal.value}>
+                  {ordinal.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label
+            htmlFor="panel-repeat-weekday"
+            className="block text-xs font-semibold text-slate-700"
+          >
+            Day of week
+            <select
+              id="panel-repeat-weekday"
+              value={form.monthlyWeekday}
+              disabled={disabled}
+              onChange={(event) => {
+                const monthlyWeekday = Number(event.target.value);
+                save({ ...form, monthlyWeekday });
+              }}
+              className="mt-1 h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+            >
+              {WEEKDAY_OPTIONS.map((day) => (
+                <option key={day.value} value={day.value}>
+                  {day.fullLabel}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : null}
+      {form.mode === 'daily' ||
+      form.mode === 'weekly' ||
+      form.mode === 'monthly' ||
+      form.mode === 'monthly_nth_weekday' ? (
         <label htmlFor="panel-repeat-time" className="block text-xs font-semibold text-slate-700">
           At time
           <input

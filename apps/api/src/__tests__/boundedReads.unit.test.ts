@@ -14,6 +14,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { listEventsHandler } from '../handlers/events.js';
 import {
   listCardActivityHandler,
+  listCardsHandler,
   listRecurringCardsHandler,
   searchCardsHandler,
 } from '../handlers/cards.js';
@@ -983,6 +984,15 @@ describe('bounded Firestore reads', () => {
     };
     const rest = await listRecurringCardsHandler(alex, { horizonDays: 60 }, deps);
     expect(rest.hasMore).toBeUndefined();
+    expect(rest.maxLimit).toBe(50);
+    expect(rest.counts).toEqual({
+      recurring: 13,
+      deferredCards: 1,
+      followUpCards: 1,
+      checkBackCards: 0,
+    });
+    expect(rest.totalCount).toBe(15);
+    expect(rest.recurring[0]?.cadenceLabel).toBe('Every 7 days after completion');
     expect(rest.recurring.some((entry) => entry.card.id === 'card-hidden')).toBe(false);
     expect(Buffer.byteLength(JSON.stringify(rest), 'utf8')).toBeGreaterThan(
       DEFAULT_MCP_MAX_RESPONSE_BYTES,
@@ -991,6 +1001,7 @@ describe('bounded Firestore reads', () => {
     const ids: string[] = [];
     let cursor: string | undefined;
     let sawTrimmed = false;
+    let sawByteBudgetCap = false;
     for (let pageNumber = 0; pageNumber < 40; pageNumber += 1) {
       const page = await listRecurringCardsHandler(
         alex,
@@ -1000,6 +1011,14 @@ describe('bounded Firestore reads', () => {
       const bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
       expect(bytes).toBeLessThanOrEqual(DEFAULT_MCP_MAX_RESPONSE_BYTES);
       expect(okToolResult(page).isError).not.toBe(true);
+      expect(page.maxLimit).toBe(50);
+      expect(page.limit).toBe(50);
+      expect(page.pageByteBudget).toBe(15_000);
+      expect(page.totalCount).toBe(15);
+      expect(page.counts).toEqual(rest.counts);
+      if (page.cappedBy === 'byte_budget') {
+        sawByteBudgetCap = true;
+      }
       const rowCount =
         page.recurring.length +
         page.deferredCards.length +
@@ -1025,6 +1044,7 @@ describe('bounded Firestore reads', () => {
       );
       if (page.hasMore !== true) {
         expect(page.nextCursor).toBeNull();
+        expect(page.cappedBy).toBeNull();
         break;
       }
       cursor = page.nextCursor ?? undefined;
@@ -1041,5 +1061,76 @@ describe('bounded Firestore reads', () => {
     ]);
     expect(new Set(ids).size).toBe(ids.length);
     expect(sawTrimmed).toBe(true);
+    expect(sawByteBudgetCap).toBe(true);
+
+    const limitCapped = await listRecurringCardsHandler(alex, { horizonDays: 60, limit: 2 }, deps);
+    expect(limitCapped.cappedBy).toBe('limit');
+    expect(limitCapped.limit).toBe(2);
+    expect(limitCapped.pageByteBudget).toBeNull();
+  });
+
+  it('reports maxLimit, pageByteBudget, cappedBy, and statusCounts on list_cards', async () => {
+    const now = new Date('2026-06-01T00:00:00.000Z');
+    const cards = [
+      ...Array.from({ length: 30 }, (_, index) =>
+        makeCard({
+          id: `card-lc-${String(index).padStart(2, '0')}`,
+          title: `Open card ${index} ${'t'.repeat(180)}`,
+          status: index < 20 ? 'todo' : index < 25 ? 'doing' : 'blocked',
+          updatedAt: new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString(),
+        }),
+      ),
+      makeCard({
+        id: 'card-lc-done',
+        title: 'Completed card',
+        status: 'done',
+        updatedAt: new Date(Date.UTC(2026, 5, 1, 1, 0)).toISOString(),
+      }),
+    ];
+    const { db } = createFakeDb({ cards: store(cards) });
+    const baseDeps = { db, householdTimezone: 'UTC', now: () => now };
+
+    const byteCapped = await listCardsHandler(
+      alex,
+      { view: 'compact', limit: 100 },
+      { ...baseDeps, defaultLimit: 25, maxPageBytes: 15_000 },
+    );
+    expect(byteCapped.maxLimit).toBe(200);
+    expect(byteCapped.limit).toBe(100);
+    expect(byteCapped.pageByteBudget).toBe(15_000);
+    expect(byteCapped.hasMore).toBe(true);
+    expect(byteCapped.cappedBy).toBe('byte_budget');
+    expect(byteCapped.returned).toBeLessThan(31);
+    expect(byteCapped.statusCounts).toEqual({ todo: 20, doing: 5, blocked: 5, done: 1 });
+    expect(
+      byteCapped.statusCounts.todo +
+        byteCapped.statusCounts.doing +
+        byteCapped.statusCounts.blocked +
+        byteCapped.statusCounts.done,
+    ).toBe(byteCapped.totalCount);
+
+    const limitCapped = await listCardsHandler(
+      alex,
+      { view: 'compact', limit: 3 },
+      { ...baseDeps, defaultLimit: 25, maxPageBytes: 15_000 },
+    );
+    expect(limitCapped.returned).toBe(3);
+    expect(limitCapped.cappedBy).toBe('limit');
+
+    const scanCapped = await listCardsHandler(
+      alex,
+      { view: 'compact' },
+      { ...baseDeps, maxDocsScanned: 5 },
+    );
+    expect(scanCapped.hasMore).toBe(true);
+    expect(scanCapped.cappedBy).toBe('scan_limit');
+    expect(scanCapped.pageByteBudget).toBeNull();
+
+    const unpaged = await listCardsHandler(alex, { view: 'compact' }, baseDeps);
+    expect(unpaged.hasMore).toBe(false);
+    expect(unpaged.cappedBy).toBeNull();
+    expect(unpaged.maxLimit).toBe(200);
+    expect(unpaged.pageByteBudget).toBeNull();
+    expect(unpaged.statusCounts).toEqual({ todo: 20, doing: 5, blocked: 5, done: 1 });
   });
 });

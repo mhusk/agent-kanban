@@ -18,7 +18,7 @@ export function registerCardReadTools(ctx: McpToolContext): void {
   registerTool(
     'list_cards',
     {
-      description: `List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows (\`compact: true\`) and paged responses (\`returned\`, \`limit\`, \`hasMore\`, \`nextCursor\`, \`totalCount\`); pass \`cursor\` for next page or call \`get_card\` for full card detail. Each card includes \`nextActionAt\`, \`nextActionReason\`, structured \`waitingOn\`, and a derived \`attention\` summary (\`{ state, resurfaces, overdue, dueSoon }\`). Skip a card for focus when \`attention.state\` is \`not_yet_actionable\` or \`deferred\`. ${PRIORITY_SCORE_READ_NOTE} To-Do order uses the effective score after pins.`,
+      description: `List visible cards filtered by status, tag, assignee, aware user, or due window. Defaults to compact rows (\`compact: true\`) and paged responses (\`returned\`, \`limit\`, \`maxLimit\`: 200, \`pageByteBudget\`: 15000 bytes on MCP, \`cappedBy\`: \`"byte_budget" | "limit" | "scan_limit" | null\`, \`hasMore\`, \`nextCursor\`, \`totalCount\`, \`statusCounts\`: \`{ todo, doing, blocked, done }\` across matched cards in the scanned window); pages may return fewer rows than \`limit\` to stay within \`pageByteBudget\`. Pass \`cursor\` for next page or call \`get_card\` for full card detail. Recurring cards include human-readable \`cadence\`. Each card includes \`nextActionAt\`, \`nextActionReason\`, structured \`waitingOn\`, and a derived \`attention\` summary (\`{ state, resurfaces, overdue, dueSoon }\`). Skip a card for focus when \`attention.state\` is \`not_yet_actionable\` or \`deferred\`. ${PRIORITY_SCORE_READ_NOTE} To-Do order uses the effective score after pins.`,
       inputSchema: {
         status: z.string().optional(),
         tag: z.string().optional(),
@@ -50,7 +50,7 @@ export function registerCardReadTools(ctx: McpToolContext): void {
   registerTool(
     'list_recurring_cards',
     {
-      description: `List visible non-archived recurring cards with projected occurrences, cadence, and effective lead days, plus currently deferred non-recurring cards, \`followUpCards\` (blocked cards with \`nextActionReason="follow_up"\`), and \`checkBackCards\` (open cards with \`nextActionReason="waiting_on_person"\`). Pages rows across those four lists (\`returned\`, \`hasMore\`, \`nextCursor\`). Pass \`cursor\` for the next page. A row or card with \`textTrimmed: true\` shortened long text; call \`get_card\` for the full card. ${PRIORITY_SCORE_READ_NOTE}`,
+      description: `List visible non-archived recurring cards with projected occurrences, \`cadence\`, human-readable \`cadenceLabel\` (also \`card.cadence\`), and effective lead days, plus currently deferred non-recurring cards, \`followUpCards\` (blocked cards with \`nextActionReason="follow_up"\`), and \`checkBackCards\` (open cards with \`nextActionReason="waiting_on_person"\`). Returns \`counts\` (\`{ recurring, deferredCards, followUpCards, checkBackCards }\`), \`totalCount\`, \`maxLimit\` (50), \`limit\`, \`pageByteBudget\`, and \`cappedBy\` (\`"byte_budget" | "limit" | null\`). Pages rows across those four lists (\`returned\`, \`hasMore\`, \`nextCursor\`). Pass \`cursor\` for the next page. A row or card with \`textTrimmed: true\` shortened long text; call \`get_card\` for the full card. ${PRIORITY_SCORE_READ_NOTE}`,
       inputSchema: {
         horizonDays: z.number().int().min(1).max(366).optional(),
         limit: z.number().int().min(1).max(50).optional(),
@@ -71,7 +71,7 @@ export function registerCardReadTools(ctx: McpToolContext): void {
   registerTool(
     'get_card',
     {
-      description: `Fetch a single visible card with full fields (description, checklists, links, \`nextActionAt\`, \`nextActionReason\`, structured \`waitingOn\`, and derived \`attention\` summary) by \`cardId\` (or alias \`id\`). ${PRIORITY_SCORE_READ_NOTE}`,
+      description: `Fetch a single visible card with full fields (description, checklists, links, human-readable \`cadence\`, \`priorityBreakdown\`, \`nextActionAt\`, \`nextActionReason\`, structured \`waitingOn\`, and derived \`attention\` summary) by \`cardId\` (or alias \`id\`). ${PRIORITY_SCORE_READ_NOTE}`,
       inputSchema: {
         cardId: EntityIdSchema.optional(),
         id: EntityIdSchema.optional(),

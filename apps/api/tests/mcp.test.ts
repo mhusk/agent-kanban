@@ -8,6 +8,8 @@ import {
   type Activity,
   type AgentConnection,
   type Card,
+  type CompactCard,
+  type PublicCard,
 } from '@agent-kanban/shared';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 import { DEFAULT_MCP_MAX_RESPONSE_BYTES } from '../src/mcp/server.js';
@@ -1640,6 +1642,161 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       expect(comp2Body.recurringReset).toBe(true);
       expect(comp2Body.card.due).toBe(comp1Body.card.due);
       expect(comp2Body.card.lastCompletedAt).toBe(comp1Body.card.lastCompletedAt);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('supports plain-language recurrence presets, cadence, priorityBreakdown, and transparent pagination metadata', async () => {
+    const client = await connectMcpClient(alexToken);
+    try {
+      const createdPreset = await client.callTool({
+        name: 'create_card',
+        arguments: {
+          title: 'Monthly appliance filter maintenance',
+          assignedUserIds: ['user-alex'],
+          awareUserIds: ['user-sam'],
+          priorityScore: 40,
+          due: '2026-12-26',
+          dueFirm: true,
+          recurrence: 'second_saturday_monthly',
+        },
+      });
+      expect((createdPreset as { isError?: boolean }).isError).not.toBe(true);
+      const createdBody = parseToolText<{ id: string; card: PublicCard }>(createdPreset);
+      expect(createdBody.card.recurrence).toEqual({
+        type: 'monthly_nth_weekday',
+        nth: 2,
+        weekday: 6,
+        hour: 9,
+        minute: 0,
+      });
+      expect(createdBody.card.cadence).toBe('2nd Saturday of each month at 9:00 AM');
+      expect(createdBody.card.priorityBreakdown).toMatchObject({
+        base: 40,
+        curve: 'firm',
+        escalation: 'auto',
+      });
+      expect(createdBody.card.priorityBreakdown.effective).toBe(
+        createdBody.card.priorityBreakdown.base! + createdBody.card.priorityBreakdown.dueDateBonus,
+      );
+
+      const updatedPreset = await client.callTool({
+        name: 'update_card',
+        arguments: {
+          cardId: createdBody.id,
+          recurrence: { preset: 'last_saturday_monthly', time: '09:00', timezone: 'UTC' },
+        },
+      });
+      expect((updatedPreset as { isError?: boolean }).isError).not.toBe(true);
+
+      const fetched = await client.callTool({
+        name: 'get_card',
+        arguments: { cardId: createdBody.id },
+      });
+      const fetchedCard = parseToolText<{ card: PublicCard }>(fetched).card;
+      expect(fetchedCard.recurrence).toEqual({
+        type: 'monthly_nth_weekday',
+        nth: -1,
+        weekday: 6,
+        hour: 9,
+        minute: 0,
+        timezone: 'UTC',
+      });
+      expect(fetchedCard.cadence).toBe('Last Saturday of each month at 9:00 AM');
+      expect(fetchedCard.priorityBreakdown.effective).toBe(fetchedCard.priorityScore);
+
+      const plainCard = await client.callTool({
+        name: 'create_card',
+        arguments: {
+          title: 'Non-recurring checklist errand',
+          assignedUserIds: ['user-alex'],
+        },
+      });
+      const plainCardId = parseToolText<{ id: string }>(plainCard).id;
+
+      const listed = await client.callTool({
+        name: 'list_cards',
+        arguments: { view: 'compact', limit: 100 },
+      });
+      const listBody = parseToolText<{
+        cards: CompactCard[];
+        maxLimit: number;
+        pageByteBudget: number | null;
+        cappedBy: 'byte_budget' | 'limit' | 'scan_limit' | null;
+        totalCount: number;
+        statusCounts: { todo: number; doing: number; blocked: number; done: number };
+      }>(listed);
+      expect(listBody.maxLimit).toBe(200);
+      expect(listBody.pageByteBudget).toBe(15_000);
+      expect(
+        listBody.statusCounts.todo +
+          listBody.statusCounts.doing +
+          listBody.statusCounts.blocked +
+          listBody.statusCounts.done,
+      ).toBe(listBody.totalCount);
+      const compactRecurring = listBody.cards.find((entry) => entry.id === createdBody.id);
+      const compactPlain = listBody.cards.find((entry) => entry.id === plainCardId);
+      if (compactRecurring) {
+        expect(compactRecurring.cadence).toBe('Last Saturday of each month at 9:00 AM');
+      }
+      if (compactPlain) {
+        expect('cadence' in compactPlain).toBe(false);
+      }
+
+      const recurringRes = await client.callTool({
+        name: 'list_recurring_cards',
+        arguments: { horizonDays: 90, limit: 50 },
+      });
+      const recurringBody = parseToolText<{
+        recurring: Array<{
+          card: PublicCard;
+          cadence: string;
+          cadenceLabel: string;
+          nextOccurrences: string[];
+        }>;
+        counts: {
+          recurring: number;
+          deferredCards: number;
+          followUpCards: number;
+          checkBackCards: number;
+        };
+        totalCount: number;
+        maxLimit: number;
+        limit: number | null;
+        pageByteBudget: number | null;
+        cappedBy: 'byte_budget' | 'limit' | null;
+      }>(recurringRes);
+      expect(recurringBody.maxLimit).toBe(50);
+      expect(recurringBody.limit).toBe(50);
+      expect(recurringBody.pageByteBudget).toBe(15_000);
+      expect(recurringBody.totalCount).toBe(
+        recurringBody.counts.recurring +
+          recurringBody.counts.deferredCards +
+          recurringBody.counts.followUpCards +
+          recurringBody.counts.checkBackCards,
+      );
+      const monthlyEntry = recurringBody.recurring.find(
+        (entry) => entry.card.id === createdBody.id,
+      );
+      if (monthlyEntry) {
+        expect(monthlyEntry.cadence).toBe('Last Saturday of each month at 9:00 AM');
+        expect(monthlyEntry.cadenceLabel).toBe('Last Saturday of each month at 9:00 AM');
+      }
+
+      const completed = await client.callTool({
+        name: 'complete_card',
+        arguments: { cardId: createdBody.id },
+      });
+      const completedBody = parseToolText<{ card: PublicCard; recurringReset: boolean }>(completed);
+      expect(completedBody.recurringReset).toBe(true);
+      expect(completedBody.card.cadence).toBe('Last Saturday of each month at 9:00 AM');
+      const nextDueDate = new Date(completedBody.card.due!);
+      expect(nextDueDate.getUTCDay()).toBe(6);
+      expect(nextDueDate.getUTCHours()).toBe(9);
+      expect(nextDueDate.getUTCMinutes()).toBe(0);
+      const weekLater = new Date(nextDueDate.getTime() + 7 * 86_400_000);
+      expect(weekLater.getUTCMonth()).not.toBe(nextDueDate.getUTCMonth());
     } finally {
       await client.close();
     }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { describeRecurrence, recurrenceInputSchema } from '../index.js';
 import {
+  applyRecurringChecklistReset,
   computeNextDueDate,
   computeRecurrenceDeferUntil,
   projectNextOccurrences,
@@ -397,5 +399,248 @@ describe('projectNextOccurrences', () => {
         'Mars/Olympus',
       ),
     ).toThrow();
+  });
+});
+
+describe('monthly_nth_weekday recurrence engine and presets', () => {
+  const NY = 'America/New_York';
+  const inputSchema = recurrenceInputSchema();
+
+  it('computes last Saturday accurately across 28, 29, 30, and 31-day months', () => {
+    const lastSaturday = {
+      type: 'monthly_nth_weekday' as const,
+      nth: -1 as const,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+      timezone: 'UTC',
+    };
+
+    // 28-day February 2027 -> Feb 27
+    expect(computeNextDueDate(lastSaturday, '2027-02-01T12:00:00.000Z', null)).toBe(
+      '2027-02-27T09:00:00.000Z',
+    );
+    // 29-day leap February 2028 -> Feb 26
+    expect(computeNextDueDate(lastSaturday, '2028-02-01T12:00:00.000Z', null)).toBe(
+      '2028-02-26T09:00:00.000Z',
+    );
+    // 30-day April 2026 -> Apr 25
+    expect(computeNextDueDate(lastSaturday, '2026-04-01T12:00:00.000Z', null)).toBe(
+      '2026-04-25T09:00:00.000Z',
+    );
+    // 31-day December 2026 -> Dec 26, then January 2027 -> Jan 30
+    expect(
+      projectNextOccurrences(lastSaturday, '2026-12-01T12:00:00.000Z', null, 2, 'UTC'),
+    ).toEqual(['2026-12-26T09:00:00.000Z', '2027-01-30T09:00:00.000Z']);
+  });
+
+  it('handles 1st-4th weekdays, early completion, date-only currentDue, and DST shifts', () => {
+    const firstMonday = {
+      type: 'monthly_nth_weekday' as const,
+      nth: 1 as const,
+      weekday: 1,
+      hour: 9,
+      minute: 0,
+      timezone: NY,
+    };
+    const secondSaturday = {
+      type: 'monthly_nth_weekday' as const,
+      nth: 2 as const,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+      timezone: NY,
+    };
+
+    // Spring-forward: 2nd Saturday in March 2026 is Mar 14 (09:00 EDT = 13:00Z)
+    // Fall-back: 1st Monday in Nov 2026 is Nov 2 (09:00 EST = 14:00Z)
+    expect(projectNextOccurrences(secondSaturday, '2026-02-15T15:00:00.000Z', null, 2, NY)).toEqual(
+      ['2026-03-14T13:00:00.000Z', '2026-04-11T13:00:00.000Z'],
+    );
+    expect(projectNextOccurrences(firstMonday, '2026-10-10T15:00:00.000Z', null, 2, NY)).toEqual([
+      '2026-11-02T14:00:00.000Z',
+      '2026-12-07T14:00:00.000Z',
+    ]);
+
+    // Early completion before date-only currentDue skips that month
+    expect(
+      computeNextDueDate(secondSaturday, '2026-03-01T15:00:00.000Z', '2026-03-14', NY, {
+        dueHasTime: false,
+      }),
+    ).toBe('2026-04-11T13:00:00.000Z');
+
+    // 3rd Wednesday & 4th Thursday
+    const thirdWednesday = {
+      type: 'monthly_nth_weekday' as const,
+      nth: 3 as const,
+      weekday: 3,
+      hour: 10,
+      minute: 30,
+      timezone: 'UTC',
+    };
+    const fourthThursday = {
+      type: 'monthly_nth_weekday' as const,
+      nth: 4 as const,
+      weekday: 4,
+      hour: 14,
+      minute: 15,
+      timezone: 'UTC',
+    };
+    expect(computeNextDueDate(thirdWednesday, '2026-11-01T00:00:00.000Z', null)).toBe(
+      '2026-11-18T10:30:00.000Z',
+    );
+    expect(computeNextDueDate(fourthThursday, '2026-11-01T00:00:00.000Z', null)).toBe(
+      '2026-11-26T14:15:00.000Z',
+    );
+  });
+
+  it('shifts dated checklist items on monthly_nth_weekday completion', () => {
+    const rule = {
+      type: 'monthly_nth_weekday' as const,
+      nth: -1 as const,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+      timezone: 'UTC',
+    };
+    const reset = applyRecurringChecklistReset({
+      checklists: [
+        {
+          id: 'chk-1',
+          title: 'Monthly maintenance',
+          items: [
+            {
+              id: 'item-1',
+              text: 'Clean filter',
+              checked: true,
+              declined: false,
+              due: '2026-12-26',
+            },
+            { id: 'item-2', text: 'Check seal', checked: true, declined: false, due: null },
+          ],
+        },
+      ],
+      recurrence: rule,
+      completedAt: '2026-12-26T12:00:00.000Z',
+      currentDue: '2026-12-26T09:00:00.000Z',
+      dueHasTime: true,
+      defaultTimezone: 'UTC',
+    });
+
+    // Dec 26 -> Jan 30 is +35 days
+    expect(reset.due).toBe('2027-01-30');
+    expect(reset.dueHasTime).toBe(false);
+    expect(reset.checklists[0]?.items[0]).toMatchObject({
+      checked: false,
+      declined: false,
+      due: '2027-01-30',
+    });
+    expect(reset.checklists[0]?.items[1]).toMatchObject({
+      checked: false,
+      declined: false,
+      due: null,
+    });
+  });
+
+  it('normalizes string presets, object presets, and structured monthly_nth_weekday inputs idempotently', () => {
+    expect(inputSchema.parse('last_saturday_monthly')).toEqual({
+      type: 'monthly_nth_weekday',
+      nth: -1,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+    });
+    expect(inputSchema.parse('second_saturday_monthly')).toEqual({
+      type: 'monthly_nth_weekday',
+      nth: 2,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+    });
+    expect(inputSchema.parse('daily')).toEqual({ type: 'cron', expression: '0 9 * * *' });
+    expect(inputSchema.parse('every_saturday')).toEqual({ type: 'cron', expression: '0 9 * * 6' });
+    expect(inputSchema.parse('monthly_on_day_15')).toEqual({
+      type: 'cron',
+      expression: '0 9 15 * *',
+    });
+    expect(inputSchema.parse('every_2_weeks_after_completion')).toEqual({
+      type: 'interval_after_completion',
+      every: 2,
+      unit: 'weeks',
+    });
+
+    const nthObj = inputSchema.parse({
+      preset: 'last_saturday_monthly',
+      time: '08:30',
+      timezone: NY,
+      leadDays: 2,
+    });
+    expect(nthObj).toEqual({
+      type: 'monthly_nth_weekday',
+      nth: -1,
+      weekday: 6,
+      hour: 8,
+      minute: 30,
+      timezone: NY,
+      leadDays: 2,
+    });
+    expect(inputSchema.parse(nthObj)).toEqual(nthObj);
+    expect(describeRecurrence(nthObj)).toBe('Last Saturday of each month at 8:30 AM');
+
+    const monthlyDayObj = inputSchema.parse({
+      preset: 'monthly_on_day',
+      dayOfMonth: 21,
+      time: '12:00',
+    });
+    expect(monthlyDayObj).toEqual({ type: 'cron', expression: '0 12 21 * *' });
+    expect(inputSchema.parse(monthlyDayObj)).toEqual(monthlyDayObj);
+
+    const weeklyObj = inputSchema.parse({
+      preset: 'weekly_on_day',
+      weekdays: ['fri', 'mon', 'wed'],
+      time: '17:15',
+    });
+    expect(weeklyObj).toEqual({ type: 'cron', expression: '15 17 * * 1,3,5' });
+    expect(inputSchema.parse(weeklyObj)).toEqual(weeklyObj);
+
+    const weeksObj = inputSchema.parse({
+      preset: 'every_n_weeks_after_completion',
+      n: 3,
+    });
+    expect(weeksObj).toEqual({ type: 'interval_after_completion', every: 3, unit: 'weeks' });
+    expect(inputSchema.parse(weeksObj)).toEqual(weeksObj);
+
+    const daysObj = inputSchema.parse({
+      preset: 'every_n_days_after_completion',
+      every: 10,
+    });
+    expect(daysObj).toEqual({ type: 'interval_after_completion', every: 10, unit: 'days' });
+
+    const structured = inputSchema.parse({
+      type: 'monthly_nth_weekday',
+      nth: 'last',
+      weekday: 'saturday',
+      time: '09:00',
+    });
+    expect(structured).toEqual({
+      type: 'monthly_nth_weekday',
+      nth: -1,
+      weekday: 6,
+      hour: 9,
+      minute: 0,
+    });
+    expect(describeRecurrence(structured)).toBe('Last Saturday of each month at 9:00 AM');
+  });
+
+  it('rejects invalid preset strings, conflicting options, and unknown fields', () => {
+    expect(inputSchema.safeParse('every_fortnight').success).toBe(false);
+    expect(inputSchema.safeParse({ preset: 'unknown_preset' }).success).toBe(false);
+    expect(inputSchema.safeParse({ preset: 'daily', time: '09:00', hour: 9 }).success).toBe(false);
+    expect(inputSchema.safeParse({ preset: 'daily', unknownKey: true }).success).toBe(false);
+    expect(inputSchema.safeParse({ preset: 'monthly_on_day', dayOfMonth: 32 }).success).toBe(false);
+    expect(inputSchema.safeParse({ preset: 'every_n_weeks_after_completion' }).success).toBe(false);
+    expect(
+      inputSchema.safeParse({ preset: 'every_n_weeks_after_completion', every: 2, n: 3 }).success,
+    ).toBe(false);
   });
 });

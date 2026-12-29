@@ -211,7 +211,7 @@ export function applyRecurringChecklistReset(input: {
       unit: input.recurrence.unit,
       timezone,
     });
-  } else if (input.recurrence.type === 'cron') {
+  } else if (input.recurrence.type === 'cron' || input.recurrence.type === 'monthly_nth_weekday') {
     const anchor = input.currentDue ?? earliestChecklistItemDue(input.checklists);
     if (anchor === null) {
       throw new Error('Checklist item due date is missing');

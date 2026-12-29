@@ -306,6 +306,23 @@ function formatRecurrenceValue(value: unknown): string {
       ...(typeof rec.timezone === 'string' ? { timezone: rec.timezone } : {}),
     });
   }
+  if (
+    rec.type === 'monthly_nth_weekday' &&
+    (rec.nth === 1 || rec.nth === 2 || rec.nth === 3 || rec.nth === 4 || rec.nth === -1) &&
+    typeof rec.weekday === 'number' &&
+    Number.isInteger(rec.weekday) &&
+    rec.weekday >= 0 &&
+    rec.weekday <= 6
+  ) {
+    return describeRecurrence({
+      type: 'monthly_nth_weekday',
+      nth: rec.nth,
+      weekday: rec.weekday,
+      hour: typeof rec.hour === 'number' ? rec.hour : 9,
+      minute: typeof rec.minute === 'number' ? rec.minute : 0,
+      ...(typeof rec.timezone === 'string' ? { timezone: rec.timezone } : {}),
+    });
+  }
   return 'Custom';
 }
 
