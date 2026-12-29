@@ -41,17 +41,26 @@ export function normalizeIdempotencyKey(rawHeader: string | undefined): string |
 }
 
 /**
- * Produces a deterministic, Firestore-safe document ID scoped to `(scope, ownerUserId, key)`.
+ * Produces a deterministic, Firestore-safe document ID scoped to
+ * `(scope, ownerUserId, resourceKey?, key)`.
  */
-export function buildIdempotencyDocId(scope: string, ownerUserId: string, key: string): string {
+export function buildIdempotencyDocId(
+  scope: string,
+  ownerUserId: string,
+  key: string,
+  resourceKey?: string,
+): string {
   const safeScope = scope.replace(/[^A-Za-z0-9._-]/g, '_');
-  const digest = crypto.createHash('sha256').update(`${ownerUserId}:${key}`).digest('hex');
+  const hashInput =
+    resourceKey !== undefined ? `${ownerUserId}\0${resourceKey}\0${key}` : `${ownerUserId}:${key}`;
+  const digest = crypto.createHash('sha256').update(hashInput).digest('hex');
   return `${safeScope}_${digest}`;
 }
 
 export interface RunIdempotentTransactionOptions<TBody> {
   scope: string;
   ownerUserId: string;
+  resourceKey?: string;
   idempotencyKey?: string;
   now?: Date;
   execute: (tx: Transaction) => Promise<{ status: number; body: TBody }>;
@@ -72,9 +81,10 @@ export async function runIdempotentTransaction<TBody>(
   db: Firestore,
   options: RunIdempotentTransactionOptions<TBody>,
 ): Promise<IdempotentTransactionResult<TBody>> {
-  const { scope, ownerUserId, idempotencyKey, execute } = options;
+  const { scope, ownerUserId, resourceKey, execute } = options;
+  const normalizedKey = normalizeIdempotencyKey(options.idempotencyKey);
 
-  if (idempotencyKey === undefined) {
+  if (normalizedKey === undefined) {
     const result = await db.runTransaction(execute);
     return {
       ...result,
@@ -83,7 +93,7 @@ export async function runIdempotentTransaction<TBody>(
   }
 
   const now = options.now ?? new Date();
-  const docId = buildIdempotencyDocId(scope, ownerUserId, idempotencyKey);
+  const docId = buildIdempotencyDocId(scope, ownerUserId, normalizedKey, resourceKey);
   const keyRef = db.collection('idempotencyKeys').doc(docId);
 
   return db.runTransaction(async (tx) => {
@@ -115,7 +125,7 @@ export async function runIdempotentTransaction<TBody>(
     const record: StoredIdempotencyRecord<TBody> = {
       scope,
       ownerUserId,
-      key: idempotencyKey,
+      key: normalizedKey,
       status: result.status,
       body: result.body,
       createdAt: now.toISOString(),

@@ -7,14 +7,26 @@ import {
   extractMentionHandles,
   type Card,
   type Comment,
+  type PublicCard,
 } from '@agent-kanban/shared';
+import { getConfig } from '../config.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import { loadVisibleCard, loadVisibleCardInTransaction } from '../lib/visibility.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
+import {
+  runIdempotentTransaction,
+  type IdempotentTransactionResult,
+} from '../services/idempotency.js';
+import { visibleEntityIds } from '../services/noteLinks.js';
 import type { AuthContext } from '../types/express.js';
-import { nextMonotonicIso, type HandlerDeps } from './cards.js';
+import {
+  nextMonotonicIso,
+  toPublicCard,
+  type HandlerDeps,
+  type IdempotentHandlerDeps,
+} from './cards.js';
 
 const FIRESTORE_IN_CHUNK_SIZE = 30;
 
@@ -128,8 +140,8 @@ export async function createCardCommentHandler(
   auth: AuthContext,
   rawCardId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ comment: Comment; card: Card }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ comment: Comment; card: PublicCard }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(
     CreateCommentInputSchema,
@@ -138,6 +150,8 @@ export async function createCardCommentHandler(
   );
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
+  const timeZone = deps.householdTimezone ?? getConfig().householdTimezone;
+  const initialNow = getNow();
 
   const handles = extractMentionHandles(input.text);
   const { mentions, remainingHandles } = await resolveMentionUserIds(db, handles);
@@ -147,82 +161,101 @@ export async function createCardCommentHandler(
     remainingHandles,
   );
 
-  return db.runTransaction(async (tx) => {
-    const {
-      cardRef,
-      card: existing,
-      snap: cardSnap,
-    } = await loadVisibleCardInTransaction(tx, db, auth.ownerUserId, cardId);
-    const rawCard = cardSnap.data() ?? {};
+  return runIdempotentTransaction(db, {
+    scope: 'cards.comments.create',
+    resourceKey: cardId,
+    ownerUserId: auth.ownerUserId,
+    idempotencyKey: deps.idempotencyKey,
+    now: initialNow,
+    execute: async (tx) => {
+      const {
+        cardRef,
+        card: existing,
+        snap: cardSnap,
+      } = await loadVisibleCardInTransaction(tx, db, auth.ownerUserId, cardId);
+      const rawCard = cardSnap.data() ?? {};
 
-    let nextCommentCount: number;
-    if (typeof rawCard.commentCount === 'number') {
-      nextCommentCount = rawCard.commentCount + 1;
-    } else {
-      const existingCommentsSnap = await tx.get(cardRef.collection('comments'));
-      nextCommentCount = existingCommentsSnap.size + 1;
-    }
+      let nextCommentCount: number;
+      if (typeof rawCard.commentCount === 'number') {
+        nextCommentCount = rawCard.commentCount + 1;
+      } else {
+        const existingCommentsSnap = await tx.get(cardRef.collection('comments'));
+        nextCommentCount = existingCommentsSnap.size + 1;
+      }
 
-    const nowIso = nextMonotonicIso(existing.lastTouchedAt, getNow());
-    const comment = CommentSchema.parse({
-      id: `cmt-${crypto.randomUUID()}`,
-      cardId: existing.id,
-      actorType: auth.actorType,
-      actorId: auth.userId,
-      agentName: auth.agentName ?? null,
-      platform: auth.platform ?? null,
-      text: input.text,
-      mentions,
-      mentionedAgentConnectionIds,
-      createdAt: nowIso,
-    });
+      const visibleNoteIds = await visibleEntityIds(
+        db,
+        auth.ownerUserId,
+        'notes',
+        existing.linkedNoteIds,
+      );
 
-    const updatedCard: Card = {
-      ...existing,
-      commentCount: nextCommentCount,
-      lastTouchedAt: nowIso,
-    };
+      const txNow = getNow();
+      const nowIso = nextMonotonicIso(existing.lastTouchedAt, txNow);
+      const comment = CommentSchema.parse({
+        id: `cmt-${crypto.randomUUID()}`,
+        cardId: existing.id,
+        actorType: auth.actorType,
+        actorId: auth.userId,
+        agentName: auth.agentName ?? null,
+        platform: auth.platform ?? null,
+        text: input.text,
+        mentions,
+        mentionedAgentConnectionIds,
+        createdAt: nowIso,
+      });
 
-    const activity = buildActivityEntry({
-      cardId: existing.id,
-      visibleToUserIds: existing.visibleToUserIds,
-      auth,
-      action: 'card.commented',
-      diff: {
-        comment: {
-          from: null,
-          to: {
-            id: comment.id,
-            text: comment.text,
-            mentions: comment.mentions,
-            mentionedAgentConnectionIds: comment.mentionedAgentConnectionIds,
+      const updatedCard: Card = {
+        ...existing,
+        commentCount: nextCommentCount,
+        lastTouchedAt: nowIso,
+      };
+
+      const activity = buildActivityEntry({
+        cardId: existing.id,
+        visibleToUserIds: existing.visibleToUserIds,
+        auth,
+        action: 'card.commented',
+        diff: {
+          comment: {
+            from: null,
+            to: {
+              id: comment.id,
+              text: comment.text,
+              mentions: comment.mentions,
+              mentionedAgentConnectionIds: comment.mentionedAgentConnectionIds,
+            },
           },
         },
-      },
-      note: input.note ?? null,
-      createdAt: nowIso,
-    });
+        note: input.note ?? null,
+        createdAt: nowIso,
+      });
 
-    tx.set(cardRef.collection('comments').doc(comment.id), comment);
-    tx.update(cardRef, { lastTouchedAt: nowIso, commentCount: nextCommentCount });
-    writeActivityInTransaction(tx, db, activity);
-    writeEventInTransaction(tx, db, {
-      type: 'card.commented',
-      card: updatedCard,
-      auth,
-      payload: {
-        commentId: comment.id,
-        text: comment.text,
-        mentions: comment.mentions,
-        mentionedAgentConnectionIds: comment.mentionedAgentConnectionIds,
-      },
-      note: input.note ?? null,
-      createdAt: nowIso,
-    });
+      tx.set(cardRef.collection('comments').doc(comment.id), comment);
+      tx.update(cardRef, { lastTouchedAt: nowIso, commentCount: nextCommentCount });
+      writeActivityInTransaction(tx, db, activity);
+      writeEventInTransaction(tx, db, {
+        type: 'card.commented',
+        card: updatedCard,
+        auth,
+        payload: {
+          commentId: comment.id,
+          text: comment.text,
+          mentions: comment.mentions,
+          mentionedAgentConnectionIds: comment.mentionedAgentConnectionIds,
+        },
+        note: input.note ?? null,
+        timezone: timeZone,
+        createdAt: nowIso,
+      });
 
-    return {
-      comment,
-      card: updatedCard,
-    };
+      return {
+        status: 201,
+        body: {
+          comment,
+          card: toPublicCard(updatedCard, visibleNoteIds, { now: txNow, timeZone }),
+        },
+      };
+    },
   });
 }

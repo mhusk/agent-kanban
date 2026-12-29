@@ -20,13 +20,24 @@ import {
   type LinkAttachment,
   type PublicCard,
 } from '@agent-kanban/shared';
+import { getConfig } from '../config.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
 import { loadVisibleCardInTransaction } from '../lib/visibility.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
+import {
+  runIdempotentTransaction,
+  type IdempotentTransactionResult,
+} from '../services/idempotency.js';
+import { visibleEntityIds } from '../services/noteLinks.js';
 import type { AuthContext } from '../types/express.js';
-import { nextMonotonicIso, presentPublicCard, type HandlerDeps } from './cards.js';
+import {
+  nextMonotonicIso,
+  presentPublicCard,
+  toPublicCard,
+  type IdempotentHandlerDeps,
+} from './cards.js';
 
 function nextCardFromChecklists(existing: Card, nextChecklists: Checklist[], nowIso: string): Card {
   const rolled = applyChecklistDueRollup(
@@ -151,12 +162,111 @@ export async function mutateCardInTransaction<TExtra>(
   };
 }
 
+interface IdempotentCardMutationParams<TExtra, TBody> {
+  db: Firestore;
+  auth: AuthContext;
+  cardId: string;
+  scope: string;
+  resourceKey: string;
+  idempotencyKey?: string;
+  status: number;
+  ifUpdatedAt: string | undefined;
+  note: string | undefined;
+  getNow: () => Date;
+  householdTimezone?: string;
+  apply: (
+    existing: Card,
+    nowIso: string,
+  ) => {
+    nextCard: Card;
+    action: ActivityAction;
+    diff: Record<string, FieldDiff>;
+    extra: TExtra;
+  };
+  toBody: (card: PublicCard, extra: TExtra) => TBody;
+}
+
+async function runIdempotentCardMutation<TExtra, TBody>(
+  params: IdempotentCardMutationParams<TExtra, TBody>,
+): Promise<IdempotentTransactionResult<TBody>> {
+  const { db, auth, cardId, scope, resourceKey, idempotencyKey, status, ifUpdatedAt, note } =
+    params;
+  const timeZone = params.householdTimezone ?? getConfig().householdTimezone;
+  const initialNow = params.getNow();
+
+  return runIdempotentTransaction(db, {
+    scope,
+    resourceKey,
+    ownerUserId: auth.ownerUserId,
+    idempotencyKey,
+    now: initialNow,
+    execute: async (tx: Transaction) => {
+      const { cardRef, card: existing } = await loadVisibleCardInTransaction(
+        tx,
+        db,
+        auth.ownerUserId,
+        cardId,
+      );
+
+      if (ifUpdatedAt !== undefined && ifUpdatedAt !== existing.updatedAt) {
+        throw new AppError(409, 'CONFLICT', 'Card was modified concurrently', {
+          expectedUpdatedAt: ifUpdatedAt,
+          actualUpdatedAt: existing.updatedAt,
+        });
+      }
+
+      const visibleNoteIds = await visibleEntityIds(
+        db,
+        auth.ownerUserId,
+        'notes',
+        existing.linkedNoteIds,
+      );
+
+      const txNow = params.getNow();
+      const nowIso = nextMonotonicIso(existing.updatedAt, txNow);
+      const { nextCard, action, diff, extra } = params.apply(existing, nowIso);
+      const validatedCard = CardSchema.parse(nextCard);
+
+      const activity = buildActivityEntry({
+        cardId: validatedCard.id,
+        visibleToUserIds: validatedCard.visibleToUserIds,
+        auth,
+        action,
+        diff,
+        note: note ?? null,
+        createdAt: nowIso,
+      });
+
+      tx.set(cardRef, validatedCard);
+      writeActivityInTransaction(tx, db, activity);
+      writeEventInTransaction(tx, db, {
+        type: 'card.updated',
+        card: validatedCard,
+        auth,
+        payload: {
+          action,
+          diff,
+        },
+        note: note ?? null,
+        timezone: timeZone,
+        createdAt: nowIso,
+      });
+
+      const publicCard = toPublicCard(validatedCard, visibleNoteIds, { now: txNow, timeZone });
+      return {
+        status,
+        body: params.toBody(publicCard, extra),
+      };
+    },
+  });
+}
+
 export async function createChecklistHandler(
   auth: AuthContext,
   rawCardId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard; checklist: Checklist }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard; checklist: Checklist }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(
     CreateCardChecklistInputSchema,
@@ -166,14 +276,19 @@ export async function createChecklistHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card, extra: checklist } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.checklists.create',
+    resourceKey: cardId,
+    idempotencyKey: deps.idempotencyKey,
+    status: 201,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const newChecklist: Checklist = {
         id: `chk-${crypto.randomUUID()}`,
         title: input.title,
@@ -208,9 +323,8 @@ export async function createChecklistHandler(
         extra: newChecklist,
       };
     },
-  );
-
-  return { card, checklist };
+    toBody: (card, checklist) => ({ card, checklist }),
+  });
 }
 
 export async function updateChecklistHandler(
@@ -218,8 +332,8 @@ export async function updateChecklistHandler(
   rawCardId: unknown,
   rawChecklistId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard; checklist: Checklist }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard; checklist: Checklist }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const input = parseWithSchema(
@@ -230,14 +344,19 @@ export async function updateChecklistHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card, extra: checklist } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.checklists.update',
+    resourceKey: `${cardId}\0${checklistId}`,
+    idempotencyKey: deps.idempotencyKey,
+    status: 200,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const index = existing.checklists.findIndex((chk) => chk.id === checklistId);
       if (index === -1) {
         throw new AppError(404, 'CHECKLIST_NOT_FOUND', 'Checklist not found');
@@ -296,9 +415,8 @@ export async function updateChecklistHandler(
         extra: updatedChecklist,
       };
     },
-  );
-
-  return { card, checklist };
+    toBody: (card, checklist) => ({ card, checklist }),
+  });
 }
 
 export async function deleteChecklistHandler(
@@ -306,8 +424,8 @@ export async function deleteChecklistHandler(
   rawCardId: unknown,
   rawChecklistId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const input = parseWithSchema(
@@ -318,14 +436,19 @@ export async function deleteChecklistHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.checklists.delete',
+    resourceKey: `${cardId}\0${checklistId}`,
+    idempotencyKey: deps.idempotencyKey,
+    status: 200,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const prevChecklist = existing.checklists.find((chk) => chk.id === checklistId);
       if (!prevChecklist) {
         throw new AppError(404, 'CHECKLIST_NOT_FOUND', 'Checklist not found');
@@ -347,9 +470,8 @@ export async function deleteChecklistHandler(
         extra: null,
       };
     },
-  );
-
-  return { card };
+    toBody: (card) => ({ card }),
+  });
 }
 
 export async function addChecklistItemHandler(
@@ -357,8 +479,8 @@ export async function addChecklistItemHandler(
   rawCardId: unknown,
   rawChecklistId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard; item: ChecklistItem }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard; item: ChecklistItem }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const input = parseWithSchema(
@@ -369,14 +491,19 @@ export async function addChecklistItemHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card, extra: item } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.checklists.items.add',
+    resourceKey: `${cardId}\0${checklistId}`,
+    idempotencyKey: deps.idempotencyKey,
+    status: 201,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const index = existing.checklists.findIndex((chk) => chk.id === checklistId);
       if (index === -1) {
         throw new AppError(404, 'CHECKLIST_NOT_FOUND', 'Checklist not found');
@@ -418,9 +545,8 @@ export async function addChecklistItemHandler(
         extra: newItem,
       };
     },
-  );
-
-  return { card, item };
+    toBody: (card, item) => ({ card, item }),
+  });
 }
 
 export async function updateChecklistItemHandler(
@@ -429,8 +555,8 @@ export async function updateChecklistItemHandler(
   rawChecklistId: unknown,
   rawItemId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard; item: ChecklistItem }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard; item: ChecklistItem }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const itemId = parseWithSchema(EntityIdSchema, rawItemId, 'Invalid checklist item ID');
@@ -442,14 +568,19 @@ export async function updateChecklistItemHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card, extra: item } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.checklists.items.update',
+    resourceKey: `${cardId}\0${checklistId}\0${itemId}`,
+    idempotencyKey: deps.idempotencyKey,
+    status: 200,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const checklistIndex = existing.checklists.findIndex((chk) => chk.id === checklistId);
       if (checklistIndex === -1) {
         throw new AppError(404, 'CHECKLIST_NOT_FOUND', 'Checklist not found');
@@ -497,9 +628,8 @@ export async function updateChecklistItemHandler(
         extra: updatedItem,
       };
     },
-  );
-
-  return { card, item };
+    toBody: (card, item) => ({ card, item }),
+  });
 }
 
 export async function deleteChecklistItemHandler(
@@ -508,8 +638,8 @@ export async function deleteChecklistItemHandler(
   rawChecklistId: unknown,
   rawItemId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
   const itemId = parseWithSchema(EntityIdSchema, rawItemId, 'Invalid checklist item ID');
@@ -521,14 +651,19 @@ export async function deleteChecklistItemHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.checklists.items.delete',
+    resourceKey: `${cardId}\0${checklistId}\0${itemId}`,
+    idempotencyKey: deps.idempotencyKey,
+    status: 200,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const checklistIndex = existing.checklists.findIndex((chk) => chk.id === checklistId);
       if (checklistIndex === -1) {
         throw new AppError(404, 'CHECKLIST_NOT_FOUND', 'Checklist not found');
@@ -563,17 +698,16 @@ export async function deleteChecklistItemHandler(
         extra: null,
       };
     },
-  );
-
-  return { card };
+    toBody: (card) => ({ card }),
+  });
 }
 
 export async function addCardLinkHandler(
   auth: AuthContext,
   rawCardId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard; link: LinkAttachment }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard; link: LinkAttachment }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const input = parseWithSchema(
     AddCardLinkInputSchema,
@@ -583,14 +717,19 @@ export async function addCardLinkHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card, extra: link } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.links.add',
+    resourceKey: cardId,
+    idempotencyKey: deps.idempotencyKey,
+    status: 201,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const newLink: LinkAttachment = {
         id: `lnk-${crypto.randomUUID()}`,
         url: input.url,
@@ -617,9 +756,8 @@ export async function addCardLinkHandler(
         extra: newLink,
       };
     },
-  );
-
-  return { card, link };
+    toBody: (card, link) => ({ card, link }),
+  });
 }
 
 export async function deleteCardLinkHandler(
@@ -627,8 +765,8 @@ export async function deleteCardLinkHandler(
   rawCardId: unknown,
   rawLinkId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ card: PublicCard }> {
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard }>> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const linkId = parseWithSchema(EntityIdSchema, rawLinkId, 'Invalid link ID');
   const input = parseWithSchema(
@@ -639,14 +777,19 @@ export async function deleteCardLinkHandler(
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
 
-  const { card } = await mutateCardInTransaction(
+  return runIdempotentCardMutation({
     db,
     auth,
     cardId,
-    input.ifUpdatedAt,
-    input.note,
+    scope: 'cards.links.delete',
+    resourceKey: `${cardId}\0${linkId}`,
+    idempotencyKey: deps.idempotencyKey,
+    status: 200,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
     getNow,
-    (existing, nowIso) => {
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
       const prevLink = existing.links.find((lnk) => lnk.id === linkId);
       if (!prevLink) {
         throw new AppError(404, 'LINK_NOT_FOUND', 'Link attachment not found');
@@ -671,7 +814,6 @@ export async function deleteCardLinkHandler(
         extra: null,
       };
     },
-  );
-
-  return { card };
+    toBody: (card) => ({ card }),
+  });
 }

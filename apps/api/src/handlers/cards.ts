@@ -13,6 +13,7 @@ export {
   type CompleteCardHandlerDeps,
   type CreateCardHandlerOptions,
   type HandlerDeps,
+  type IdempotentHandlerDeps,
   type ListCardsHandlerDeps,
   type ListRecurringCardsDeps,
   type SearchCardsHandlerDeps,

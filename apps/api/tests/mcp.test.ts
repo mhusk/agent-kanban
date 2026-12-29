@@ -1419,4 +1419,229 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     });
     expect(oldSidStillBlocked.status).toBe(401);
   });
+
+  it('supports add_comment with agentName and replays write tools safely via idempotencyKey', async () => {
+    const client = await connectMcpClient(alexToken);
+    try {
+      const created = await client.callTool({
+        name: 'create_card',
+        arguments: {
+          title: 'MCP idempotent writes card',
+          assignedUserIds: ['user-alex'],
+          awareUserIds: ['user-sam'],
+          due: '2026-05-03',
+          recurrence: {
+            type: 'interval_after_completion',
+            every: 7,
+            unit: 'days',
+          },
+          idempotencyKey: 'mcp-create-idem-1',
+        },
+      });
+      expect((created as { isError?: boolean }).isError).not.toBe(true);
+      const createdBody = parseToolText<{ id: string; card: Card; replayed: boolean }>(created);
+      expect(createdBody.replayed).toBe(false);
+      const cardId = createdBody.id;
+
+      // add_comment with explicit agentName + idempotencyKey
+      const cmt1 = await client.callTool({
+        name: 'add_comment',
+        arguments: {
+          cardId,
+          text: 'Verified card state',
+          agentName: 'Comment Bot',
+          idempotencyKey: 'mcp-comment-idem-1',
+        },
+      });
+      expect((cmt1 as { isError?: boolean }).isError).not.toBe(true);
+      const cmt1Body = parseToolText<{
+        comment: { id: string; actorType: string; agentName: string | null };
+        card: Card;
+        replayed: boolean;
+      }>(cmt1);
+      expect(cmt1Body.replayed).toBe(false);
+      expect(cmt1Body.comment.actorType).toBe('agent');
+      expect(cmt1Body.comment.agentName).toBe('Comment Bot');
+      expect('searchTokens' in cmt1Body.card).toBe(false);
+      expect(cmt1Body.card.commentCount).toBe(1);
+
+      const cmt2 = await client.callTool({
+        name: 'add_comment',
+        arguments: {
+          cardId,
+          text: 'Verified card state',
+          agentName: 'Comment Bot',
+          idempotencyKey: 'mcp-comment-idem-1',
+        },
+      });
+      expect((cmt2 as { isError?: boolean }).isError).not.toBe(true);
+      const cmt2Body = parseToolText<{
+        comment: { id: string };
+        card: Card;
+        replayed: boolean;
+      }>(cmt2);
+      expect(cmt2Body.replayed).toBe(true);
+      expect(cmt2Body.comment.id).toBe(cmt1Body.comment.id);
+      expect(cmt2Body.card.commentCount).toBe(1);
+      expect((await db.collection('cards').doc(cardId).collection('comments').get()).size).toBe(1);
+
+      // manage_checklist: create_checklist
+      const chk1 = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'create_checklist',
+          cardId,
+          title: 'Prep steps',
+          idempotencyKey: 'mcp-chk-create-1',
+        },
+      });
+      const chk2 = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'create_checklist',
+          cardId,
+          title: 'Prep steps',
+          idempotencyKey: 'mcp-chk-create-1',
+        },
+      });
+      const chk1Body = parseToolText<{ checklist: { id: string }; card: Card; replayed: boolean }>(
+        chk1,
+      );
+      const chk2Body = parseToolText<{ checklist: { id: string }; card: Card; replayed: boolean }>(
+        chk2,
+      );
+      expect(chk1Body.replayed).toBe(false);
+      expect(chk2Body.replayed).toBe(true);
+      expect(chk2Body.checklist.id).toBe(chk1Body.checklist.id);
+      expect(chk2Body.card.checklists).toHaveLength(1);
+      const checklistId = chk1Body.checklist.id;
+
+      // manage_checklist: add_item
+      const item1 = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'add_item',
+          cardId,
+          checklistId,
+          text: 'Inspect latch',
+          idempotencyKey: 'mcp-chk-item-1',
+        },
+      });
+      const item2 = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'add_item',
+          cardId,
+          checklistId,
+          text: 'Inspect latch',
+          idempotencyKey: 'mcp-chk-item-1',
+        },
+      });
+      const item1Body = parseToolText<{ item: { id: string }; card: Card; replayed: boolean }>(
+        item1,
+      );
+      const item2Body = parseToolText<{ item: { id: string }; card: Card; replayed: boolean }>(
+        item2,
+      );
+      expect(item1Body.replayed).toBe(false);
+      expect(item2Body.replayed).toBe(true);
+      expect(item2Body.item.id).toBe(item1Body.item.id);
+      expect(item2Body.card.checklists[0]?.items).toHaveLength(1);
+      const itemId = item1Body.item.id;
+
+      // toggle_checklist_item
+      const tog1 = await client.callTool({
+        name: 'toggle_checklist_item',
+        arguments: {
+          cardId,
+          checklistId,
+          itemId,
+          checked: true,
+          idempotencyKey: 'mcp-chk-toggle-1',
+        },
+      });
+      const tog2 = await client.callTool({
+        name: 'toggle_checklist_item',
+        arguments: {
+          cardId,
+          checklistId,
+          itemId,
+          checked: true,
+          idempotencyKey: 'mcp-chk-toggle-1',
+        },
+      });
+      const tog1Body = parseToolText<{
+        item: { checked: boolean };
+        card: Card;
+        replayed: boolean;
+      }>(tog1);
+      const tog2Body = parseToolText<{
+        item: { checked: boolean };
+        card: Card;
+        replayed: boolean;
+      }>(tog2);
+      expect(tog1Body.replayed).toBe(false);
+      expect(tog1Body.item.checked).toBe(true);
+      expect(tog2Body.replayed).toBe(true);
+      expect(tog2Body.card.updatedAt).toBe(tog1Body.card.updatedAt);
+
+      // manage_link: add
+      const lnk1 = await client.callTool({
+        name: 'manage_link',
+        arguments: {
+          action: 'add',
+          cardId,
+          url: 'https://example.test/guide',
+          label: 'Guide',
+          idempotencyKey: 'mcp-link-add-1',
+        },
+      });
+      const lnk2 = await client.callTool({
+        name: 'manage_link',
+        arguments: {
+          action: 'add',
+          cardId,
+          url: 'https://example.test/guide',
+          label: 'Guide',
+          idempotencyKey: 'mcp-link-add-1',
+        },
+      });
+      const lnk1Body = parseToolText<{ link: { id: string }; card: Card; replayed: boolean }>(lnk1);
+      const lnk2Body = parseToolText<{ link: { id: string }; card: Card; replayed: boolean }>(lnk2);
+      expect(lnk1Body.replayed).toBe(false);
+      expect(lnk2Body.replayed).toBe(true);
+      expect(lnk2Body.link.id).toBe(lnk1Body.link.id);
+      expect(lnk2Body.card.links).toHaveLength(1);
+
+      // complete_card on recurring card advances once
+      const comp1 = await client.callTool({
+        name: 'complete_card',
+        arguments: {
+          cardId,
+          idempotencyKey: 'mcp-complete-rec-1',
+        },
+      });
+      const comp2 = await client.callTool({
+        name: 'complete_card',
+        arguments: {
+          cardId,
+          idempotencyKey: 'mcp-complete-rec-1',
+        },
+      });
+      const comp1Body = parseToolText<{ card: Card; recurringReset: boolean; replayed: boolean }>(
+        comp1,
+      );
+      const comp2Body = parseToolText<{ card: Card; recurringReset: boolean; replayed: boolean }>(
+        comp2,
+      );
+      expect(comp1Body.replayed).toBe(false);
+      expect(comp1Body.recurringReset).toBe(true);
+      expect(comp2Body.replayed).toBe(true);
+      expect(comp2Body.recurringReset).toBe(true);
+      expect(comp2Body.card.due).toBe(comp1Body.card.due);
+      expect(comp2Body.card.lastCompletedAt).toBe(comp1Body.card.lastCompletedAt);
+    } finally {
+      await client.close();
+    }
+  });
 });
