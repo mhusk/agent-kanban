@@ -1,9 +1,7 @@
 import { Router } from 'express';
 import type { AppConfig } from '../config.js';
 import {
-  archiveNoteHandler,
   createNoteHandler,
-  exportNotesHandler,
   getNoteHandler,
   listNotesHandler,
   searchNotesHandler,
@@ -40,16 +38,6 @@ export function createNotesRouter(configOverride?: AppConfig): Router {
   );
 
   router.get(
-    '/notes/export',
-    requireAuth,
-    asyncRoute(async (req, res) => {
-      const auth = requireReqAuth(req);
-      const result = await exportNotesHandler(auth, req.query);
-      res.status(200).json(result);
-    }),
-  );
-
-  router.get(
     '/notes/:id',
     requireAuth,
     asyncRoute(async (req, res) => {
@@ -76,16 +64,6 @@ export function createNotesRouter(configOverride?: AppConfig): Router {
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
       const result = await updateNoteHandler(auth, req.params.id, req.body);
-      res.status(200).json(result);
-    }),
-  );
-
-  router.post(
-    '/notes/:id/archive',
-    requireAuth,
-    asyncRoute(async (req, res) => {
-      const auth = requireReqAuth(req);
-      const result = await archiveNoteHandler(auth, req.params.id, req.body);
       res.status(200).json(result);
     }),
   );

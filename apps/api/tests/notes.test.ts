@@ -259,10 +259,11 @@ describe('Household notes (Emulator)', () => {
     });
     expect(renamedNote.data.note.tags).toEqual(['picnics']);
 
-    const archived = await apiRequest<{ note: PublicHouseholdNote }>(
-      `/api/notes/${fact.id}/archive`,
-      { method: 'POST', token: alexToken, body: {} },
-    );
+    const archived = await apiRequest<{ note: PublicHouseholdNote }>(`/api/notes/${fact.id}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { archived: true },
+    });
     expect(archived.status).toBe(200);
     expect(archived.data.note.archived).toBe(true);
     expect(archived.data.note.linkedNoteIds).toEqual([indexRes.data.id]);
@@ -278,13 +279,26 @@ describe('Household notes (Emulator)', () => {
     );
     expect(archivedList.data.notes.map((note) => note.id)).toContain(fact.id);
 
-    const exported = await apiRequest<{ notes: PublicHouseholdNote[] }>(
-      '/api/notes/export?archived=all',
+    const fullList = await apiRequest<{ notes: PublicHouseholdNote[] }>(
+      '/api/notes?archived=all&view=full',
       { token: alexToken },
     );
-    const exportedFact = exported.data.notes.find((note) => note.id === fact.id);
-    expect(exportedFact?.body).toBe(CORRECTED_BODY);
-    expect(exportedFact).not.toHaveProperty('searchTokens');
+    expect(fullList.status).toBe(200);
+    const listedFact = fullList.data.notes.find((note) => note.id === fact.id);
+    expect(listedFact?.body).toBe(CORRECTED_BODY);
+    expect(listedFact).not.toHaveProperty('searchTokens');
+
+    const removedExport = await apiRequest<ErrorBody>('/api/notes/export?archived=all', {
+      token: alexToken,
+    });
+    expect(removedExport.status).toBe(404);
+
+    const removedArchive = await apiRequest<ErrorBody>(`/api/notes/${fact.id}/archive`, {
+      method: 'POST',
+      token: alexToken,
+      body: {},
+    });
+    expect(removedArchive.status).toBe(404);
   });
 
   it('keeps a hidden note link when the other person replaces the visible set', async () => {

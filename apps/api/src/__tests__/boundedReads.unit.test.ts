@@ -18,7 +18,7 @@ import {
   listRecurringCardsHandler,
   searchCardsHandler,
 } from '../handlers/cards.js';
-import { exportNotesHandler, listNotesHandler, searchNotesHandler } from '../handlers/notes.js';
+import { listNotesHandler, searchNotesHandler } from '../handlers/notes.js';
 import { DEFAULT_MCP_MAX_RESPONSE_BYTES, okToolResult } from '../mcp/server.js';
 import type { AuthContext } from '../types/express.js';
 
@@ -423,30 +423,13 @@ describe('bounded Firestore reads', () => {
     expect(limits.every((limit) => limit === 4)).toBe(true);
   });
 
-  it('pages note export and list across the scan cap without dropping notes', async () => {
+  it('pages note list across the scan cap without dropping notes', async () => {
     const notes = [1, 2, 3, 4].map((index) =>
       makeNote({
         id: `note-${index}`,
         updatedAt: `2026-05-0${index}T00:00:00.000Z`,
       }),
     );
-    const exportedDb = createFakeDb({ notes: store(notes) });
-    const exportedIds: string[] = [];
-    let exportCursor: string | undefined;
-    for (let pageNumber = 0; pageNumber < 6; pageNumber += 1) {
-      const page = await exportNotesHandler(
-        alex,
-        { limit: 10, cursor: exportCursor },
-        { db: exportedDb.db, maxDocsScanned: 2, maxPageBytes: undefined },
-      );
-      exportedIds.push(...page.notes.map((note) => note.id));
-      if (!page.hasMore) {
-        break;
-      }
-      exportCursor = page.nextCursor ?? undefined;
-    }
-    expect(exportedIds).toEqual(['note-4', 'note-3', 'note-2', 'note-1']);
-    expect(exportedDb.limits.every((limit) => limit === 3)).toBe(true);
 
     const listedDb = createFakeDb({ notes: store(notes) });
     const listedIds: string[] = [];
@@ -454,7 +437,7 @@ describe('bounded Firestore reads', () => {
     for (let pageNumber = 0; pageNumber < 6; pageNumber += 1) {
       const page = await listNotesHandler(
         alex,
-        { cursor: listCursor },
+        { view: 'full', cursor: listCursor },
         { db: listedDb.db, maxDocsScanned: 2 },
       );
       listedIds.push(...page.notes.map((note) => note.id));

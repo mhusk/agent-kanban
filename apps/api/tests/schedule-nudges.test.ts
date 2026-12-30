@@ -392,7 +392,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
     const openSnap = snapshot.data.cards.find((card) => card.id === pinnedOpen.data.card.id);
     expect(openSnap?.pinned).toBe(true);
 
-    const rescored = await apiRequest<{ cards: Card[] }>('/api/cards/priorities', {
+    const rescored = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
       method: 'PATCH',
       token: alexApiKey,
       headers: { 'X-Agent-Name': 'Schedule Bot' },
@@ -412,7 +412,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
     expect(rescored.data.cards[0]!.deferUntil).toBeNull();
   });
 
-  it('excludes deferred cards from stale To-Do queries and returns upcoming recurring cards', async () => {
+  it('excludes deferred cards from stale To-Do analytics and lists recurring cards', async () => {
     const stale = await apiRequest<{ card: Card }>('/api/cards', {
       method: 'POST',
       token: alexToken,
@@ -425,14 +425,15 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
     const twentyDaysAgo = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString();
     await db.collection('cards').doc(stale.data.card.id).update({
       enteredStatusAt: twentyDaysAgo,
+      lastTouchedAt: twentyDaysAgo,
     });
 
-    const hidden = await apiRequest<{ cards: Card[] }>(
-      '/api/cards/smart?query=stale_in_todo_days&days=14',
+    const hidden = await apiRequest<{ staleCards: Array<{ id: string }> }>(
+      '/api/analytics/weekly?todoStaleDays=14',
       { token: alexToken },
     );
     expect(hidden.status).toBe(200);
-    expect(hidden.data.cards.some((card) => card.id === stale.data.card.id)).toBe(false);
+    expect(hidden.data.staleCards.some((card) => card.id === stale.data.card.id)).toBe(false);
 
     const woken = await apiRequest<{ card: Card }>(`/api/cards/${stale.data.card.id}`, {
       method: 'PATCH',
@@ -440,21 +441,22 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: { deferUntil: null },
     });
     expect(woken.status).toBe(200);
+    await db.collection('cards').doc(stale.data.card.id).update({
+      lastTouchedAt: twentyDaysAgo,
+    });
 
-    const visible = await apiRequest<{ cards: Card[] }>(
-      '/api/cards/smart?query=stale_in_todo_days&days=14',
+    const visible = await apiRequest<{ staleCards: Array<{ id: string }> }>(
+      '/api/analytics/weekly?todoStaleDays=14',
       { token: alexToken },
     );
-    expect(visible.data.cards.some((card) => card.id === stale.data.card.id)).toBe(true);
+    expect(visible.data.staleCards.some((card) => card.id === stale.data.card.id)).toBe(true);
 
-    const upcoming = await apiRequest<{ query: string; cards: Card[] }>(
-      '/api/cards/smart?query=upcoming_recurring&days=60',
-      { token: alexToken },
-    );
+    const upcoming = await apiRequest<SchedulePayload>('/api/cards/recurring?horizonDays=60', {
+      token: alexToken,
+    });
     expect(upcoming.status).toBe(200);
-    expect(upcoming.data.query).toBe('upcoming_recurring');
-    expect(upcoming.data.cards.some((card) => card.recurrence !== null)).toBe(true);
-    expect(upcoming.data.cards.some((card) => card.id === stale.data.card.id)).toBe(false);
+    expect(upcoming.data.recurring.some((item) => item.card.recurrence !== null)).toBe(true);
+    expect(upcoming.data.recurring.some((item) => item.card.id === stale.data.card.id)).toBe(false);
 
     const onlyRecurring = await apiRequest<{ cards: Card[] }>('/api/cards?hasRecurrence=true', {
       token: alexToken,

@@ -1,12 +1,10 @@
 import crypto from 'node:crypto';
 import {
-  ArchiveHouseholdNoteInputSchema,
   CreateHouseholdNoteInputSchema,
   EntityIdSchema,
   HouseholdNoteSchema,
   SearchHouseholdNotesQuerySchema,
   UpdateHouseholdNoteInputSchema,
-  ExportHouseholdNotesQuerySchema,
   ListHouseholdNotesQuerySchema,
   buildNoteSearchExcerpt,
   buildNoteSearchTokens,
@@ -443,98 +441,30 @@ export async function searchNotesHandler(
   };
 }
 
-export async function exportNotesHandler(
+export async function updateNoteHandler(
   auth: AuthContext,
-  rawQuery: unknown,
-  deps: ListNotesHandlerDeps = {},
-): Promise<{
-  exportedAt: string;
-  notes: PublicHouseholdNote[];
-  returned: number;
-  limit: number | null;
-  nextCursor: string | null;
-  hasMore: boolean;
-  totalCount: number;
-}> {
-  const query = parseWithSchema(
-    ExportHouseholdNotesQuerySchema,
-    rawQuery ?? {},
-    'Invalid note export filters',
-  );
-  const db = deps.db ?? getDb();
-  const now = (deps.now ?? (() => new Date()))();
-  const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
-  const scan = await scanByUpdatedAt(db.collection('notes'), {
-    ownerUserId: auth.ownerUserId,
-    archived: query.archived,
-    maxDocs: deps.maxDocsScanned,
-    resumeId: decodedCursor?.resumeId,
-  });
-  const notes = scan.docs
-    .map((doc) => parseStoredHouseholdNote(doc.id, doc.data()))
-    .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId));
-  notes.sort(compareNotesDesc);
-  const visible = await visibilitySets(db, auth.ownerUserId, notes);
-  const projected = notes.map((note) => toPublicNote(note, visible.notes, visible.cards));
-  const effectiveLimit = query.limit ?? deps.defaultLimit ?? 25;
-  const page = pageBoundedScan(projected, {
-    limit: effectiveLimit,
-    cursor: query.cursor,
-    maxBytes: deps.maxPageBytes ?? 15_000,
-    baseOverheadBytes: 280,
-    windowResumeId: decodedCursor?.resumeId,
-    exhausted: scan.exhausted,
-    resumeAfterId: scan.resumeAfterId,
-  });
-  return {
-    exportedAt: now.toISOString(),
-    notes: page.items,
-    returned: page.items.length,
-    limit: effectiveLimit,
-    nextCursor: page.nextCursor,
-    hasMore: page.hasMore,
-    totalCount: page.totalCount,
-  };
-}
-
-async function mutateNote(
-  auth: AuthContext,
-  noteId: string,
+  rawNoteId: unknown,
   rawInput: unknown,
-  deps: HandlerDeps,
-  mode: 'update' | 'archive',
+  deps: HandlerDeps = {},
 ): Promise<{ note: PublicHouseholdNote }> {
-  const parsedUpdate =
-    mode === 'update'
-      ? parseWithSchema(UpdateHouseholdNoteInputSchema, rawInput, 'Invalid note update payload')
-      : null;
-  const parsedArchive =
-    mode === 'archive'
-      ? parseWithSchema(
-          ArchiveHouseholdNoteInputSchema,
-          rawInput ?? {},
-          'Invalid note archive payload',
-        )
-      : null;
-  if (
-    parsedUpdate !== null &&
-    !NOTE_MUTABLE_FIELDS.some((field) => parsedUpdate[field] !== undefined)
-  ) {
+  const noteId = parseWithSchema(EntityIdSchema, rawNoteId, 'Invalid note ID');
+  const input = parseWithSchema(
+    UpdateHouseholdNoteInputSchema,
+    rawInput,
+    'Invalid note update payload',
+  );
+  if (!NOTE_MUTABLE_FIELDS.some((field) => input[field] !== undefined)) {
     throw new AppError(400, 'VALIDATION_ERROR', 'At least one note field is required');
-  }
-  const input = parsedUpdate ?? parsedArchive;
-  if (input === null) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'Invalid note update payload');
   }
 
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
   const resolvedAssignedUserIds =
-    'assignedUserIds' in input && input.assignedUserIds !== undefined
+    input.assignedUserIds !== undefined
       ? await resolveUserIdentifiers(input.assignedUserIds, db)
       : undefined;
   const resolvedAwareUserIds =
-    'awareUserIds' in input && input.awareUserIds !== undefined
+    input.awareUserIds !== undefined
       ? await resolveUserIdentifiers(input.awareUserIds, db)
       : undefined;
   const noteRef = db.collection('notes').doc(noteId);
@@ -554,9 +484,9 @@ async function mutateNote(
 
     const now = getNow();
     const nowIso = nextMonotonicIso(existing.updatedAt, now);
-    const title = 'title' in input && input.title !== undefined ? input.title : existing.title;
-    const body = 'body' in input && input.body !== undefined ? input.body : existing.body;
-    const tags = 'tags' in input && input.tags !== undefined ? input.tags : existing.tags;
+    const title = input.title !== undefined ? input.title : existing.title;
+    const body = input.body !== undefined ? input.body : existing.body;
+    const tags = input.tags !== undefined ? input.tags : existing.tags;
     const assignedUserIds =
       resolvedAssignedUserIds !== undefined
         ? dedupeStrings(resolvedAssignedUserIds)
@@ -573,16 +503,7 @@ async function mutateNote(
         'At least one assigned or aware user is required for note visibility',
       );
     }
-    const archived =
-      'archived' in input && input.archived !== undefined ? input.archived : existing.archived;
-    const requestedNoteIds =
-      'linkedNoteIds' in input && input.linkedNoteIds !== undefined
-        ? input.linkedNoteIds
-        : undefined;
-    const requestedCardIds =
-      'linkedCardIds' in input && input.linkedCardIds !== undefined
-        ? input.linkedCardIds
-        : undefined;
+    const archived = input.archived !== undefined ? input.archived : existing.archived;
     const linkPlan = await prepareNoteLinkWrites({
       tx,
       db,
@@ -590,8 +511,8 @@ async function mutateNote(
       noteId,
       existingNoteIds: existing.linkedNoteIds,
       existingCardIds: existing.linkedCardIds,
-      requestedNoteIds,
-      requestedCardIds,
+      requestedNoteIds: input.linkedNoteIds,
+      requestedCardIds: input.linkedCardIds,
       now,
     });
 
@@ -616,24 +537,4 @@ async function mutateNote(
   });
 
   return { note: await presentNote(db, auth.ownerUserId, updated) };
-}
-
-export async function updateNoteHandler(
-  auth: AuthContext,
-  rawNoteId: unknown,
-  rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ note: PublicHouseholdNote }> {
-  const noteId = parseWithSchema(EntityIdSchema, rawNoteId, 'Invalid note ID');
-  return mutateNote(auth, noteId, rawInput, deps, 'update');
-}
-
-export async function archiveNoteHandler(
-  auth: AuthContext,
-  rawNoteId: unknown,
-  rawInput: unknown,
-  deps: HandlerDeps = {},
-): Promise<{ note: PublicHouseholdNote }> {
-  const noteId = parseWithSchema(EntityIdSchema, rawNoteId, 'Invalid note ID');
-  return mutateNote(auth, noteId, rawInput, deps, 'archive');
 }

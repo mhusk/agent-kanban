@@ -201,9 +201,9 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     const overdueSnap = snapshot.data.cards.find((c) => c.id === overdueCardId);
     expect(overdueSnap?.isOverdue).toBe(true);
 
-    // 2. Chief of Staff runs PATCH /api/cards/priorities with Idempotency-Key + note
+    // 2. Chief of Staff runs PATCH /api/cards/bulk with priority fields + Idempotency-Key + note
     const prioIdemKey = 'cos-prio-run-001';
-    const prioRes = await apiRequest<{ cards: Card[] }>('/api/cards/priorities', {
+    const prioRes = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
       method: 'PATCH',
       token: samApiKey,
       headers: {
@@ -229,6 +229,27 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     expect(prioRes.status).toBe(200);
     expect(prioRes.headers.get('x-idempotent-replay')).toBeNull();
 
+    // Floor-echo protection: echoing back the escalated effective score (100) for card-seed-1
+    // does not raise its stored priorityBaseScore (40).
+    const echoRes = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
+      method: 'PATCH',
+      token: samApiKey,
+      headers: {
+        'X-Agent-Name': 'Chief of Staff',
+      },
+      body: {
+        updates: [
+          {
+            cardId: 'card-seed-1',
+            priorityScore: 100,
+          },
+        ],
+      },
+    });
+    expect(echoRes.status).toBe(200);
+    expect(echoRes.data.cards[0]!.priorityBaseScore).toBe(40);
+    expect(echoRes.data.cards[0]!.priorityScore).toBe(100);
+
     // GET /api/cards?status=todo reflects new ranking
     const todoList = await apiRequest<{ cards: Card[] }>('/api/cards?status=todo', {
       token: samToken,
@@ -247,7 +268,7 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
       '/api/cards/card-seed-2/activity',
       { token: samToken },
     );
-    const replayPrio = await apiRequest<{ cards: Card[] }>('/api/cards/priorities', {
+    const replayPrio = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
       method: 'PATCH',
       token: samApiKey,
       headers: {
@@ -280,13 +301,18 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
       { token: samToken },
     );
     expect(actAfterReplay.data.activity.length).toBe(actBeforeReplay.data.activity.length);
-    const prioEntry = actAfterReplay.data.activity.find((a) => a.action === 'card.prioritized');
+    const prioEntry = actAfterReplay.data.activity.find(
+      (a) => a.action === 'card.updated' && a.note === 'Morning reprioritization pass',
+    );
     expect(prioEntry?.actorType).toBe('agent');
     expect(prioEntry?.agentName).toBe('Chief of Staff');
-    expect(prioEntry?.note).toBe('Morning reprioritization pass');
+    expect(prioEntry?.diff?.priorityScore).toMatchObject({ to: 99 });
+    expect(prioEntry?.diff?.priorityReason).toMatchObject({
+      to: 'Elevated to top priority for morning run',
+    });
 
     // 3. Atomic rejection: bulk payload containing an invisible card ID fails with 404 & leaves visible cards unchanged
-    const atomicFailPrio = await apiRequest<ApiErrorBody>('/api/cards/priorities', {
+    const atomicFailPrio = await apiRequest<ApiErrorBody>('/api/cards/bulk', {
       method: 'PATCH',
       token: samApiKey,
       body: {
@@ -350,29 +376,43 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     expect(bulkOk.status).toBe(200);
     expect(bulkOk.data.cards[0]!.tags).toEqual(['declutter']);
 
-    // 5. Smart queries
-    const dueWithin3 = await apiRequest<{
-      query: string;
-      days: number;
-      cards: Card[];
-    }>('/api/cards/smart?query=overdue_or_due_within_days&days=3', {
+    // 5. Removed redundant endpoints return 404; bounded alternatives remain active
+    const removedSmart = await apiRequest<ApiErrorBody>(
+      '/api/cards/smart?query=overdue_or_due_within_days&days=3',
+      { token: samApiKey },
+    );
+    expect(removedSmart.status).toBe(404);
+
+    const removedPriorities = await apiRequest<ApiErrorBody>('/api/cards/priorities', {
+      method: 'PATCH',
       token: samApiKey,
+      body: {},
     });
+    expect(removedPriorities.status).toBe(404);
+
+    const dueBefore = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+    const dueWithin3 = await apiRequest<{ cards: Card[] }>(
+      `/api/cards?dueBefore=${encodeURIComponent(dueBefore)}`,
+      { token: samApiKey },
+    );
     expect(dueWithin3.status).toBe(200);
     const dueIds = dueWithin3.data.cards.map((c) => c.id);
     expect(dueIds).toContain(overdueCardId);
     expect(dueIds).toContain('card-seed-1');
     expect(dueIds).not.toContain(privateCardId);
 
-    const staleQuery = await apiRequest<{
-      query: string;
-      days: number;
-      cards: Card[];
-    }>('/api/cards/smart?query=stale_in_todo_days&days=14', {
+    await db.collection('cards').doc(staleCardId).update({
+      enteredStatusAt: twentyDaysAgoIso,
+      lastTouchedAt: twentyDaysAgoIso,
+    });
+
+    const weeklyAnalytics = await apiRequest<{
+      staleCards: Array<{ id: string }>;
+    }>('/api/analytics/weekly?todoStaleDays=14', {
       token: samApiKey,
     });
-    expect(staleQuery.status).toBe(200);
-    const staleIds = staleQuery.data.cards.map((c) => c.id);
+    expect(weeklyAnalytics.status).toBe(200);
+    const staleIds = weeklyAnalytics.data.staleCards.map((c) => c.id);
     expect(staleIds).toContain(staleCardId);
     expect(staleIds).not.toContain('card-seed-1');
   });
@@ -394,7 +434,7 @@ describe('Bulk priority/field updates, smart queries & workspace snapshot (Emula
     expect(moved.status).toBe(200);
     expect(moved.data.cards[0]!.sortOrder).toBe(1500);
 
-    const rescored = await apiRequest<{ cards: Card[] }>('/api/cards/priorities', {
+    const rescored = await apiRequest<{ cards: Card[] }>('/api/cards/bulk', {
       method: 'PATCH',
       token: samToken,
       body: {

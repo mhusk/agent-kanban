@@ -108,6 +108,10 @@ describe('MCP schedule fields are consolidated and independent', () => {
     };
     const itemProperties = updates.items?.properties ?? {};
     for (const key of [
+      'priorityScore',
+      'priorityBaseScore',
+      'priorityEscalation',
+      'priorityReason',
       'due',
       'dueInDays',
       'nextActionAt',

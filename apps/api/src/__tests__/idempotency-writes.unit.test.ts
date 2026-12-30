@@ -543,7 +543,6 @@ describe('Write idempotency and comment PublicCard presentation', () => {
     const targetNames = [
       'create_card',
       'complete_card',
-      'bulk_update_priorities',
       'bulk_update_cards',
       'bulk_complete_cards',
       'add_comment',

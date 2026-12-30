@@ -72,12 +72,6 @@ export const UpdateHouseholdNoteInputSchema = z
   .strict();
 export type UpdateHouseholdNoteInput = z.infer<typeof UpdateHouseholdNoteInputSchema>;
 
-export const ArchiveHouseholdNoteInputSchema = z.object({
-  archived: z.boolean().optional().default(true),
-  ifUpdatedAt: IsoDateTimeSchema.optional(),
-});
-export type ArchiveHouseholdNoteInput = z.infer<typeof ArchiveHouseholdNoteInputSchema>;
-
 export const ListHouseholdNotesQuerySchema = z.object({
   tag: z.string().trim().min(1).optional(),
   assignedTo: EntityIdSchema.optional(),
@@ -121,10 +115,3 @@ export const SearchHouseholdNotesQuerySchema = z
     cursor: val.cursor,
   }));
 export type SearchHouseholdNotesQuery = z.infer<typeof SearchHouseholdNotesQuerySchema>;
-
-export const ExportHouseholdNotesQuerySchema = z.object({
-  archived: z.enum(['true', 'false', 'all']).optional().default('false'),
-  limit: z.coerce.number().int().min(1).max(200).optional(),
-  cursor: z.string().trim().min(1).optional(),
-});
-export type ExportHouseholdNotesQuery = z.infer<typeof ExportHouseholdNotesQuerySchema>;

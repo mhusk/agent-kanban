@@ -1,9 +1,7 @@
 import { EntityIdSchema, IsoDateTimeSchema, NormalizedTagsSchema } from '@agent-kanban/shared';
 import { z } from 'zod';
 import {
-  archiveNoteHandler,
   createNoteHandler,
-  exportNotesHandler,
   getNoteHandler,
   listNotesHandler,
   searchNotesHandler,
@@ -128,41 +126,5 @@ export function registerNoteTools(ctx: McpToolContext): void {
     },
     async ({ noteId, agentName, ...body }) =>
       invokeTool(() => updateNoteHandler(agentAuth(agentName), noteId, body)),
-  );
-
-  registerTool(
-    'archive_note',
-    {
-      description:
-        'Archive or unarchive a note. `archived` defaults to true; pass false to unarchive. Does not strip links and does not emit a webhook event.',
-      inputSchema: {
-        noteId: EntityIdSchema,
-        archived: z.boolean().optional(),
-        ifUpdatedAt: IsoDateTimeSchema.optional(),
-        agentName: z.string().trim().min(1).max(120).optional(),
-      },
-    },
-    async ({ noteId, agentName, ...body }) =>
-      invokeTool(() => archiveNoteHandler(agentAuth(agentName), noteId, body)),
-  );
-
-  registerTool(
-    'export_notes',
-    {
-      description:
-        'Export the current visible notes, including bodies, in pages. There is no version history. A single 20,000 character body can exceed the MCP response budget; keep long notes split.',
-      inputSchema: {
-        archived: z.enum(['true', 'false', 'all']).optional(),
-        limit: z.number().int().min(1).max(200).optional(),
-        cursor: z.string().trim().min(1).optional(),
-      },
-    },
-    async (args) =>
-      invokeTool(() =>
-        exportNotesHandler(agentAuth(), args, {
-          defaultLimit: 25,
-          maxPageBytes: 15_000,
-        }),
-      ),
   );
 }
