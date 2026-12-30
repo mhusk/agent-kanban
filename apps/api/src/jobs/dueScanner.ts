@@ -18,6 +18,8 @@ const SYSTEM_EVENT_AUTH = {
   userId: 'system',
 };
 
+const OPEN_CARD_STATUSES = ['todo', 'doing', 'blocked'] as const;
+
 export interface DueScannerDeps {
   db?: Firestore;
 }
@@ -373,6 +375,8 @@ export async function runDueScanner(
   const snap = await db
     .collection('cards')
     .where('archived', '==', false)
+    .where('status', 'in', [...OPEN_CARD_STATUSES])
+    .where('overdueNotifiedAt', '==', null)
     .where('due', '>', '')
     .where('due', '<=', dueUpperBoundIso)
     .get();
@@ -434,15 +438,27 @@ export async function runDueScanner(
   const checkBackSnap = await db
     .collection('cards')
     .where('archived', '==', false)
+    .where('status', 'in', [...OPEN_CARD_STATUSES])
+    .where('checkBackNotifiedAt', '==', null)
     .where('checkBackAt', '>', '')
     .where('checkBackAt', '<=', nowIso)
     .get();
 
   let checkBackDueEmitted = 0;
   for (const doc of checkBackSnap.docs) {
+    const card = parseStoredCard(doc.id, doc.data());
+    if (
+      card.archived ||
+      card.status === 'done' ||
+      card.checkBackAt === null ||
+      card.checkBackNotifiedAt !== null
+    ) {
+      continue;
+    }
+
     const emitted = await emitCheckBackDueOnce({
       db,
-      cardId: doc.id,
+      cardId: card.id,
       nowIso,
       timezone,
     });
