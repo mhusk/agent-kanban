@@ -6,10 +6,11 @@ import {
   createChecklist,
   deleteChecklist,
   deleteChecklistItem,
+  reorderChecklistItems,
   updateChecklistItem,
 } from '../../lib/api.js';
 import { useAppAuth } from '../../lib/auth.js';
-import { patchChecklistItem } from '../../lib/checklistItemPatch.js';
+import { patchChecklistItem, reorderChecklistItemsInCard } from '../../lib/checklistItemPatch.js';
 import { formatChecklistTally, getChecklistProgress } from '../../lib/format.js';
 import { ChecklistItemDue } from '../ChecklistItemDue.js';
 import { ChecklistItemMarks, type ChecklistItemMarkState } from '../ChecklistItemMarks.js';
@@ -163,6 +164,35 @@ export function ChecklistsSection({
     onError,
   });
 
+  const reorderItemsMutation = useMutation({
+    mutationFn: ({ checklistId, itemIds }: { checklistId: string; itemIds: string[] }) =>
+      reorderChecklistItems(getAccessToken, cardId, checklistId, { itemIds }),
+    onMutate: async ({ checklistId, itemIds }) => {
+      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
+      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
+      if (previousCard) {
+        queryClient.setQueryData<Card>(
+          ['card', cardId],
+          reorderChecklistItemsInCard(previousCard, checklistId, itemIds),
+        );
+      }
+      return { previousCard };
+    },
+    onError: (err, _variables, context) => {
+      if (context?.previousCard) {
+        queryClient.setQueryData(['card', cardId], context.previousCard);
+      }
+      onError(err);
+    },
+    onSuccess: (result) => {
+      queryClient.setQueryData(['card', cardId], result.card);
+      onClearError();
+    },
+    onSettled: () => {
+      void invalidateCardData();
+    },
+  });
+
   const checklistProgress = getChecklistProgress({
     checklists: card.checklists.map((checklist) => ({
       ...checklist,
@@ -214,7 +244,7 @@ export function ChecklistsSection({
             </div>
 
             <ul className="space-y-1">
-              {displayedItems.map((item) => {
+              {displayedItems.map((item, index) => {
                 const isChecked = item.checked;
                 const isDeclined = item.declined;
                 const applyMarks = (marks: { checked: boolean; declined: boolean }) => {
@@ -225,6 +255,17 @@ export function ChecklistsSection({
                     checked: marks.checked,
                     declined: marks.declined,
                   });
+                };
+                const moveItem = (targetIndex: number) => {
+                  const ids = displayedItems.map((entry) => entry.id);
+                  const currentId = ids[index];
+                  const targetId = ids[targetIndex];
+                  if (currentId === undefined || targetId === undefined) {
+                    return;
+                  }
+                  ids[index] = targetId;
+                  ids[targetIndex] = currentId;
+                  reorderItemsMutation.mutate({ checklistId: checklist.id, itemIds: ids });
                 };
                 return (
                   <li key={item.id} className="group/item flex items-center justify-between gap-2">
@@ -253,6 +294,30 @@ export function ChecklistsSection({
                         });
                       }}
                     />
+                    {displayedItems.length > 1 ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Move ${item.text} up`}
+                          disabled={index === 0 || reorderItemsMutation.isPending}
+                          onClick={() => moveItem(index - 1)}
+                          className="min-h-11 min-w-9 rounded-lg px-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
+                        >
+                          <span aria-hidden="true">↑</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${item.text} down`}
+                          disabled={
+                            index === displayedItems.length - 1 || reorderItemsMutation.isPending
+                          }
+                          onClick={() => moveItem(index + 1)}
+                          className="min-h-11 min-w-9 rounded-lg px-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
+                        >
+                          <span aria-hidden="true">↓</span>
+                        </button>
+                      </div>
+                    ) : null}
                     <button
                       type="button"
                       aria-label={`Delete item ${item.text}`}

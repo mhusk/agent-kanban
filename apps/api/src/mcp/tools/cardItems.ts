@@ -16,6 +16,7 @@ import {
   deleteCardLinkHandler,
   deleteChecklistHandler,
   deleteChecklistItemHandler,
+  reorderChecklistItemsHandler,
   updateChecklistHandler,
   updateChecklistItemHandler,
 } from '../../handlers/checklists.js';
@@ -56,7 +57,7 @@ export function registerCardItemTools(ctx: McpToolContext): void {
     'manage_checklist',
     {
       description:
-        'Create, update, or delete checklists and checklist items. An item is unanswered (both false), yes (`checked: true`, which clears no), or no (`declined: true`, which clears yes). `checked: false` clears yes and leaves no. `declined: false` clears no and leaves yes. Both true is rejected. Optional `due` is YYYY-MM-DD or null. Pass optional `idempotencyKey` for safe retries (`replayed: true` on replay).',
+        'Create, update, reorder, or delete checklists and checklist items. An item is unanswered (both false), yes (`checked: true`, which clears no), or no (`declined: true`, which clears yes). `checked: false` clears yes and leaves no. `declined: false` clears no and leaves yes. Both true is rejected. Optional `due` is YYYY-MM-DD or null. For `add_item`, optionally pass one of `position` (0-based index; 0 = top; >= length appends), `afterItemId`, or `beforeItemId` to insert in place instead of appending. For `reorder_items`, pass either `itemIds` (complete exact permutation of existing item IDs) or `itemId` with one of `position`, `afterItemId`, or `beforeItemId`. Pass optional `idempotencyKey` for safe retries (`replayed: true` on replay).',
       inputSchema: {
         action: z.enum([
           'create_checklist',
@@ -65,6 +66,7 @@ export function registerCardItemTools(ctx: McpToolContext): void {
           'add_item',
           'update_item',
           'delete_item',
+          'reorder_items',
         ]),
         cardId: EntityIdSchema,
         checklistId: EntityIdSchema.optional(),
@@ -97,6 +99,38 @@ export function registerCardItemTools(ctx: McpToolContext): void {
           .optional()
           .describe('No when true (clears yes). False clears no and leaves yes.'),
         due: IsoDateOnlySchema.nullable().optional(),
+        position: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            '0-based target index for add_item or single-item reorder_items (0 = top; values >= length append). Mutually exclusive with afterItemId and beforeItemId.',
+          ),
+        afterItemId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe(
+            'Insert or move item immediately after this checklist item ID (for add_item or single-item reorder_items). Mutually exclusive with position and beforeItemId.',
+          ),
+        beforeItemId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe(
+            'Insert or move item immediately before this checklist item ID (for add_item or single-item reorder_items). Mutually exclusive with position and afterItemId.',
+          ),
+        itemIds: z
+          .array(z.string().trim().min(1).max(128))
+          .optional()
+          .describe(
+            'Complete ordered list of all existing checklist item IDs for reorder_items (exact permutation; mutually exclusive with itemId/position/afterItemId/beforeItemId).',
+          ),
         ifUpdatedAt: IsoDateTimeSchema.optional(),
         idempotencyKey: idempotencyKeyInputSchema().optional(),
         note: NoteSchema.optional(),
@@ -129,6 +163,15 @@ export function registerCardItemTools(ctx: McpToolContext): void {
             break;
           case 'delete_item':
             res = await deleteChecklistItemHandler(auth, cardId, checklistId, itemId, rest, deps);
+            break;
+          case 'reorder_items':
+            res = await reorderChecklistItemsHandler(
+              auth,
+              cardId,
+              checklistId,
+              { ...rest, ...(itemId !== undefined ? { itemId } : {}) },
+              deps,
+            );
             break;
         }
         return { ...res.body, replayed: res.replayed };

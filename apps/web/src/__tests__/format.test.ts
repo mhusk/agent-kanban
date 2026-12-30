@@ -176,6 +176,27 @@ describe('formatActivitySummary', () => {
     expect(
       formatActivitySummary(
         {
+          action: 'card.checklist_updated',
+          diff: {
+            checklist: {
+              from: {
+                title: 'Monthly maintenance',
+                items: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
+              },
+              to: {
+                title: 'Monthly maintenance',
+                items: [{ id: 'b' }, { id: 'a' }, { id: 'c' }],
+              },
+            },
+          },
+        },
+        USERS_BY_ID,
+      ).headline,
+    ).toBe('reordered checklist "Monthly maintenance"');
+
+    expect(
+      formatActivitySummary(
+        {
           action: 'card.checklist_item_updated',
           diff: {
             checklistItem: {

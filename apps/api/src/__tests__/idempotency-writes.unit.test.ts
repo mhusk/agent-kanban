@@ -8,6 +8,7 @@ import {
   createChecklistHandler,
   deleteCardLinkHandler,
   deleteChecklistItemHandler,
+  reorderChecklistItemsHandler,
   updateChecklistItemHandler,
 } from '../handlers/checklists.js';
 import { createCardCommentHandler } from '../handlers/comments.js';
@@ -563,5 +564,221 @@ describe('Write idempotency and comment PublicCard presentation', () => {
       });
       expect(props?.idempotencyKey?.$ref).toBeUndefined();
     }
+  });
+
+  it('positions checklist items on add, reorders items, replays idempotently, and validates errors', async () => {
+    const card = makeCard({
+      id: 'card-pos',
+      checklists: [
+        {
+          id: 'chk-1',
+          title: 'Monthly maintenance',
+          items: [
+            { id: 'item-1', text: 'Disposal', checked: false, declined: false, due: null },
+            { id: 'item-2', text: 'Shower', checked: false, declined: false, due: null },
+          ],
+        },
+      ],
+    });
+    const { db } = createFakeFirestore({ 'cards/card-pos': card });
+
+    let tick = 0;
+    const nowFn = () => {
+      tick += 1;
+      return new Date(Date.parse('2026-05-01T12:00:00.000Z') + tick * 1000);
+    };
+    const baseDeps = { db, now: nowFn, householdTimezone: 'UTC' };
+    const agentCaller = toMcpAgentAuth(alexAuth, undefined, 'Checklist Bot');
+
+    // Insert at position 0 (with idempotent replay)
+    const addTop1 = await addChecklistItemHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { text: 'Check breakers', position: 0 },
+      { ...baseDeps, idempotencyKey: 'pos-top-1' },
+    );
+    const addTop2 = await addChecklistItemHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { text: 'Check breakers', position: 0 },
+      { ...baseDeps, idempotencyKey: 'pos-top-1' },
+    );
+    expect(addTop1.replayed).toBe(false);
+    expect(addTop2.replayed).toBe(true);
+    expect(addTop2.body.item.id).toBe(addTop1.body.item.id);
+    expect(addTop2.body.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+      'Check breakers',
+      'Disposal',
+      'Shower',
+    ]);
+
+    // Insert afterItemId
+    const addAfter = await addChecklistItemHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { text: 'Run washer clean cycle', afterItemId: 'item-1' },
+      baseDeps,
+    );
+    expect(addAfter.body.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+      'Check breakers',
+      'Disposal',
+      'Run washer clean cycle',
+      'Shower',
+    ]);
+
+    // Insert beforeItemId
+    const addBefore = await addChecklistItemHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { text: 'Test GFCI', beforeItemId: 'item-2' },
+      baseDeps,
+    );
+    expect(addBefore.body.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+      'Check breakers',
+      'Disposal',
+      'Run washer clean cycle',
+      'Test GFCI',
+      'Shower',
+    ]);
+
+    const currentIds = addBefore.body.card.checklists[0]!.items.map((item) => item.id);
+    const topId = addTop1.body.item.id;
+    const afterId = addAfter.body.item.id;
+    const beforeId = addBefore.body.item.id;
+
+    // Full itemIds permutation + idempotent replay
+    const reorderedIds = ['item-2', beforeId, afterId, 'item-1', topId];
+    const reorder1 = await reorderChecklistItemsHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { itemIds: reorderedIds },
+      { ...baseDeps, idempotencyKey: 'reorder-full-1' },
+    );
+    const reorder2 = await reorderChecklistItemsHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { itemIds: reorderedIds },
+      { ...baseDeps, idempotencyKey: 'reorder-full-1' },
+    );
+    expect(reorder1.replayed).toBe(false);
+    expect(reorder2.replayed).toBe(true);
+    expect(reorder2.body.checklist.items.map((item) => item.id)).toEqual(reorderedIds);
+
+    // Single-item move by position (move topId from last index to 0)
+    const movePos = await reorderChecklistItemsHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { itemId: topId, position: 0 },
+      baseDeps,
+    );
+    expect(movePos.body.checklist.items.map((item) => item.id)).toEqual([
+      topId,
+      'item-2',
+      beforeId,
+      afterId,
+      'item-1',
+    ]);
+
+    // Single-item move afterItemId
+    const moveAfter = await reorderChecklistItemsHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { itemId: 'item-1', afterItemId: topId },
+      baseDeps,
+    );
+    expect(moveAfter.body.checklist.items.map((item) => item.id)).toEqual([
+      topId,
+      'item-1',
+      'item-2',
+      beforeId,
+      afterId,
+    ]);
+
+    // Single-item move beforeItemId
+    const moveBefore = await reorderChecklistItemsHandler(
+      agentCaller,
+      'card-pos',
+      'chk-1',
+      { itemId: afterId, beforeItemId: 'item-2' },
+      baseDeps,
+    );
+    expect(moveBefore.body.checklist.items.map((item) => item.id)).toEqual([
+      topId,
+      'item-1',
+      afterId,
+      'item-2',
+      beforeId,
+    ]);
+
+    // Duplicate itemIds -> 400 VALIDATION_ERROR
+    await expect(
+      reorderChecklistItemsHandler(
+        agentCaller,
+        'card-pos',
+        'chk-1',
+        { itemIds: [topId, topId, 'item-1', afterId, 'item-2'] },
+        baseDeps,
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'VALIDATION_ERROR' });
+
+    // Unknown and missing itemIds -> 400 VALIDATION_ERROR
+    await expect(
+      reorderChecklistItemsHandler(
+        agentCaller,
+        'card-pos',
+        'chk-1',
+        { itemIds: ['unknown-id', ...currentIds.slice(1)] },
+        baseDeps,
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'VALIDATION_ERROR' });
+
+    await expect(
+      reorderChecklistItemsHandler(
+        agentCaller,
+        'card-pos',
+        'chk-1',
+        { itemIds: currentIds.slice(0, -1) },
+        baseDeps,
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'VALIDATION_ERROR' });
+
+    // Missing anchor item on add / reorder -> 404 CHECKLIST_ITEM_NOT_FOUND
+    await expect(
+      addChecklistItemHandler(
+        agentCaller,
+        'card-pos',
+        'chk-1',
+        { text: 'Missing anchor', afterItemId: 'missing-item' },
+        baseDeps,
+      ),
+    ).rejects.toMatchObject({ statusCode: 404, code: 'CHECKLIST_ITEM_NOT_FOUND' });
+
+    await expect(
+      reorderChecklistItemsHandler(
+        agentCaller,
+        'card-pos',
+        'chk-1',
+        { itemId: 'item-1', beforeItemId: 'missing-item' },
+        baseDeps,
+      ),
+    ).rejects.toMatchObject({ statusCode: 404, code: 'CHECKLIST_ITEM_NOT_FOUND' });
+
+    await expect(
+      reorderChecklistItemsHandler(
+        agentCaller,
+        'card-pos',
+        'chk-1',
+        { itemId: 'missing-item', position: 0 },
+        baseDeps,
+      ),
+    ).rejects.toMatchObject({ statusCode: 404, code: 'CHECKLIST_ITEM_NOT_FOUND' });
   });
 });

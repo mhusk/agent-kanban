@@ -122,6 +122,15 @@ describe('MCP schedule fields are consolidated and independent', () => {
     for (const legacy of ['checkBackAt', 'followUpAt', 'deferUntil', 'actionableFrom'] as const) {
       expect(itemProperties[legacy], `bulk ${legacy} must not be exposed on MCP`).toBeUndefined();
     }
+
+    const manageChecklist = tools.find((entry) => entry.name === 'manage_checklist');
+    const checklistProps = toolProperties(manageChecklist?.inputSchema);
+    for (const key of ['position', 'afterItemId', 'beforeItemId', 'itemIds'] as const) {
+      const field = checklistProps[key];
+      expect(field, `manage_checklist.${key} should be exposed`).toBeDefined();
+      expect(schemaHasRef(field), `manage_checklist.${key} ${JSON.stringify(field)}`).toBe(false);
+      expect(JSON.stringify(field)).toContain('description');
+    }
   });
 });
 

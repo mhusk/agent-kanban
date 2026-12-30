@@ -1801,4 +1801,171 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       await client.close();
     }
   });
+
+  it('positions checklist items on add_item and reorders via manage_checklist reorder_items with idempotency', async () => {
+    const client = await connectMcpClient(alexToken);
+    try {
+      const created = await client.callTool({
+        name: 'create_card',
+        arguments: {
+          title: 'Monthly home checklist',
+          assignedUserIds: ['user-alex'],
+          checklists: [
+            {
+              title: 'Monthly maintenance',
+              items: [{ text: 'Disposal' }, { text: 'Shower' }],
+            },
+          ],
+        },
+      });
+      expect((created as { isError?: boolean }).isError).not.toBe(true);
+      const card = parseToolText<{ id: string; card: PublicCard }>(created).card;
+      const checklist = card.checklists[0]!;
+      const disposalId = checklist.items[0]!.id;
+      const showerId = checklist.items[1]!.id;
+
+      // Insert afterItemId: Disposal -> Washing machine -> Shower
+      const addedAfter = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'add_item',
+          cardId: card.id,
+          checklistId: checklist.id,
+          text: 'Washing machine: run a cleaning cycle',
+          afterItemId: disposalId,
+          idempotencyKey: 'mcp-pos-after-1',
+        },
+      });
+      expect((addedAfter as { isError?: boolean }).isError).not.toBe(true);
+      const addedAfterBody = parseToolText<{
+        card: PublicCard;
+        item: { id: string; text: string };
+      }>(addedAfter);
+      expect(addedAfterBody.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+        'Disposal',
+        'Washing machine: run a cleaning cycle',
+        'Shower',
+      ]);
+
+      // Replay idempotently
+      const addedAfterReplay = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'add_item',
+          cardId: card.id,
+          checklistId: checklist.id,
+          text: 'Washing machine: run a cleaning cycle',
+          afterItemId: disposalId,
+          idempotencyKey: 'mcp-pos-after-1',
+        },
+      });
+      expect((addedAfterReplay as { isError?: boolean }).isError).not.toBe(true);
+      const replayBody = parseToolText<{
+        card: PublicCard;
+        item: { id: string; text: string };
+      }>(addedAfterReplay);
+      expect(replayBody.item.id).toBe(addedAfterBody.item.id);
+      expect(replayBody.card.checklists[0]?.items).toHaveLength(3);
+
+      // Insert at position 0
+      const addedTop = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'add_item',
+          cardId: card.id,
+          checklistId: checklist.id,
+          text: 'Smoke detector check',
+          position: 0,
+        },
+      });
+      expect((addedTop as { isError?: boolean }).isError).not.toBe(true);
+      const addedTopBody = parseToolText<{ card: PublicCard; item: { id: string } }>(addedTop);
+      expect(addedTopBody.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+        'Smoke detector check',
+        'Disposal',
+        'Washing machine: run a cleaning cycle',
+        'Shower',
+      ]);
+
+      // Insert beforeItemId
+      const addedBefore = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'add_item',
+          cardId: card.id,
+          checklistId: checklist.id,
+          text: 'Bathroom fan dust',
+          beforeItemId: showerId,
+        },
+      });
+      expect((addedBefore as { isError?: boolean }).isError).not.toBe(true);
+      const addedBeforeBody = parseToolText<{ card: PublicCard; item: { id: string } }>(
+        addedBefore,
+      );
+      expect(addedBeforeBody.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+        'Smoke detector check',
+        'Disposal',
+        'Washing machine: run a cleaning cycle',
+        'Bathroom fan dust',
+        'Shower',
+      ]);
+
+      const washerId = addedAfterBody.item.id;
+      const topId = addedTopBody.item.id;
+      const fanId = addedBeforeBody.item.id;
+
+      // Single-item reorder via reorder_items
+      const singleMove = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'reorder_items',
+          cardId: card.id,
+          checklistId: checklist.id,
+          itemId: showerId,
+          position: 0,
+        },
+      });
+      expect((singleMove as { isError?: boolean }).isError).not.toBe(true);
+      const singleMoveBody = parseToolText<{ card: PublicCard }>(singleMove);
+      expect(singleMoveBody.card.checklists[0]?.items.map((item) => item.id)).toEqual([
+        showerId,
+        topId,
+        disposalId,
+        washerId,
+        fanId,
+      ]);
+
+      // Full permutation reorder_items + idempotencyKey replay
+      const targetOrder = [fanId, washerId, disposalId, topId, showerId];
+      const perm1 = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'reorder_items',
+          cardId: card.id,
+          checklistId: checklist.id,
+          itemIds: targetOrder,
+          idempotencyKey: 'mcp-reorder-perm-1',
+        },
+      });
+      const perm2 = await client.callTool({
+        name: 'manage_checklist',
+        arguments: {
+          action: 'reorder_items',
+          cardId: card.id,
+          checklistId: checklist.id,
+          itemIds: targetOrder,
+          idempotencyKey: 'mcp-reorder-perm-1',
+        },
+      });
+      expect((perm1 as { isError?: boolean }).isError).not.toBe(true);
+      expect((perm2 as { isError?: boolean }).isError).not.toBe(true);
+      const perm1Body = parseToolText<{ card: PublicCard }>(perm1);
+      const perm2Body = parseToolText<{ card: PublicCard }>(perm2);
+      expect(perm1Body.card.checklists[0]?.items.map((item) => item.id)).toEqual(targetOrder);
+      expect(perm2Body.card.checklists[0]?.items.map((item) => item.id)).toEqual(targetOrder);
+      expect(perm2Body.card.updatedAt).toBe(perm1Body.card.updatedAt);
+    } finally {
+      await client.close();
+    }
+  });
 });

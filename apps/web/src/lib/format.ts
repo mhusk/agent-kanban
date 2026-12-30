@@ -545,6 +545,31 @@ export function formatActivitySummary(
           details: [],
         };
       }
+      const fromItems = asRecord(diff.checklist?.from)?.items;
+      const toItems = asRecord(diff.checklist?.to)?.items;
+      if (
+        Array.isArray(fromItems) &&
+        Array.isArray(toItems) &&
+        fromItems.length === toItems.length
+      ) {
+        const fromIds = fromItems
+          .map((item) => getStringField(item, 'id'))
+          .filter((id): id is string => id !== null);
+        const toIds = toItems
+          .map((item) => getStringField(item, 'id'))
+          .filter((id): id is string => id !== null);
+        if (fromIds.length === fromItems.length && toIds.length === toItems.length) {
+          const fromSet = new Set(fromIds);
+          const sameSet = fromIds.length === fromSet.size && toIds.every((id) => fromSet.has(id));
+          const orderChanged = fromIds.some((id, index) => id !== toIds[index]);
+          if (sameSet && orderChanged) {
+            return {
+              headline: toTitle ? `reordered checklist "${toTitle}"` : 'reordered a checklist',
+              details: [],
+            };
+          }
+        }
+      }
       return {
         headline: toTitle ? `updated checklist "${toTitle}"` : 'updated a checklist',
         details: [],

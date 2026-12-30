@@ -31,6 +31,7 @@ import {
   PushConfigResponseSchema,
   RecurrenceSchema,
   RenameTagInputSchema,
+  ReorderChecklistItemsInputSchema,
   RescoreCardInputSchema,
   SearchCardsQuerySchema,
   SubscriptionFiltersSchema,
@@ -1228,5 +1229,161 @@ describe('Push schemas', () => {
       subscriptionCount: 0,
       unreadCount: 0,
     });
+  });
+});
+
+describe('Checklist item positioning and reorder schemas', () => {
+  it('validates optional placement fields on CreateChecklistItemInputSchema', () => {
+    expect(
+      CreateChecklistItemInputSchema.parse({
+        text: 'First task',
+        position: 0,
+      }),
+    ).toMatchObject({ text: 'First task', position: 0 });
+
+    expect(
+      CreateChecklistItemInputSchema.parse({
+        text: 'After disposal',
+        afterItemId: 'item-disposal',
+      }),
+    ).toMatchObject({ text: 'After disposal', afterItemId: 'item-disposal' });
+
+    expect(
+      CreateChecklistItemInputSchema.parse({
+        text: 'Before shower',
+        beforeItemId: 'item-shower',
+      }),
+    ).toMatchObject({ text: 'Before shower', beforeItemId: 'item-shower' });
+
+    expect(
+      CreateChecklistItemInputSchema.safeParse({
+        text: 'Bad negative',
+        position: -1,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreateChecklistItemInputSchema.safeParse({
+        text: 'Bad float',
+        position: 1.5,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreateChecklistItemInputSchema.safeParse({
+        text: 'Too many placements',
+        position: 0,
+        afterItemId: 'item-a',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreateChecklistItemInputSchema.safeParse({
+        text: 'Conflicting anchors',
+        afterItemId: 'item-a',
+        beforeItemId: 'item-b',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreateChecklistItemInputSchema.safeParse({
+        text: 'Position and before',
+        position: 1,
+        beforeItemId: 'item-b',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates full-permutation and single-item modes on ReorderChecklistItemsInputSchema', () => {
+    expect(
+      ReorderChecklistItemsInputSchema.parse({
+        itemIds: ['item-b', 'item-a', 'item-c'],
+      }),
+    ).toEqual({ itemIds: ['item-b', 'item-a', 'item-c'] });
+
+    expect(
+      ReorderChecklistItemsInputSchema.parse({
+        itemId: 'item-c',
+        position: 0,
+      }),
+    ).toEqual({ itemId: 'item-c', position: 0 });
+
+    expect(
+      ReorderChecklistItemsInputSchema.parse({
+        itemId: 'item-c',
+        afterItemId: 'item-a',
+      }),
+    ).toEqual({ itemId: 'item-c', afterItemId: 'item-a' });
+
+    expect(
+      ReorderChecklistItemsInputSchema.parse({
+        itemId: 'item-c',
+        beforeItemId: 'item-b',
+      }),
+    ).toEqual({ itemId: 'item-c', beforeItemId: 'item-b' });
+
+    // Empty input is rejected; empty itemIds is valid for an empty checklist (exact permutation checked by handler)
+    expect(ReorderChecklistItemsInputSchema.safeParse({}).success).toBe(false);
+    expect(ReorderChecklistItemsInputSchema.safeParse({ itemIds: [] }).success).toBe(true);
+
+    // Mixing itemIds with single-item fields
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemIds: ['item-a', 'item-b'],
+        itemId: 'item-a',
+        position: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemIds: ['item-a', 'item-b'],
+        afterItemId: 'item-a',
+      }).success,
+    ).toBe(false);
+
+    // Missing or multiple placement fields in single-item mode
+    expect(ReorderChecklistItemsInputSchema.safeParse({ itemId: 'item-a' }).success).toBe(false);
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemId: 'item-a',
+        position: 0,
+        afterItemId: 'item-b',
+      }).success,
+    ).toBe(false);
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemId: 'item-a',
+        afterItemId: 'item-b',
+        beforeItemId: 'item-c',
+      }).success,
+    ).toBe(false);
+
+    // Self-relative anchors
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemId: 'item-a',
+        afterItemId: 'item-a',
+      }).success,
+    ).toBe(false);
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemId: 'item-a',
+        beforeItemId: 'item-a',
+      }).success,
+    ).toBe(false);
+
+    // Invalid position values
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemId: 'item-a',
+        position: -2,
+      }).success,
+    ).toBe(false);
+    expect(
+      ReorderChecklistItemsInputSchema.safeParse({
+        itemId: 'item-a',
+        position: 0.5,
+      }).success,
+    ).toBe(false);
   });
 });

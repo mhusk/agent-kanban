@@ -31,6 +31,7 @@ import {
   deleteCardLinkHandler,
   deleteChecklistHandler,
   deleteChecklistItemHandler,
+  reorderChecklistItemsHandler,
   updateChecklistHandler,
   updateChecklistItemHandler,
 } from '../handlers/checklists.js';
@@ -364,6 +365,27 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
       const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
       const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await addChecklistItemHandler(
+        auth,
+        req.params.id,
+        req.params.checklistId,
+        req.body,
+        {
+          idempotencyKey,
+          householdTimezone,
+        },
+      );
+      sendIdempotent(res, result);
+    }),
+  );
+
+  router.post(
+    '/cards/:id/checklists/:checklistId/items/reorder',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const auth = requireReqAuth(req);
+      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
+      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
+      const result = await reorderChecklistItemsHandler(
         auth,
         req.params.id,
         req.params.checklistId,

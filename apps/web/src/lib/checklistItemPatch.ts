@@ -61,3 +61,29 @@ export function patchChecklistItem(
     overdueNotifiedAt: dueChanged ? null : card.overdueNotifiedAt,
   };
 }
+
+export function reorderChecklistItemsInCard(
+  card: Card,
+  checklistId: string,
+  itemIds: readonly string[],
+): Card {
+  return {
+    ...card,
+    checklists: card.checklists.map((checklist) => {
+      if (checklist.id !== checklistId || itemIds.length !== checklist.items.length) {
+        return checklist;
+      }
+      const itemsById = new Map(checklist.items.map((item) => [item.id, item]));
+      const reordered: ChecklistItem[] = [];
+      for (const id of itemIds) {
+        const match = itemsById.get(id);
+        if (!match) {
+          return checklist;
+        }
+        itemsById.delete(id);
+        reordered.push(match);
+      }
+      return { ...checklist, items: reordered };
+    }),
+  };
+}

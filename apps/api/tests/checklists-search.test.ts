@@ -946,4 +946,202 @@ describe('Checklists CRUD/toggle, link attachments & full-text token search (Emu
         ?.priorityEscalatedNotifiedAt,
     ).toBeNull();
   });
+
+  it('positions checklist items on add, reorders via REST, enforces idempotency, and isolates visibility', async () => {
+    const created = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Kitchen routine',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: [],
+        checklists: [
+          {
+            title: 'Monthly maintenance',
+            items: [{ text: 'Disposal' }, { text: 'Shower' }],
+          },
+        ],
+      },
+    });
+    expect(created.status).toBe(201);
+    const cardId = created.data.card.id;
+    const checklist = created.data.card.checklists[0]!;
+    const disposalId = checklist.items[0]!.id;
+    const showerId = checklist.items[1]!.id;
+
+    // position: 0
+    const addTop = await apiRequest<{ card: Card; item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items`,
+      { method: 'POST', token: alexToken, body: { text: 'Sink trap', position: 0 } },
+    );
+    expect(addTop.status).toBe(201);
+    expect(addTop.data.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+      'Sink trap',
+      'Disposal',
+      'Shower',
+    ]);
+
+    // afterItemId
+    const addAfter = await apiRequest<{ card: Card; item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { text: 'Washing machine: run a cleaning cycle', afterItemId: disposalId },
+      },
+    );
+    expect(addAfter.status).toBe(201);
+    expect(addAfter.data.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+      'Sink trap',
+      'Disposal',
+      'Washing machine: run a cleaning cycle',
+      'Shower',
+    ]);
+
+    // beforeItemId
+    const addBefore = await apiRequest<{ card: Card; item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { text: 'Check caulking', beforeItemId: showerId },
+      },
+    );
+    expect(addBefore.status).toBe(201);
+    expect(addBefore.data.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+      'Sink trap',
+      'Disposal',
+      'Washing machine: run a cleaning cycle',
+      'Check caulking',
+      'Shower',
+    ]);
+
+    // Out-of-bounds position appends
+    const addEnd = await apiRequest<{ card: Card; item: ChecklistItem }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items`,
+      { method: 'POST', token: alexToken, body: { text: 'Vent hood filter', position: 99 } },
+    );
+    expect(addEnd.status).toBe(201);
+    expect(addEnd.data.card.checklists[0]?.items.map((item) => item.text)).toEqual([
+      'Sink trap',
+      'Disposal',
+      'Washing machine: run a cleaning cycle',
+      'Check caulking',
+      'Shower',
+      'Vent hood filter',
+    ]);
+
+    // Unknown afterItemId -> 404
+    const missingAnchor = await apiRequest<ApiErrorBody>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { text: 'Should fail', afterItemId: 'does-not-exist' },
+      },
+    );
+    expect(missingAnchor.status).toBe(404);
+    expect(missingAnchor.data.error.code).toBe('CHECKLIST_ITEM_NOT_FOUND');
+
+    // Conflicting placement fields -> 400
+    const conflict = await apiRequest<ApiErrorBody>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items`,
+      {
+        method: 'POST',
+        token: alexToken,
+        body: { text: 'Should fail', position: 0, afterItemId: disposalId },
+      },
+    );
+    expect(conflict.status).toBe(400);
+    expect(conflict.data.error.code).toBe('VALIDATION_ERROR');
+
+    // Full itemIds permutation + Idempotency-Key replay
+    const topId = addTop.data.item.id;
+    const washerId = addAfter.data.item.id;
+    const caulkId = addBefore.data.item.id;
+    const ventId = addEnd.data.item.id;
+    const reordered = [ventId, showerId, caulkId, washerId, disposalId, topId];
+
+    const perm1 = await apiRequest<{ card: Card; checklist: Checklist }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/reorder`,
+      {
+        method: 'POST',
+        token: alexToken,
+        headers: { 'idempotency-key': 'rest-reorder-perm-1' },
+        body: { itemIds: reordered },
+      },
+    );
+    const perm2 = await apiRequest<{ card: Card; checklist: Checklist }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/reorder`,
+      {
+        method: 'POST',
+        token: alexToken,
+        headers: { 'idempotency-key': 'rest-reorder-perm-1' },
+        body: { itemIds: reordered },
+      },
+    );
+    expect(perm1.status).toBe(200);
+    expect(perm2.status).toBe(200);
+    expect(perm2.headers.get('x-idempotent-replay')).toBe('true');
+    expect(perm1.data.checklist.items.map((item) => item.id)).toEqual(reordered);
+    expect(perm2.data.card.updatedAt).toBe(perm1.data.card.updatedAt);
+
+    // Single-item moves: position, afterItemId, beforeItemId
+    const movedPos = await apiRequest<{ checklist: Checklist }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/reorder`,
+      { method: 'POST', token: alexToken, body: { itemId: topId, position: 0 } },
+    );
+    expect(movedPos.status).toBe(200);
+    expect(movedPos.data.checklist.items.map((item) => item.id)).toEqual([
+      topId,
+      ventId,
+      showerId,
+      caulkId,
+      washerId,
+      disposalId,
+    ]);
+
+    const movedAfter = await apiRequest<{ checklist: Checklist }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/reorder`,
+      { method: 'POST', token: alexToken, body: { itemId: disposalId, afterItemId: topId } },
+    );
+    expect(movedAfter.status).toBe(200);
+    expect(movedAfter.data.checklist.items.map((item) => item.id)).toEqual([
+      topId,
+      disposalId,
+      ventId,
+      showerId,
+      caulkId,
+      washerId,
+    ]);
+
+    const movedBefore = await apiRequest<{ checklist: Checklist }>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/reorder`,
+      { method: 'POST', token: alexToken, body: { itemId: washerId, beforeItemId: showerId } },
+    );
+    expect(movedBefore.status).toBe(200);
+    expect(movedBefore.data.checklist.items.map((item) => item.id)).toEqual([
+      topId,
+      disposalId,
+      ventId,
+      washerId,
+      showerId,
+      caulkId,
+    ]);
+
+    // Permutation validation error -> 400
+    const badPerm = await apiRequest<ApiErrorBody>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/reorder`,
+      { method: 'POST', token: alexToken, body: { itemIds: [topId, disposalId] } },
+    );
+    expect(badPerm.status).toBe(400);
+    expect(badPerm.data.error.code).toBe('VALIDATION_ERROR');
+
+    // Visibility isolation: Sam gets 404 on Alex's private card
+    const samReorder = await apiRequest<ApiErrorBody>(
+      `/api/cards/${cardId}/checklists/${checklist.id}/items/reorder`,
+      { method: 'POST', token: samToken, body: { itemIds: reordered } },
+    );
+    expect(samReorder.status).toBe(404);
+  });
 });
