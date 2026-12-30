@@ -1,10 +1,37 @@
-import { describe, expect, it } from 'vitest';
+/**
+ * @vitest-environment happy-dom
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PushConfigResponse } from '@agent-kanban/shared';
+
+const apiMocks = vi.hoisted(() => ({
+  fetchPushConfig: vi.fn(),
+  savePushSubscription: vi.fn(),
+  removePushSubscription: vi.fn(),
+  sendTestPushNotification: vi.fn(),
+}));
+
+vi.mock('../lib/api.js', () => ({
+  fetchPushConfig: apiMocks.fetchPushConfig,
+  savePushSubscription: apiMocks.savePushSubscription,
+  removePushSubscription: apiMocks.removePushSubscription,
+  sendTestPushNotification: apiMocks.sendTestPushNotification,
+}));
+
 import {
+  buildPushSubscriptionFingerprint,
+  cleanupPushOnSignOut,
+  clearSyncedPushFingerprint,
   describePushUiState,
   extractPushSubscriptionInput,
   formatDeviceCount,
+  getSyncedPushFingerprint,
   resolvePushUiState,
+  resyncPushOnLaunch,
+  setSyncedPushFingerprint,
   shouldAckPushOnVisible,
+  subscribeCurrentDevice,
+  unsubscribeCurrentDevice,
   urlBase64ToUint8Array,
   type PushCapabilities,
 } from '../lib/pushClient.js';
@@ -211,5 +238,216 @@ describe('pushClient state helpers', () => {
         keys: { p256dh: 'key-p256dh' },
       }),
     ).toBeNull();
+  });
+});
+
+interface MockPushSub {
+  endpoint: string;
+  options: { applicationServerKey: ArrayBuffer | null };
+  toJSON: () => PushSubscriptionJSON;
+  unsubscribe: ReturnType<typeof vi.fn>;
+}
+
+function makeMockSubscription(overrides: {
+  endpoint?: string;
+  p256dh?: string;
+  auth?: string;
+  expirationTime?: number | null;
+  publicKey?: string;
+}): MockPushSub {
+  const endpoint = overrides.endpoint ?? 'https://push.example.test/sub/1';
+  const p256dh = overrides.p256dh ?? 'p256dh-key-1';
+  const auth = overrides.auth ?? 'auth-key-1';
+  const expirationTime = overrides.expirationTime ?? null;
+  const keyBuffer = overrides.publicKey ? urlBase64ToUint8Array(overrides.publicKey).buffer : null;
+
+  return {
+    endpoint,
+    options: { applicationServerKey: keyBuffer },
+    toJSON: () => ({
+      endpoint,
+      expirationTime,
+      keys: { p256dh, auth },
+    }),
+    unsubscribe: vi.fn().mockResolvedValue(true),
+  };
+}
+
+describe('pushClient subscription fingerprint caching & resync', () => {
+  const getAccessToken = vi.fn().mockResolvedValue('test-token');
+  const publicKeyA = 'AAAA';
+  const publicKeyB = 'BBBB';
+  let currentSub: MockPushSub | null = null;
+  let subscribeMock: ReturnType<typeof vi.fn>;
+  let clearAppBadgeMock: ReturnType<typeof vi.fn>;
+
+  function setNotificationPermission(permission: NotificationPermission) {
+    Object.defineProperty(globalThis, 'Notification', {
+      configurable: true,
+      writable: true,
+      value: { permission },
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    currentSub = makeMockSubscription({ publicKey: publicKeyA });
+    subscribeMock = vi.fn(async (options?: { applicationServerKey?: Uint8Array }) => {
+      const nextSub = makeMockSubscription({
+        endpoint: 'https://push.example.test/sub/new',
+        p256dh: 'p256dh-new',
+        auth: 'auth-new',
+      });
+      if (options?.applicationServerKey) {
+        nextSub.options.applicationServerKey = options.applicationServerKey.buffer as ArrayBuffer;
+      }
+      currentSub = nextSub;
+      return nextSub;
+    });
+    clearAppBadgeMock = vi.fn().mockResolvedValue(undefined);
+
+    setNotificationPermission('granted');
+    Object.defineProperty(window, 'PushManager', {
+      configurable: true,
+      writable: true,
+      value: function PushManager() {},
+    });
+
+    const registration = {
+      pushManager: {
+        getSubscription: vi.fn(async () => currentSub),
+        subscribe: subscribeMock,
+      },
+    };
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        ready: Promise.resolve(registration),
+        getRegistration: vi.fn().mockResolvedValue(registration),
+      },
+    });
+    Object.defineProperty(navigator, 'clearAppBadge', {
+      configurable: true,
+      writable: true,
+      value: clearAppBadgeMock,
+    });
+
+    apiMocks.savePushSubscription.mockResolvedValue({ ok: true, id: 'sub-1' });
+    apiMocks.removePushSubscription.mockResolvedValue({ deleted: true });
+    apiMocks.sendTestPushNotification.mockResolvedValue({
+      sent: 1,
+      failed: 0,
+      removed: 0,
+      unreadCount: 0,
+    });
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  function makeConfig(overrides: Partial<PushConfigResponse> = {}): PushConfigResponse {
+    return {
+      configured: true,
+      publicKey: publicKeyA,
+      subscriptionCount: 1,
+      unreadCount: 0,
+      ...overrides,
+    };
+  }
+
+  it('skips savePushSubscription when fingerprint matches and subscriptionCount > 0', async () => {
+    const config = makeConfig({ subscriptionCount: 1, unreadCount: 0 });
+    apiMocks.fetchPushConfig.mockResolvedValue(config);
+
+    // First launch: no cached fingerprint -> syncs and caches.
+    const first = await resyncPushOnLaunch(getAccessToken, 'user-alex');
+    expect(first).toEqual({ config, synced: true });
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(1);
+    expect(getSyncedPushFingerprint()).toBe(
+      buildPushSubscriptionFingerprint({
+        userId: 'user-alex',
+        publicKey: publicKeyA,
+        subscription: extractPushSubscriptionInput(currentSub!.toJSON())!,
+      }),
+    );
+
+    // Second launch: matching fingerprint and subscriptionCount > 0 -> skips POST.
+    const second = await resyncPushOnLaunch(getAccessToken, 'user-alex');
+    expect(second).toEqual({ config, synced: false });
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-syncs when userId changes even if browser subscription is unchanged', async () => {
+    const config = makeConfig({ subscriptionCount: 1 });
+    apiMocks.fetchPushConfig.mockResolvedValue(config);
+
+    await resyncPushOnLaunch(getAccessToken, 'user-alex');
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(1);
+
+    const switched = await resyncPushOnLaunch(getAccessToken, 'user-sam');
+    expect(switched.synced).toBe(true);
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-syncs when VAPID publicKey changes', async () => {
+    apiMocks.fetchPushConfig.mockResolvedValueOnce(makeConfig({ publicKey: publicKeyA }));
+    await resyncPushOnLaunch(getAccessToken, 'user-alex');
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(1);
+
+    apiMocks.fetchPushConfig.mockResolvedValueOnce(makeConfig({ publicKey: publicKeyB }));
+    const rotated = await resyncPushOnLaunch(getAccessToken, 'user-alex');
+    expect(rotated.synced).toBe(true);
+    expect(subscribeMock).toHaveBeenCalledTimes(1);
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-syncs when server subscriptionCount is 0 even if fingerprint matches', async () => {
+    const payload = extractPushSubscriptionInput(currentSub!.toJSON())!;
+    setSyncedPushFingerprint(
+      buildPushSubscriptionFingerprint({
+        userId: 'user-alex',
+        publicKey: publicKeyA,
+        subscription: payload,
+      }),
+    );
+    apiMocks.fetchPushConfig.mockResolvedValue(makeConfig({ subscriptionCount: 0 }));
+
+    const result = await resyncPushOnLaunch(getAccessToken, 'user-alex');
+    expect(result.synced).toBe(true);
+    expect(result.config?.subscriptionCount).toBe(1);
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears cached fingerprint in permission denied branch', async () => {
+    setSyncedPushFingerprint('stale-fingerprint');
+    setNotificationPermission('denied');
+
+    const result = await resyncPushOnLaunch(getAccessToken, 'user-alex');
+    expect(result).toEqual({ config: null, synced: false });
+    expect(getSyncedPushFingerprint()).toBeNull();
+    expect(apiMocks.removePushSubscription).toHaveBeenCalledTimes(1);
+    expect(clearAppBadgeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('caches fingerprint on subscribeCurrentDevice and clears on unsubscribe and sign-out', async () => {
+    clearSyncedPushFingerprint();
+    await subscribeCurrentDevice(publicKeyA, getAccessToken, 'user-alex');
+    expect(apiMocks.savePushSubscription).toHaveBeenCalledTimes(1);
+    expect(getSyncedPushFingerprint()).toBe(
+      buildPushSubscriptionFingerprint({
+        userId: 'user-alex',
+        publicKey: publicKeyA,
+        subscription: extractPushSubscriptionInput(currentSub!.toJSON())!,
+      }),
+    );
+
+    await unsubscribeCurrentDevice(getAccessToken);
+    expect(getSyncedPushFingerprint()).toBeNull();
+
+    setSyncedPushFingerprint('to-be-cleared-on-signout');
+    await cleanupPushOnSignOut(getAccessToken);
+    expect(getSyncedPushFingerprint()).toBeNull();
   });
 });

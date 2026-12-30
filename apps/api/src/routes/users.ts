@@ -32,6 +32,11 @@ export function createUsersRouter(configOverride?: AppConfig): Router {
         throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
       }
 
+      if (auth.user) {
+        res.status(200).json({ user: auth.user });
+        return;
+      }
+
       const snap = await getDb().collection('users').doc(auth.userId).get();
       if (!snap.exists) {
         throw new AppError(404, 'USER_NOT_FOUND', 'Authenticated user record not found');

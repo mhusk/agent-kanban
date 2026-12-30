@@ -19,9 +19,13 @@ import {
 
 export interface PushNotificationsSectionProps {
   getAccessToken: AccessTokenProvider;
+  userId?: string;
 }
 
-export function PushNotificationsSection({ getAccessToken }: PushNotificationsSectionProps) {
+export function PushNotificationsSection({
+  getAccessToken,
+  userId,
+}: PushNotificationsSectionProps) {
   const queryClient = useQueryClient();
   const [capabilities, setCapabilities] = useState<PushCapabilities>(() =>
     detectPushCapabilities(),
@@ -76,7 +80,7 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
     setStatusMessage(null);
     setBusyAction('enable');
 
-    void subscribeCurrentDevice(publicKey, getAccessToken)
+    void subscribeCurrentDevice(publicKey, getAccessToken, userId)
       .then((result) => {
         setHasLocalSubscription(true);
         setCapabilities(detectPushCapabilities());
@@ -133,7 +137,7 @@ export function PushNotificationsSection({ getAccessToken }: PushNotificationsSe
       .catch(async (error: unknown) => {
         if (isApiError(error) && error.code === 'NO_PUSH_SUBSCRIPTION' && publicKey) {
           try {
-            const recovered = await subscribeCurrentDevice(publicKey, getAccessToken);
+            const recovered = await subscribeCurrentDevice(publicKey, getAccessToken, userId);
             setHasLocalSubscription(true);
             setCapabilities(detectPushCapabilities());
             void queryClient.invalidateQueries({ queryKey: PUSH_CONFIG_QUERY_KEY });
