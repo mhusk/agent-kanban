@@ -4,7 +4,7 @@ The weekly Stitch Context Sync workflow (`.github/workflows/stitch-context-sync.
 
 It targets the Stitch Loop workspace configured via `STITCH_WORKSPACE_ID` and refreshes two rolling context streams in place (14-day rolling `expireTime` TTL):
 
-1. **`production-logs` (`dataSource: gcp-cloud-logging`)** — Queries GCP Cloud Logging for the `api` Cloud Function (`us-central1`) over the lookback window (default 7 days): request volume, 4xx/5xx error rates, per-endpoint p50/p95/p99 latency outliers, MCP tool failure rates, grouped `ERROR` logs, and a cross-reference against statically discovered Express routes in `apps/api/src/` to highlight zero-traffic / potentially unused endpoints.
+1. **`production-logs` (`dataSource: gcp-cloud-logging`)** — Queries GCP Cloud Logging over the lookback window (default 7 days, up to 20 pages / 20,000 entries per query with explicit `requestLogsTruncated` / `errorLogsTruncated` flags): `api` Cloud Function (`us-central1`) request volume, exact HTTP `statusCodeCounts` (overall and per endpoint), total and actionable 4xx rates (separating expected stateless MCP `405` responses on `GET`/`HEAD`/`DELETE /mcp` and OAuth discovery `401` challenges on `POST /mcp`), 5xx error rates, per-endpoint p50/p95/p99 latency outliers, MCP tool failure rates, grouped `severity>=ERROR` logs and per-function error counts across all four exported Cloud Functions (`api`, `onEventCreated`, `scanDueCards`, `dailyMaintenance`), and a cross-reference against statically discovered Express routes in `apps/api/src/` to highlight zero-traffic / potentially unused endpoints.
 2. **`firestore-telemetry` (`dataSource: gcp-firestore-telemetry`)** — Queries GCP Cloud Monitoring for Firestore document read/write/delete/TTL-deletion counts and analyzes `firebase/firestore.indexes.json` against Firestore query patterns in `apps/api/src/` to flag potentially missing composite indexes, potentially unused declared indexes, and unbounded collection scans.
 
 ---
@@ -28,7 +28,7 @@ Configure the following in **Settings → Secrets and variables → Actions**. O
 
 Create a dedicated least-privilege read-only service account with only:
 
-- `roles/logging.viewer` (read Cloud Logging entries for the `api` function)
+- `roles/logging.viewer` (read Cloud Logging entries for `api`, `onEventCreated`, `scanDueCards`, and `dailyMaintenance`)
 - `roles/monitoring.viewer` (read Cloud Monitoring Firestore document count time series)
 
 ### Option A: Workload Identity Federation (Recommended, Keyless)
@@ -112,6 +112,8 @@ node scripts/stitch-context-sync.mjs --dry-run
 Useful optional flags:
 
 - `--skip-gcp` — Skip Cloud Logging / Cloud Monitoring queries even if local GCP ADC credentials exist.
+- `--error-functions api,onEventCreated,scanDueCards,dailyMaintenance` — Override the comma-separated list of Cloud Functions queried for `severity>=ERROR` logs (env: `CLOUD_ERROR_FUNCTIONS`; default: `api,onEventCreated,scanDueCards,dailyMaintenance`). Request logs (`jsonPayload.message="request"`) remain scoped to `api` (`CLOUD_FUNCTION_NAME`).
+- `--max-logging-pages 20` — Override the maximum number of Cloud Logging pages (1,000 entries per page) fetched per query (env: `STITCH_MAX_LOGGING_PAGES`; default: `20`, covering up to 20,000 entries). When `nextPageToken` remains after the final page, `summary.requestLogsTruncated` or `summary.errorLogsTruncated` is set to `true` and a truncation warning is appended to the snapshot description.
 - `--days 14` — Override the telemetry lookback window (default: `7`).
 - `--ttl-days 21` — Override the rolling `expireTime` window (default: `14`).
 - `--output /tmp/stitch-sync-preview.json` — Write the full generated payloads and validation summary to a local JSON file for inspection.

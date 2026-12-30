@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_ERROR_LOG_FUNCTIONS,
+  DEFAULT_MAX_LOGGING_PAGES,
   DRY_RUN_PLACEHOLDER_WORKSPACE_ID,
   FIRESTORE_TELEMETRY_DATA_SOURCE,
   FIRESTORE_TELEMETRY_SCHEMA,
@@ -14,12 +16,15 @@ import {
   aggregateTimeSeries,
   analyzeFirestoreIndexes,
   buildFirestoreTelemetryPayload,
+  buildFunctionLogFilter,
   buildProductionLogsPayload,
   collectFirestoreMetrics,
   computePercentile,
   discoverApiRoutes,
   extractContextList,
+  fetchCloudLoggingEntries,
   findMatchingContextId,
+  isExpectedClientError,
   parseCliArgs,
   runContextSync,
   syncContextToStitch,
@@ -51,6 +56,8 @@ describe('parseCliArgs', () => {
     expect(opts.workspace).toBe('');
     expect(opts.lookbackDays).toBe(7);
     expect(opts.ttlDays).toBe(14);
+    expect(opts.errorFunctions).toEqual(DEFAULT_ERROR_LOG_FUNCTIONS);
+    expect(opts.maxLoggingPages).toBe(DEFAULT_MAX_LOGGING_PAGES);
   });
 
   it('parses CLI flags overriding environment variables', () => {
@@ -61,23 +68,111 @@ describe('parseCliArgs', () => {
         '--workspace',
         'ws-custom',
         '--project=proj-1',
+        '--error-functions',
+        'api,scanDueCards',
+        '--max-logging-pages=12',
         '--days',
         '14',
         '--ttl-days=30',
       ],
-      { STITCH_WORKSPACE_ID: 'ws-env', GCP_PROJECT_ID: 'proj-env' },
+      {
+        STITCH_WORKSPACE_ID: 'ws-env',
+        GCP_PROJECT_ID: 'proj-env',
+        CLOUD_ERROR_FUNCTIONS: 'api,dailyMaintenance',
+        STITCH_MAX_LOGGING_PAGES: '8',
+      },
     );
     expect(opts.dryRun).toBe(true);
     expect(opts.skipGcp).toBe(true);
     expect(opts.workspace).toBe('ws-custom');
     expect(opts.project).toBe('proj-1');
+    expect(opts.errorFunctions).toEqual(['api', 'scanDueCards']);
+    expect(opts.maxLoggingPages).toBe(12);
     expect(opts.lookbackDays).toBe(14);
     expect(opts.ttlDays).toBe(30);
+  });
+
+  it('reads CLOUD_ERROR_FUNCTIONS and STITCH_MAX_LOGGING_PAGES from environment', () => {
+    const opts = parseCliArgs([], {
+      CLOUD_ERROR_FUNCTIONS: 'api, onEventCreated , api',
+      STITCH_MAX_LOGGING_PAGES: '15',
+    });
+    expect(opts.errorFunctions).toEqual(['api', 'onEventCreated']);
+    expect(opts.maxLoggingPages).toBe(15);
   });
 
   it('rejects unknown arguments and invalid numeric values', () => {
     expect(() => parseCliArgs(['--unknown-flag'], {})).toThrow(/Unknown CLI argument/);
     expect(() => parseCliArgs(['--days', '0'], {})).toThrow(/Invalid --days/);
+    expect(() => parseCliArgs(['--max-logging-pages', '0'], {})).toThrow(
+      /Invalid --max-logging-pages/,
+    );
+    expect(() => parseCliArgs(['--max-logging-pages=2.5'], {})).toThrow(
+      /Invalid --max-logging-pages/,
+    );
+    expect(() => parseCliArgs(['--error-functions=,,,'], {})).toThrow(/Invalid --error-functions/);
+  });
+});
+
+describe('buildFunctionLogFilter & fetchCloudLoggingEntries', () => {
+  it('builds Cloud Logging filters for single and multiple Cloud Functions', () => {
+    expect(buildFunctionLogFilter(['api'])).toBe(
+      '(resource.labels.service_name="api" OR resource.labels.function_name="api")',
+    );
+    const multi = buildFunctionLogFilter(DEFAULT_ERROR_LOG_FUNCTIONS);
+    for (const fn of ['api', 'onEventCreated', 'scanDueCards', 'dailyMaintenance']) {
+      expect(multi).toContain(`resource.labels.service_name="${fn}"`);
+      expect(multi).toContain(`resource.labels.function_name="${fn}"`);
+    }
+  });
+
+  it('returns truncated: false when pagination completes within maxPages', async () => {
+    let call = 0;
+    const mockFetch = vi.fn(async () => {
+      call += 1;
+      if (call === 1) {
+        return new Response(
+          JSON.stringify({ entries: [{ id: 1 }, { id: 2 }], nextPageToken: 'tok-2' }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ entries: [{ id: 3 }] }), { status: 200 });
+    });
+
+    const res = await fetchCloudLoggingEntries({
+      projectId: 'demo-project',
+      accessToken: 'fake-token',
+      filter: 'severity>=ERROR',
+      maxPages: 2,
+      fetchFn: mockFetch as typeof fetch,
+    });
+
+    expect(res.entries).toHaveLength(3);
+    expect(res.truncated).toBe(false);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('sets truncated: true when nextPageToken remains on the final page', async () => {
+    let call = 0;
+    const mockFetch = vi.fn(async () => {
+      call += 1;
+      return new Response(
+        JSON.stringify({ entries: [{ id: call }], nextPageToken: `tok-${call + 1}` }),
+        { status: 200 },
+      );
+    });
+
+    const res = await fetchCloudLoggingEntries({
+      projectId: 'demo-project',
+      accessToken: 'fake-token',
+      filter: 'jsonPayload.message="request"',
+      maxPages: 2,
+      fetchFn: mockFetch as typeof fetch,
+    });
+
+    expect(res.entries).toHaveLength(2);
+    expect(res.truncated).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -353,6 +448,142 @@ describe('aggregateProductionLogs', () => {
     expect(computePercentile([], 95)).toBeNull();
     expect(computePercentile([10, 20, 30, 40, 100], 50)).toBe(30);
     expect(computePercentile([10, 20, 30, 40, 100], 95)).toBe(100);
+  });
+
+  it('tallies exact statusCodeCounts and separates expected MCP 405/401 from actionable 4xx', () => {
+    expect(isExpectedClientError({ method: 'GET', route: '/mcp', status: 405 })).toBe(true);
+    expect(isExpectedClientError({ method: 'HEAD', route: '/mcp', status: 405 })).toBe(true);
+    expect(isExpectedClientError({ method: 'DELETE', route: '/mcp', status: 405 })).toBe(true);
+    expect(isExpectedClientError({ method: 'POST', route: '/mcp', status: 401 })).toBe(true);
+    expect(isExpectedClientError({ method: 'POST', route: '/mcp', status: 400 })).toBe(false);
+    expect(isExpectedClientError({ method: 'GET', route: '/api/cards', status: 401 })).toBe(false);
+    expect(
+      isExpectedClientError({ method: 'GET', route: '/.well-known/poppy.json', status: 404 }),
+    ).toBe(false);
+
+    const makeReq = (method: string, route: string, status: number, count: number) =>
+      Array.from({ length: count }, () => ({
+        jsonPayload: {
+          message: 'request',
+          method,
+          route,
+          status,
+          latencyMs: 12,
+          surface: route === '/mcp' ? 'mcp' : 'system',
+          actorType: 'anonymous',
+        },
+      }));
+
+    // Reproduces the 7-day production sample (103 4xx across 3,349 total requests)
+    const requestEntries = [
+      ...makeReq('POST', '/mcp', 200, 3246),
+      ...makeReq('GET', '/mcp', 405, 91),
+      ...makeReq('HEAD', '/mcp', 405, 1),
+      ...makeReq('POST', '/mcp', 401, 9),
+      ...makeReq('GET', '/.well-known/poppy.json', 404, 2),
+    ];
+
+    const agg = aggregateProductionLogs({
+      requestEntries,
+      errorEntries: [],
+      definedRoutes: [],
+      windowStart: '2026-12-21T00:00:00.000Z',
+      windowEnd: '2026-12-28T00:00:00.000Z',
+    });
+
+    expect(agg.summary.totalRequests).toBe(3349);
+    expect(agg.summary.statusCounts).toEqual({ '2xx': 3246, '3xx': 0, '4xx': 103, '5xx': 0 });
+    expect(agg.summary.statusCodeCounts).toEqual({
+      '200': 3246,
+      '401': 9,
+      '404': 2,
+      '405': 92,
+    });
+    expect(agg.summary.expected4xxCount).toBe(101);
+    expect(agg.summary.actionable4xxCount).toBe(2);
+    expect(agg.summary.errorRate4xx).toBeCloseTo(103 / 3349, 4);
+    expect(agg.summary.actionableErrorRate4xx).toBeCloseTo(2 / 3349, 4);
+
+    const byKey = new Map(agg.endpoints.map((ep) => [ep.key, ep]));
+    expect(byKey.get('GET /mcp')).toMatchObject({
+      statusCodeCounts: { '405': 91 },
+      status4xxCount: 91,
+      expected4xxCount: 91,
+      actionable4xxCount: 0,
+      actionableErrorRate4xx: 0,
+    });
+    expect(byKey.get('HEAD /mcp')).toMatchObject({
+      statusCodeCounts: { '405': 1 },
+      expected4xxCount: 1,
+      actionable4xxCount: 0,
+    });
+    expect(byKey.get('POST /mcp')).toMatchObject({
+      statusCodeCounts: { '200': 3246, '401': 9 },
+      status4xxCount: 9,
+      expected4xxCount: 9,
+      actionable4xxCount: 0,
+    });
+    expect(byKey.get('GET /.well-known/poppy.json')).toMatchObject({
+      statusCodeCounts: { '404': 2 },
+      status4xxCount: 2,
+      expected4xxCount: 0,
+      actionable4xxCount: 2,
+      actionableErrorRate4xx: 1,
+    });
+  });
+
+  it('attributes error logs and counts per Cloud Function while preserving PII/secret redaction', () => {
+    const errorEntries = [
+      {
+        timestamp: '2026-12-26T10:00:00.000Z',
+        resource: { labels: { service_name: 'oneventcreated' } },
+        jsonPayload: {
+          message: 'Push dispatch failed',
+          errorName: 'WebPushError',
+          errorMessage: 'Delivery failed for alex@example.test using ak_secret12345678',
+        },
+      },
+      {
+        timestamp: '2026-12-26T11:00:00.000Z',
+        resource: { labels: { function_name: 'scanDueCards' } },
+        jsonPayload: {
+          message: 'Due card scan failed',
+          errorName: 'FirestoreError',
+          errorCode: 'UNAVAILABLE',
+        },
+      },
+      {
+        timestamp: '2026-12-26T12:00:00.000Z',
+        resource: { labels: { service_name: 'dailyMaintenance' } },
+        textPayload: 'Ship24 poll failed with Bearer tok-secret-xyz',
+      },
+    ];
+
+    const agg = aggregateProductionLogs({
+      requestEntries: [],
+      errorEntries,
+      definedRoutes: [],
+      windowStart: '2026-12-21T00:00:00.000Z',
+      windowEnd: '2026-12-28T00:00:00.000Z',
+    });
+
+    expect(agg.summary.errorLogCount).toBe(3);
+    expect(agg.summary.errorCountsByFunction).toEqual({
+      api: 0,
+      onEventCreated: 1,
+      scanDueCards: 1,
+      dailyMaintenance: 1,
+    });
+    expect(agg.errorGroups).toHaveLength(3);
+
+    const byFn = new Map(agg.errorGroups.map((g) => [g.functionName, g]));
+    expect(byFn.get('onEventCreated')?.sampleMessage).toContain('[redacted-email]');
+    expect(byFn.get('onEventCreated')?.sampleMessage).toContain('[redacted-api-key]');
+    expect(byFn.get('onEventCreated')?.sampleMessage).not.toContain('alex@example.test');
+    expect(byFn.get('onEventCreated')?.sampleMessage).not.toContain('ak_secret12345678');
+    expect(byFn.get('scanDueCards')?.errorCode).toBe('UNAVAILABLE');
+    expect(byFn.get('dailyMaintenance')?.sampleMessage).toContain('Bearer [redacted]');
+    expect(byFn.get('dailyMaintenance')?.sampleMessage).not.toContain('tok-secret-xyz');
   });
 });
 
@@ -654,5 +885,147 @@ describe('payload builders and Stitch CLI upsert', () => {
     expect(calls[1]).toContain(DRY_RUN_PLACEHOLDER_WORKSPACE_ID);
     expect(calls[2]).toContain('--dry-run');
     expect(calls[2]).toContain(DRY_RUN_PLACEHOLDER_WORKSPACE_ID);
+  });
+
+  it('includes a truncation warning in production-logs description when logs are truncated', () => {
+    const now = new Date('2026-12-28T09:00:00.000Z');
+    const agg = aggregateProductionLogs({
+      requestEntries: [],
+      errorEntries: [],
+      definedRoutes: [],
+      windowStart: '2026-12-21T09:00:00.000Z',
+      windowEnd: now.toISOString(),
+      requestLogsTruncated: true,
+      errorLogsTruncated: false,
+    });
+
+    const payload = buildProductionLogsPayload({
+      aggregatedLogs: agg,
+      lookbackDays: 7,
+      ttlDays: 14,
+      now,
+    });
+
+    expect(payload.data.summary.requestLogsTruncated).toBe(true);
+    expect(payload.data.summary.errorLogsTruncated).toBe(false);
+    expect(payload.description).toMatch(/WARNING: request logs truncated at page cap/);
+  });
+
+  it('queries request logs for api and error logs across all four Cloud Functions in runContextSync', async () => {
+    const loggingBodies: Array<{ filter: string }> = [];
+    const mockFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (urlStr.includes('logging.googleapis.com')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { filter: string };
+        loggingBodies.push(parsed);
+        if (parsed.filter.includes('jsonPayload.message="request"')) {
+          return new Response(
+            JSON.stringify({
+              entries: [
+                {
+                  jsonPayload: {
+                    message: 'request',
+                    method: 'GET',
+                    route: '/mcp',
+                    status: 405,
+                    latencyMs: 10,
+                    surface: 'mcp',
+                    actorType: 'anonymous',
+                  },
+                },
+              ],
+              nextPageToken: 'more-requests',
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            entries: [
+              {
+                timestamp: '2026-12-27T08:00:00.000Z',
+                resource: { labels: { service_name: 'scanDueCards' } },
+                jsonPayload: { message: 'Due card scan failed', errorName: 'Error' },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ timeSeries: [] }), { status: 200 });
+    });
+
+    const summary = await runContextSync({
+      dryRun: true,
+      project: 'demo-project',
+      maxLoggingPages: 1,
+      repoRoot: REPO_ROOT,
+      now: new Date('2026-12-28T09:00:00.000Z'),
+      getAccessToken: async () => 'fake-token',
+      fetchFn: mockFetch as typeof fetch,
+      runStitch: () => ({ success: true }),
+    });
+
+    expect(loggingBodies).toHaveLength(2);
+    const reqFilter = loggingBodies.find((b) =>
+      b.filter.includes('jsonPayload.message="request"'),
+    )?.filter;
+    const errFilter = loggingBodies.find((b) => b.filter.includes('severity>=ERROR'))?.filter;
+
+    expect(reqFilter).toContain('resource.labels.service_name="api"');
+    expect(reqFilter).not.toContain('onEventCreated');
+    for (const fn of DEFAULT_ERROR_LOG_FUNCTIONS) {
+      expect(errFilter).toContain(`resource.labels.service_name="${fn}"`);
+      expect(errFilter).toContain(`resource.labels.function_name="${fn}"`);
+    }
+
+    const logsPayload = summary.payloads['production-logs'];
+    expect(logsPayload.data.summary.requestLogsTruncated).toBe(true);
+    expect(logsPayload.data.summary.errorLogsTruncated).toBe(false);
+    expect(logsPayload.data.summary.errorCountsByFunction).toEqual({
+      api: 0,
+      onEventCreated: 0,
+      scanDueCards: 1,
+      dailyMaintenance: 0,
+    });
+    expect(logsPayload.data.summary.actionable4xxCount).toBe(0);
+    expect(logsPayload.description).toMatch(/WARNING: request logs truncated at page cap/);
+  });
+});
+
+describe('firebase.json Hosting rewrites', () => {
+  it('rewrites only the three exact OAuth /.well-known/* routes to api ahead of the SPA fallback', () => {
+    const firebaseConfig = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, 'firebase.json'), 'utf8'),
+    ) as {
+      hosting: {
+        rewrites: Array<{
+          source: string;
+          destination?: string;
+          function?: { functionId: string; region: string };
+        }>;
+      };
+    };
+
+    const rewrites = firebaseConfig.hosting.rewrites;
+    const sources = rewrites.map((r) => r.source);
+
+    expect(sources).not.toContain('/.well-known/**');
+
+    const catchAllIndex = rewrites.findIndex(
+      (r) => r.source === '**' && r.destination === '/index.html',
+    );
+    expect(catchAllIndex).toBeGreaterThan(-1);
+
+    for (const oauthPath of [
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/mcp',
+      '/.well-known/oauth-authorization-server',
+    ]) {
+      const idx = rewrites.findIndex((r) => r.source === oauthPath);
+      expect(idx).toBeGreaterThan(-1);
+      expect(idx).toBeLessThan(catchAllIndex);
+      expect(rewrites[idx]?.function).toEqual({ functionId: 'api', region: 'us-central1' });
+    }
   });
 });

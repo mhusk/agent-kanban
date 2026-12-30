@@ -2,8 +2,10 @@ export const DRY_RUN_PLACEHOLDER_WORKSPACE_ID: string;
 export const DEFAULT_LOOKBACK_DAYS: number;
 export const DEFAULT_TTL_DAYS: number;
 export const DEFAULT_CLOUD_FUNCTION: string;
+export const DEFAULT_ERROR_LOG_FUNCTIONS: string[];
 export const DEFAULT_CLOUD_REGION: string;
 export const DEFAULT_REPO_SLUG: string;
+export const DEFAULT_MAX_LOGGING_PAGES: number;
 
 export const PRODUCTION_LOGS_DATA_SOURCE: string;
 export const PRODUCTION_LOGS_STREAM: string;
@@ -27,9 +29,11 @@ export interface CliOptions {
   workspace: string;
   project: string;
   functionName: string;
+  errorFunctions: string[];
   region: string;
   lookbackDays: number;
   ttlDays: number;
+  maxLoggingPages: number;
   repoRoot: string;
   stitchBin: string;
   outputPath: string;
@@ -41,9 +45,13 @@ export interface EndpointStats {
   route: string;
   key: string;
   requestCount: number;
+  statusCodeCounts: Record<string, number>;
   status4xxCount: number;
+  expected4xxCount: number;
+  actionable4xxCount: number;
   status5xxCount: number;
   errorRate4xx: number;
+  actionableErrorRate4xx: number;
   errorRate5xx: number;
   avgLatencyMs: number | null;
   p50LatencyMs: number | null;
@@ -59,9 +67,16 @@ export interface AggregatedProductionLogs {
   summary: {
     totalRequests: number;
     statusCounts: { '2xx': number; '3xx': number; '4xx': number; '5xx': number };
+    statusCodeCounts: Record<string, number>;
+    expected4xxCount: number;
+    actionable4xxCount: number;
     errorRate4xx: number;
+    actionableErrorRate4xx: number;
     errorRate5xx: number;
     errorLogCount: number;
+    errorCountsByFunction: Record<string, number>;
+    requestLogsTruncated: boolean;
+    errorLogsTruncated: boolean;
     definedProductionRouteCount: number;
     definedEmulatorRouteCount: number;
     observedDefinedRouteCount: number;
@@ -87,6 +102,7 @@ export interface AggregatedProductionLogs {
     outcomes: Record<string, number>;
   }>;
   errorGroups: Array<{
+    functionName: string;
     route: string;
     tool: string | null;
     errorName: string;
@@ -137,14 +153,22 @@ export interface FirestoreIndexAnalysis {
   unboundedScanCount: number;
 }
 
-export interface StitchContextPayload {
+export interface StitchContextPayload<TData = Record<string, unknown>> {
   dataSource: string;
   description: string;
   schema: string;
   annotations: Record<string, string>;
   expireTime: string;
-  data: Record<string, unknown>;
+  data: TData;
 }
+
+export type ProductionLogsPayloadData = AggregatedProductionLogs & {
+  generatedAt: string;
+  functionName: string;
+  errorFunctions: string[];
+  region: string;
+  lookbackDays: number;
+};
 
 export interface SyncResultItem {
   action: 'dry-run' | 'created' | 'updated';
@@ -156,6 +180,12 @@ export interface SyncResultItem {
   response?: Record<string, unknown>;
 }
 
+export function buildFunctionLogFilter(functionNames: string[]): string;
+export function isExpectedClientError(params: {
+  method: string;
+  route: string;
+  status: number;
+}): boolean;
 export function parseCliArgs(argv: string[], env?: NodeJS.ProcessEnv): CliOptions;
 export function discoverApiRoutes(repoRoot: string): DiscoveredRoute[];
 export function computePercentile(sortedValues: number[], percentile: number): number | null;
@@ -167,6 +197,9 @@ export function aggregateProductionLogs(params: {
   windowEnd: string;
   telemetryStatus?: 'ok' | 'skipped' | 'error';
   telemetryNote?: string;
+  errorFunctions?: string[];
+  requestLogsTruncated?: boolean;
+  errorLogsTruncated?: boolean;
 }): AggregatedProductionLogs;
 export function analyzeFirestoreIndexes(repoRoot: string): FirestoreIndexAnalysis;
 export function resolveGcpAccessToken(env?: NodeJS.ProcessEnv): Promise<string | null>;
@@ -177,7 +210,7 @@ export function fetchCloudLoggingEntries(params: {
   maxPages?: number;
   pageSize?: number;
   fetchFn?: typeof fetch;
-}): Promise<Array<Record<string, unknown>>>;
+}): Promise<{ entries: Array<Record<string, unknown>>; truncated: boolean }>;
 export function fetchCloudMonitoringMetric(params: {
   projectId: string;
   accessToken: string;
@@ -223,8 +256,9 @@ export function buildProductionLogsPayload(params: {
   ttlDays: number;
   now?: Date;
   functionName?: string;
+  errorFunctions?: string[];
   region?: string;
-}): StitchContextPayload;
+}): StitchContextPayload<ProductionLogsPayloadData>;
 export function buildFirestoreTelemetryPayload(params: {
   indexAnalysis: FirestoreIndexAnalysis;
   monitoringMetrics: Awaited<ReturnType<typeof collectFirestoreMetrics>>;
@@ -258,9 +292,11 @@ export function runContextSync(options: {
   workspace?: string;
   project: string;
   functionName?: string;
+  errorFunctions?: string[];
   region?: string;
   lookbackDays?: number;
   ttlDays?: number;
+  maxLoggingPages?: number;
   repoRoot?: string;
   stitchBin?: string;
   outputPath?: string;
@@ -274,5 +310,9 @@ export function runContextSync(options: {
   window: { start: string; end: string };
   schemaVerified: boolean;
   results: SyncResultItem[];
-  payloads: Record<string, StitchContextPayload>;
+  payloads: {
+    'production-logs': StitchContextPayload<ProductionLogsPayloadData>;
+    'firestore-telemetry': StitchContextPayload;
+    [key: string]: StitchContextPayload<unknown>;
+  };
 }>;

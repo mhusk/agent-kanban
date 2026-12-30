@@ -63,7 +63,21 @@
         }
       },
       {
-        "source": "/.well-known/**",
+        "source": "/.well-known/oauth-protected-resource",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-protected-resource/mcp",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-authorization-server",
         "function": {
           "functionId": "api",
           "region": "us-central1"
