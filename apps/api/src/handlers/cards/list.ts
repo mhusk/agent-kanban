@@ -9,7 +9,6 @@ import {
   type CompactCard,
   type PublicCard,
 } from '@agent-kanban/shared';
-import type { CollectionReference, Firestore, Query } from 'firebase-admin/firestore';
 import { getConfig } from '../../config.js';
 import { scanByPriority, scanByUpdatedAt } from '../../lib/boundedScan.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
@@ -17,10 +16,8 @@ import { getDb } from '../../lib/firebase.js';
 import {
   CARD_PUBLIC_STORED_FIELDS,
   COMPACT_LIST_CARD_FIELDS,
-  LIST_SCAN_CARD_FIELDS,
   parseStoredCard,
 } from '../../lib/visibility.js';
-import { visibleEntityIds } from '../../services/noteLinks.js';
 import type { AuthContext } from '../../types/express.js';
 import { resolveUserIdentifierMap } from '../users.js';
 import { dedupeStrings, parseDateFilterMs, type ListCardsHandlerDeps } from './deps.js';
@@ -31,7 +28,7 @@ import {
   resolveBoundedScanWindow,
   type PageCapReason,
 } from './pagination.js';
-import { presentPublicCards, toCompactCard, toPublicCard } from './presenters.js';
+import { presentPublicCards, toCompactCard } from './presenters.js';
 import { listCardComparator, type CardReadClock } from './sorting.js';
 
 export const LIST_CARDS_MAX_LIMIT = 200;
@@ -64,73 +61,6 @@ function countCardsByStatus(cards: readonly Pick<Card, 'status'>[]): Record<Card
     counts[card.status] += 1;
   }
   return counts;
-}
-
-async function hydrateFullCardsAndNoteVisibility(
-  db: Firestore,
-  cardsCol: CollectionReference,
-  ownerUserId: string,
-  candidates: readonly Card[],
-): Promise<{ cards: Card[]; visibleNoteIds: Set<string> }> {
-  const queriedNoteIds = new Set<string>();
-  for (const card of candidates) {
-    for (const noteId of card.linkedNoteIds) {
-      queriedNoteIds.add(noteId);
-    }
-  }
-
-  const chunks: Card[][] = [];
-  for (let offset = 0; offset < candidates.length; offset += 100) {
-    chunks.push(candidates.slice(offset, offset + 100));
-  }
-
-  const [chunkSnaps, visibleNoteIds] = await Promise.all([
-    Promise.all(
-      chunks.map((slice) => {
-        const refs = slice.map((card) => cardsCol.doc(card.id));
-        return db.getAll(...refs, { fieldMask: [...CARD_PUBLIC_STORED_FIELDS] });
-      }),
-    ),
-    visibleEntityIds(db, ownerUserId, 'notes', [...queriedNoteIds]),
-  ]);
-
-  const hydratedById = new Map<string, Card>();
-  const missingNoteIds: string[] = [];
-  const seenMissingNoteIds = new Set<string>();
-  for (const snaps of chunkSnaps) {
-    for (const snap of snaps) {
-      if (!snap.exists) {
-        continue;
-      }
-      const card = parseStoredCard(snap.id, snap.data() ?? {});
-      if (!card.visibleToUserIds.includes(ownerUserId)) {
-        continue;
-      }
-      hydratedById.set(card.id, card);
-      for (const noteId of card.linkedNoteIds) {
-        if (!queriedNoteIds.has(noteId) && !seenMissingNoteIds.has(noteId)) {
-          seenMissingNoteIds.add(noteId);
-          missingNoteIds.push(noteId);
-        }
-      }
-    }
-  }
-
-  if (missingNoteIds.length > 0) {
-    const extraVisible = await visibleEntityIds(db, ownerUserId, 'notes', missingNoteIds);
-    for (const noteId of extraVisible) {
-      visibleNoteIds.add(noteId);
-    }
-  }
-
-  const cards: Card[] = [];
-  for (const candidate of candidates) {
-    const hydrated = hydratedById.get(candidate.id);
-    if (hydrated !== undefined) {
-      cards.push(hydrated);
-    }
-  }
-  return { cards, visibleNoteIds };
 }
 
 export async function listCardsHandler(
@@ -189,17 +119,7 @@ export async function listCardsHandler(
   const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
 
   const cardsCol = db.collection('cards');
-  const canUseTwoPhase =
-    !compact &&
-    shouldPaginate &&
-    typeof (db as Partial<Firestore>).getAll === 'function' &&
-    typeof (cardsCol as unknown as Partial<Query>).select === 'function';
-
-  const selectFields = compact
-    ? COMPACT_LIST_CARD_FIELDS
-    : canUseTwoPhase
-      ? LIST_SCAN_CARD_FIELDS
-      : CARD_PUBLIC_STORED_FIELDS;
+  const selectFields = compact ? COMPACT_LIST_CARD_FIELDS : CARD_PUBLIC_STORED_FIELDS;
 
   const uniqueStatuses = statusFilter ? dedupeStrings(statusFilter) : undefined;
   const onlyStatus = uniqueStatuses?.length === 1 ? uniqueStatuses[0] : undefined;
@@ -355,33 +275,15 @@ export async function listCardsHandler(
     projectedCandidates = [];
   } else if (compact) {
     projectedCandidates = window.candidates.map((card) => toCompactCard(card, clock));
-  } else if (canUseTwoPhase) {
-    const { cards: hydratedCards, visibleNoteIds } = await hydrateFullCardsAndNoteVisibility(
-      db,
-      cardsCol,
-      auth.ownerUserId,
-      window.candidates,
-    );
-    projectedCandidates = hydratedCards.map((card) => toPublicCard(card, visibleNoteIds, clock));
   } else {
     projectedCandidates = await presentPublicCards(db, auth.ownerUserId, window.candidates, clock);
   }
 
-  const droppedCount = window.candidates.length - projectedCandidates.length;
-  let statusCounts: Record<CardStatus, number>;
-  if (droppedCount > 0) {
-    const windowIds = new Set(window.candidates.map((card) => card.id));
-    const survivingIds = new Set(projectedCandidates.map((item) => item.id));
-    statusCounts = countCardsByStatus(
-      cards.filter((card) => !windowIds.has(card.id) || survivingIds.has(card.id)),
-    );
-  } else {
-    statusCounts = countCardsByStatus(cards);
-  }
+  const statusCounts = countCardsByStatus(cards);
 
   const page = paginateWindowByBytes(projectedCandidates, {
     startIndex: window.startIndex,
-    totalCount: cards.length - droppedCount,
+    totalCount: cards.length,
     limit: effectiveLimit,
     maxBytes: deps.maxPageBytes,
     baseOverheadBytes: 400,

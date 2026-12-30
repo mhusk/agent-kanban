@@ -11,13 +11,7 @@ import {
   type PublicCard,
   type User,
 } from '@agent-kanban/shared';
-import type {
-  CollectionReference,
-  DocumentSnapshot,
-  Firestore,
-  Query,
-  QuerySnapshot,
-} from 'firebase-admin/firestore';
+import type { Firestore, QuerySnapshot } from 'firebase-admin/firestore';
 import { getConfig } from '../../config.js';
 import { AppError, parseWithSchema } from '../../lib/errors.js';
 import { getDb } from '../../lib/firebase.js';
@@ -30,9 +24,7 @@ import {
 import {
   CARD_PUBLIC_STORED_FIELDS,
   COMPACT_SNAPSHOT_CARD_FIELDS,
-  SNAPSHOT_COMPACT_HYDRATION_FIELDS,
   SNAPSHOT_DONE_METADATA_FIELDS,
-  SNAPSHOT_FULL_SCAN_CARD_FIELDS,
   selectQueryFields,
   visibleCardsQuery,
 } from '../../lib/visibility.js';
@@ -206,66 +198,14 @@ function summarizeChecklistCounts(card: Card): { checked: number; total: number 
   return { checked, total };
 }
 
-function summarizeRawChecklistCounts(rawChecklists: unknown): { checked: number; total: number } {
-  if (!Array.isArray(rawChecklists)) {
-    return { checked: 0, total: 0 };
-  }
-  let checked = 0;
-  let total = 0;
-  for (const chk of rawChecklists) {
-    if (!chk || typeof chk !== 'object') {
-      continue;
-    }
-    const items = (chk as { items?: unknown }).items;
-    if (!Array.isArray(items)) {
-      continue;
-    }
-    for (const item of items) {
-      if (!item || typeof item !== 'object') {
-        continue;
-      }
-      total += 1;
-      if ((item as { checked?: unknown }).checked === true) {
-        checked += 1;
-      }
-    }
-  }
-  return { checked, total };
-}
-
-async function fetchCardDocsChunked(
-  db: Firestore,
-  cardsCol: CollectionReference,
-  cardIds: readonly string[],
-  fieldMask: readonly string[],
-): Promise<DocumentSnapshot[]> {
-  if (cardIds.length === 0) {
-    return [];
-  }
-  const chunks: string[][] = [];
-  for (let offset = 0; offset < cardIds.length; offset += 100) {
-    chunks.push(cardIds.slice(offset, offset + 100));
-  }
-  const chunkSnaps = await Promise.all(
-    chunks.map((slice) => {
-      const refs = slice.map((id) => cardsCol.doc(id));
-      return db.getAll(...refs, { fieldMask: [...fieldMask] });
-    }),
-  );
-  return chunkSnaps.flat();
-}
-
 function extractDoneMetadata(
-  snap: QuerySnapshot | null,
+  snap: QuerySnapshot,
   now: Date,
 ): {
   doneTagCards: TagSummaryCard[];
   doneRecurringCount: number;
   doneDeferredCount: number;
 } {
-  if (snap === null) {
-    return { doneTagCards: [], doneRecurringCount: 0, doneDeferredCount: 0 };
-  }
   const doneTagCards: TagSummaryCard[] = [];
   let doneRecurringCount = 0;
   let doneDeferredCount = 0;
@@ -337,38 +277,24 @@ export async function workspaceSnapshotHandler(
   const now = (deps.now ?? (() => new Date()))();
   const clock = { now, timeZone: tz };
 
-  const cardsCol = db.collection('cards');
-  const canUseTwoPhase =
-    typeof (db as Partial<Firestore>).getAll === 'function' &&
-    typeof (cardsCol as unknown as Partial<Query>).select === 'function';
-
   const openCardsQuery = selectQueryFields(
     visibleCardsQuery(db, auth.ownerUserId)
       .where('archived', '==', false)
       .where('status', 'in', [...OPEN_CARD_STATUSES]),
-    compact
-      ? COMPACT_SNAPSHOT_CARD_FIELDS
-      : canUseTwoPhase
-        ? SNAPSHOT_FULL_SCAN_CARD_FIELDS
-        : CARD_PUBLIC_STORED_FIELDS,
+    compact ? COMPACT_SNAPSHOT_CARD_FIELDS : CARD_PUBLIC_STORED_FIELDS,
   );
 
   const doneCardsBaseQuery = visibleCardsQuery(db, auth.ownerUserId)
     .where('archived', '==', false)
     .where('status', '==', 'done');
-  const hasCountAggregation = typeof (doneCardsBaseQuery as Partial<Query>).count === 'function';
 
-  const [cardsSnap, usersSnap, donePhase1] = await Promise.all([
+  const [cardsSnap, usersSnap, doneMetaSnap] = await Promise.all([
     openCardsQuery.get(),
     db.collection('users').get(),
-    hasCountAggregation
-      ? doneCardsBaseQuery.count().get()
-      : selectQueryFields(doneCardsBaseQuery, SNAPSHOT_DONE_METADATA_FIELDS).get(),
+    selectQueryFields(doneCardsBaseQuery, SNAPSHOT_DONE_METADATA_FIELDS).get(),
   ]);
 
-  const doneTotalCount = hasCountAggregation
-    ? (donePhase1 as { data: () => { count: number } }).data().count
-    : (donePhase1 as QuerySnapshot).docs.length;
+  const doneTotalCount = doneMetaSnap.docs.length;
 
   const users = usersSnap.docs
     .map((doc) => {
@@ -435,161 +361,27 @@ export async function workspaceSnapshotHandler(
       : deferredSource
     : [];
 
-  // Fetch narrow done metadata only when unarchived done cards exist, overlapping with phase-2 hydration.
-  const doneMetaPromise: Promise<QuerySnapshot | null> = hasCountAggregation
-    ? doneTotalCount > 0
-      ? selectQueryFields(doneCardsBaseQuery, SNAPSHOT_DONE_METADATA_FIELDS).get()
-      : Promise.resolve(null)
-    : Promise.resolve(donePhase1 as QuerySnapshot);
-
   let projectedOpenCards: SnapshotCardItem[];
   let projectedDeferredCards: SnapshotCardItem[];
-  let doneMetaSnap: QuerySnapshot | null;
 
   const summaryCards = [...openToProject, ...deferredToProject];
 
   if (compact) {
-    if (canUseTwoPhase && summaryCards.length > 0) {
-      const [hydratedSnaps, resolvedDoneSnap] = await Promise.all([
-        fetchCardDocsChunked(
-          db,
-          cardsCol,
-          summaryCards.map((card) => card.id),
-          SNAPSHOT_COMPACT_HYDRATION_FIELDS,
-        ),
-        doneMetaPromise,
-      ]);
-      doneMetaSnap = resolvedDoneSnap;
-
-      const hydratedSummaryById = new Map<
-        string,
-        { checklistCounts: { checked: number; total: number }; linkCount: number }
-      >();
-      for (const snap of hydratedSnaps) {
-        if (!snap.exists) {
-          continue;
-        }
-        const raw = snap.data() ?? {};
-        const visibleTo = raw.visibleToUserIds;
-        if (!Array.isArray(visibleTo) || !visibleTo.includes(auth.ownerUserId)) {
-          continue;
-        }
-        hydratedSummaryById.set(snap.id, {
-          checklistCounts: summarizeRawChecklistCounts(raw.checklists),
-          linkCount: Array.isArray(raw.links) ? raw.links.length : 0,
-        });
-      }
-
-      const toHydratedCompactSummary = (card: Card): CompactSnapshotCard | null => {
-        const meta = hydratedSummaryById.get(card.id);
-        if (meta === undefined) {
-          return null;
-        }
-        return {
-          ...toCompactCard(card, clock),
-          isOverdue: isOverdue(card, now, tz),
-          isDueSoon: isDueSoon(card, now, tz, 2),
-          checklistCounts: meta.checklistCounts,
-          linkCount: meta.linkCount,
-        };
-      };
-      projectedOpenCards = openToProject
-        .map(toHydratedCompactSummary)
-        .filter((item): item is CompactSnapshotCard => item !== null);
-      projectedDeferredCards = deferredToProject
-        .map(toHydratedCompactSummary)
-        .filter((item): item is CompactSnapshotCard => item !== null);
-    } else {
-      doneMetaSnap = await doneMetaPromise;
-      const toCompactSummary = (card: Card): CompactSnapshotCard => ({
-        ...toCompactCard(card, clock),
-        isOverdue: isOverdue(card, now, tz),
-        isDueSoon: isDueSoon(card, now, tz, 2),
-        checklistCounts: summarizeChecklistCounts(card),
-        linkCount: card.links.length,
-      });
-      projectedOpenCards = openToProject.map(toCompactSummary);
-      projectedDeferredCards = deferredToProject.map(toCompactSummary);
-    }
-  } else if (canUseTwoPhase && summaryCards.length > 0) {
-    const queriedNoteIds = new Set<string>();
-    for (const card of summaryCards) {
-      for (const noteId of card.linkedNoteIds) {
-        queriedNoteIds.add(noteId);
-      }
-    }
-    const cardsNeedingComments = summaryCards.filter(
-      (card) => !explicitZeroCommentIds.has(card.id),
-    );
-
-    const [hydratedSnaps, visibleNoteIds, latestCommentByCardId, resolvedDoneSnap] =
-      await Promise.all([
-        fetchCardDocsChunked(
-          db,
-          cardsCol,
-          summaryCards.map((card) => card.id),
-          CARD_PUBLIC_STORED_FIELDS,
-        ),
-        visibleEntityIds(db, auth.ownerUserId, 'notes', [...queriedNoteIds]),
-        fetchLatestComments(db, cardsNeedingComments),
-        doneMetaPromise,
-      ]);
-    doneMetaSnap = resolvedDoneSnap;
-
-    const hydratedById = new Map<string, Card>();
-    const missingNoteIds: string[] = [];
-    const seenMissingNoteIds = new Set<string>();
-    for (const snap of hydratedSnaps) {
-      if (!snap.exists) {
-        continue;
-      }
-      const card = parseStoredCard(snap.id, snap.data() ?? {});
-      if (!card.visibleToUserIds.includes(auth.ownerUserId)) {
-        continue;
-      }
-      hydratedById.set(card.id, card);
-      for (const noteId of card.linkedNoteIds) {
-        if (!queriedNoteIds.has(noteId) && !seenMissingNoteIds.has(noteId)) {
-          seenMissingNoteIds.add(noteId);
-          missingNoteIds.push(noteId);
-        }
-      }
-    }
-
-    if (missingNoteIds.length > 0) {
-      const extraVisible = await visibleEntityIds(db, auth.ownerUserId, 'notes', missingNoteIds);
-      for (const noteId of extraVisible) {
-        visibleNoteIds.add(noteId);
-      }
-    }
-
-    const summarizeFull = (card: Card): SnapshotCardSummary | null => {
-      const hydrated = hydratedById.get(card.id);
-      if (hydrated === undefined) {
-        return null;
-      }
-      return {
-        ...toPublicCard(hydrated, visibleNoteIds, clock),
-        isOverdue: isOverdue(hydrated, now, tz),
-        isDueSoon: isDueSoon(hydrated, now, tz, 2),
-        checklistCounts: summarizeChecklistCounts(hydrated),
-        linkCount: hydrated.links.length,
-        latestComment: latestCommentByCardId.get(hydrated.id) ?? null,
-      };
-    };
-
-    projectedOpenCards = openToProject
-      .map(summarizeFull)
-      .filter((item): item is SnapshotCardSummary => item !== null);
-    projectedDeferredCards = deferredToProject
-      .map(summarizeFull)
-      .filter((item): item is SnapshotCardSummary => item !== null);
+    const toCompactSummary = (card: Card): CompactSnapshotCard => ({
+      ...toCompactCard(card, clock),
+      isOverdue: isOverdue(card, now, tz),
+      isDueSoon: isDueSoon(card, now, tz, 2),
+      checklistCounts: summarizeChecklistCounts(card),
+      linkCount: card.links.length,
+    });
+    projectedOpenCards = openToProject.map(toCompactSummary);
+    projectedDeferredCards = deferredToProject.map(toCompactSummary);
   } else {
     const cardsNeedingComments = summaryCards.filter(
       (card) => !explicitZeroCommentIds.has(card.id),
     );
 
-    const [visibleNoteIds, latestCommentByCardId, resolvedDoneSnap] = await Promise.all([
+    const [visibleNoteIds, latestCommentByCardId] = await Promise.all([
       visibleEntityIds(
         db,
         auth.ownerUserId,
@@ -597,9 +389,7 @@ export async function workspaceSnapshotHandler(
         summaryCards.flatMap((card) => card.linkedNoteIds),
       ),
       fetchLatestComments(db, cardsNeedingComments),
-      doneMetaPromise,
     ]);
-    doneMetaSnap = resolvedDoneSnap;
 
     const summarizeFull = (card: Card): SnapshotCardSummary => ({
       ...toPublicCard(card, visibleNoteIds, clock),
@@ -624,8 +414,7 @@ export async function workspaceSnapshotHandler(
     openCount: summary.openCount,
   }));
 
-  const droppedOpenCount = openToProject.length - projectedOpenCards.length;
-  const totalOpenCount = openCards.length - droppedOpenCount;
+  const totalOpenCount = openCards.length;
   const generatedAt = now.toISOString();
   const counts = {
     todo: todoCards.length,

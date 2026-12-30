@@ -508,7 +508,7 @@ describe('workspaceSnapshotHandler response budget', () => {
     expect((rest.cards[0] as { textTrimmed?: true }).textTrimmed).toBeUndefined();
   });
 
-  it('does not read full done documents or transfer checklists and links for off-page cards', async () => {
+  it('does not read full done documents or run count()/db.getAll() card hydration in compact snapshots', async () => {
     const openCards = makeOpenCards(30, {
       links: [{ id: 'lnk-1', url: 'https://example.test/open', label: 'Open link' }],
       checklists: [
@@ -548,19 +548,15 @@ describe('workspaceSnapshotHandler response budget', () => {
       expect(card.linkCount).toBe(1);
     }
 
-    expect(stats.countQueries).toHaveLength(1);
+    expect(stats.countQueries).toEqual([]);
+    expect(stats.getAllCalls).toEqual([]);
+    expect(stats.selects).toHaveLength(2);
     for (const sel of stats.selects) {
       expect(sel.fields).not.toContain('description');
-      expect(sel.fields).not.toContain('checklists');
-      expect(sel.fields).not.toContain('links');
+      expect(sel.fields).not.toContain('searchTokens');
     }
-    expect(stats.getAllCalls).toHaveLength(1);
-    expect(stats.getAllCalls[0]?.ids).toEqual([
-      'cards/open-00',
-      'cards/open-01',
-      'cards/open-02',
-      'cards/open-03',
-      'cards/open-04',
-    ]);
+    const doneSelect = stats.selects[1];
+    expect(doneSelect?.fields).not.toContain('checklists');
+    expect(doneSelect?.fields).not.toContain('links');
   });
 });
