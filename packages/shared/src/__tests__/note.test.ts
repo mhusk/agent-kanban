@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ArchiveHouseholdNoteInputSchema,
   CompactHouseholdNoteSchema,
   CreateHouseholdNoteInputSchema,
   HouseholdNoteSchema,
@@ -98,7 +97,7 @@ describe('HouseholdNote schemas', () => {
     expect(UpdateHouseholdNoteInputSchema.parse({ body: 'Corrected fact.' }).body).toBe(
       'Corrected fact.',
     );
-    expect(ArchiveHouseholdNoteInputSchema.parse({}).archived).toBe(true);
+    expect(UpdateHouseholdNoteInputSchema.parse({ archived: true }).archived).toBe(true);
   });
 
   it('accepts q or query and rejects disagreeing search inputs', () => {

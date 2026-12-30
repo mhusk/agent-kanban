@@ -1,8 +1,8 @@
-import { EntityIdSchema, SmartQueryTypeSchema } from '@agent-kanban/shared';
+import { EntityIdSchema } from '@agent-kanban/shared';
 import { z } from 'zod';
 import { weeklyAnalyticsHandler } from '../../handlers/analytics.js';
 import { listCardActivityHandler, listGlobalActivityHandler } from '../../handlers/cards.js';
-import { smartQueryCardsHandler, workspaceSnapshotHandler } from '../../handlers/priorities.js';
+import { workspaceSnapshotHandler } from '../../handlers/priorities.js';
 import { listTagsHandler } from '../../handlers/tags.js';
 import { listUsersHandler } from '../../handlers/users.js';
 import { PRIORITY_SCORE_READ_NOTE, type McpToolContext } from './shared.js';
@@ -91,26 +91,7 @@ export function registerWorkspaceTools(ctx: McpToolContext): void {
       }),
   );
 
-  // 6. smart_query_cards
-  registerTool(
-    'smart_query_cards',
-    {
-      description:
-        'Run a smart query (`overdue_or_due_within_days`, `stale_in_todo_days`, or `upcoming_recurring`) on visible cards. `priorityScore` is the stored floor plus a time bonus; `priorityBaseScore` is the floor. `priorityEscalation: "locked"` keeps the score at the floor.',
-      inputSchema: {
-        query: SmartQueryTypeSchema,
-        days: z.number().int().min(0).max(3650).optional(),
-      },
-    },
-    async (args) =>
-      invokeTool(() =>
-        smartQueryCardsHandler(agentAuth(), args, {
-          householdTimezone: options.householdTimezone,
-        }),
-      ),
-  );
-
-  // 7. get_activity
+  // get_activity
   registerTool(
     'get_activity',
     {

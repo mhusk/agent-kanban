@@ -8,7 +8,6 @@ import {
   AttachmentSchema,
   BulkCardUpdateSchema,
   BulkCompleteCardsSchema,
-  BulkPriorityUpdateSchema,
   CardSchema,
   CardStatusSchema,
   ChangeCardStatusInputSchema,
@@ -28,6 +27,7 @@ import {
   EventTypeSchema,
   LinkAttachmentSchema,
   MAX_ATTACHMENT_SIZE_BYTES,
+  McpBulkCardUpdateItemSchema,
   PushConfigResponseSchema,
   RecurrenceSchema,
   RenameTagInputSchema,
@@ -423,8 +423,8 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     ).toBe(false);
   });
 
-  it('validates bulk priority and bulk card updates', () => {
-    const bulkPriority = BulkPriorityUpdateSchema.parse({
+  it('validates bulk card updates including priority fields', () => {
+    const bulkPriority = BulkCardUpdateSchema.parse({
       updates: [
         { cardId: 'card_01', priorityScore: 95, priorityReason: 'Due tomorrow' },
         { cardId: 'card_02', priorityScore: null, priorityReason: null },
@@ -433,7 +433,7 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
     });
     expect(bulkPriority.updates).toHaveLength(2);
     expect(
-      BulkPriorityUpdateSchema.parse({
+      BulkCardUpdateSchema.parse({
         updates: [
           {
             cardId: 'card_01',
@@ -449,9 +449,24 @@ describe('Card, Checklist, Link, Recurrence & Bulk schemas', () => {
       priorityEscalation: 'locked',
     });
 
-    expect(BulkPriorityUpdateSchema.safeParse({ updates: [] }).success).toBe(false);
     expect(
-      BulkPriorityUpdateSchema.safeParse({
+      McpBulkCardUpdateItemSchema.parse({
+        cardId: 'card_01',
+        priorityScore: 70,
+        priorityBaseScore: 30,
+        priorityEscalation: 'locked',
+        priorityReason: 'Locked floor',
+      }),
+    ).toMatchObject({
+      cardId: 'card_01',
+      priorityScore: 70,
+      priorityBaseScore: 30,
+      priorityEscalation: 'locked',
+      priorityReason: 'Locked floor',
+    });
+
+    expect(
+      BulkCardUpdateSchema.safeParse({
         updates: [{ cardId: 'card_01', priorityScore: 150 }],
       }).success,
     ).toBe(false);

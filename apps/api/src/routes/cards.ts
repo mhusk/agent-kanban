@@ -40,8 +40,6 @@ import { createCardCommentHandler, listCardCommentsHandler } from '../handlers/c
 import {
   bulkCompleteCardsHandler,
   bulkUpdateCardsHandler,
-  bulkUpdatePrioritiesHandler,
-  smartQueryCardsHandler,
   workspaceSnapshotHandler,
 } from '../handlers/priorities.js';
 import { resolvePublicOrigin } from '../lib/origin.js';
@@ -105,17 +103,6 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     }),
   );
 
-  router.get(
-    '/cards/smart',
-    requireAuth,
-    asyncRoute(async (req, res) => {
-      const auth = requireReqAuth(req);
-      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
-      const result = await smartQueryCardsHandler(auth, req.query, { householdTimezone });
-      res.status(200).json(result);
-    }),
-  );
-
   // Registered before /cards/:id so "recurring" is not captured as a card ID.
   router.get(
     '/cards/recurring',
@@ -125,21 +112,6 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
       const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
       const result = await listRecurringCardsHandler(auth, req.query, { householdTimezone });
       res.status(200).json(result);
-    }),
-  );
-
-  router.patch(
-    '/cards/priorities',
-    requireAuth,
-    asyncRoute(async (req, res) => {
-      const auth = requireReqAuth(req);
-      const idempotencyKey = normalizeIdempotencyKey(req.header('idempotency-key'));
-      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
-      const result = await bulkUpdatePrioritiesHandler(auth, req.body, {
-        idempotencyKey,
-        householdTimezone,
-      });
-      sendIdempotent(res, result);
     }),
   );
 

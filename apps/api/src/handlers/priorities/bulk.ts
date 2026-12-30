@@ -1,6 +1,5 @@
 import {
   BulkCardUpdateSchema,
-  BulkPriorityUpdateSchema,
   CardSchema,
   normalizeTag,
   normalizeTags,
@@ -17,7 +16,7 @@ import {
   computeFieldDiff,
   writeActivityInTransaction,
 } from '../../services/activity.js';
-import { writeBulkEventsInTransaction, writeEventInTransaction } from '../../services/events.js';
+import { writeBulkEventsInTransaction } from '../../services/events.js';
 import { runIdempotentTransaction } from '../../services/idempotency.js';
 import { visibleEntityIds } from '../../services/noteLinks.js';
 import type { AuthContext } from '../../types/express.js';
@@ -39,121 +38,6 @@ import {
   assertUniqueCardIds,
   latestIso,
 } from './shared.js';
-
-export async function bulkUpdatePrioritiesHandler(
-  auth: AuthContext,
-  rawInput: unknown,
-  options: CreateCardHandlerOptions = {},
-): Promise<{ status: number; body: { cards: PublicCard[] }; replayed: boolean }> {
-  const input = parseWithSchema(
-    BulkPriorityUpdateSchema,
-    rawInput,
-    'Invalid bulk priority update payload',
-  );
-  assertUniqueCardIds(input.updates.map((u) => u.cardId));
-
-  const db = options.db ?? getDb();
-  const now = (options.now ?? (() => new Date()))();
-  const timeZone = options.householdTimezone ?? getConfig().householdTimezone;
-
-  return runIdempotentTransaction(db, {
-    scope: 'cards.bulk_priorities',
-    ownerUserId: auth.ownerUserId,
-    idempotencyKey: options.idempotencyKey,
-    now,
-    execute: async (tx) => {
-      const cardRefs = input.updates.map((item) => db.collection('cards').doc(item.cardId));
-      const snaps = await Promise.all(cardRefs.map((ref) => tx.get(ref)));
-
-      const existingCards = snaps.map((snap) =>
-        assertCardVisible(
-          snap.exists ? parseStoredCard(snap.id, snap.data() ?? {}) : null,
-          auth.ownerUserId,
-        ),
-      );
-
-      const visibleNoteIds = await visibleEntityIds(
-        db,
-        auth.ownerUserId,
-        'notes',
-        existingCards.flatMap((card) => card.linkedNoteIds),
-      );
-
-      const updatedCards: Card[] = [];
-
-      for (let i = 0; i < input.updates.length; i += 1) {
-        const update = input.updates[i]!;
-        const existing = existingCards[i]!;
-        const cardRef = cardRefs[i]!;
-        const nowIso = nextMonotonicIso(existing.updatedAt, now);
-        const priorityWrite = resolvePriorityFloorWrite({
-          storedFloor: existing.priorityScore,
-          storedMode: existing.priorityEscalation,
-          storedNotifiedAt: existing.priorityEscalatedNotifiedAt,
-          sentPriorityScore: update.priorityScore,
-          ...(update.priorityBaseScore !== undefined
-            ? { sentPriorityBaseScore: update.priorityBaseScore }
-            : {}),
-          ...(update.priorityEscalation !== undefined
-            ? { sentPriorityEscalation: update.priorityEscalation }
-            : {}),
-          due: existing.due,
-          dueFirm: existing.dueFirm,
-          dueHasTime: existing.dueHasTime,
-          status: existing.status,
-          archived: existing.archived,
-          now,
-          timeZone,
-          dueChanged: false,
-        });
-
-        const nextCard = CardSchema.parse({
-          ...existing,
-          priorityScore: priorityWrite.priorityScore,
-          priorityReason:
-            update.priorityReason !== undefined ? update.priorityReason : existing.priorityReason,
-          priorityEscalation: priorityWrite.priorityEscalation,
-          priorityEscalatedNotifiedAt: priorityWrite.priorityEscalatedNotifiedAt,
-          updatedAt: nowIso,
-        });
-
-        const diff = computeFieldDiff(existing, nextCard, [
-          'priorityScore',
-          'priorityReason',
-          'priorityEscalation',
-        ]);
-        const activity = buildActivityEntry({
-          cardId: nextCard.id,
-          visibleToUserIds: nextCard.visibleToUserIds,
-          auth,
-          action: 'card.prioritized',
-          diff,
-          note: input.note ?? null,
-          createdAt: nowIso,
-        });
-
-        tx.set(cardRef, nextCard);
-        writeActivityInTransaction(tx, db, activity);
-        writeEventInTransaction(tx, db, {
-          type: 'card.updated',
-          card: nextCard,
-          auth,
-          payload: { diff },
-          note: input.note ?? null,
-          createdAt: nowIso,
-        });
-        updatedCards.push(nextCard);
-      }
-
-      return {
-        status: 200,
-        body: {
-          cards: updatedCards.map((card) => toPublicCard(card, visibleNoteIds, { now, timeZone })),
-        },
-      };
-    },
-  });
-}
 
 export async function bulkUpdateCardsHandler(
   auth: AuthContext,
@@ -284,6 +168,40 @@ export async function bulkUpdateCardsHandler(
           timeZone,
         });
 
+        const priorityWrite = rescoreRequested
+          ? {
+              priorityScore: null,
+              priorityEscalation: 'auto' as const,
+              priorityEscalatedNotifiedAt: null,
+            }
+          : resolvePriorityFloorWrite({
+              storedFloor: existing.priorityScore,
+              storedMode: existing.priorityEscalation,
+              storedNotifiedAt: existing.priorityEscalatedNotifiedAt,
+              ...(update.priorityScore !== undefined
+                ? { sentPriorityScore: update.priorityScore }
+                : {}),
+              ...(update.priorityBaseScore !== undefined
+                ? { sentPriorityBaseScore: update.priorityBaseScore }
+                : {}),
+              ...(update.priorityEscalation !== undefined
+                ? { sentPriorityEscalation: update.priorityEscalation }
+                : {}),
+              due: existing.due,
+              dueFirm: existing.dueFirm,
+              dueHasTime: existing.dueHasTime,
+              status: existing.status,
+              archived: existing.archived,
+              now,
+              timeZone,
+              dueChanged,
+            });
+        const priorityReason = rescoreRequested
+          ? null
+          : update.priorityReason !== undefined
+            ? update.priorityReason
+            : existing.priorityReason;
+
         const nextCard = CardSchema.parse({
           ...existing,
           status,
@@ -310,11 +228,10 @@ export async function bulkUpdateCardsHandler(
           actionableFrom: resurface.actionableFrom,
           checkBackNotifiedAt: resurface.checkBackChanged ? null : existing.checkBackNotifiedAt,
           waitingOn,
-          priorityScore: rescoreRequested ? null : existing.priorityScore,
-          priorityReason: rescoreRequested ? null : existing.priorityReason,
-          priorityEscalation: rescoreRequested ? 'auto' : existing.priorityEscalation,
-          priorityEscalatedNotifiedAt:
-            rescoreRequested || dueChanged ? null : existing.priorityEscalatedNotifiedAt,
+          priorityScore: priorityWrite.priorityScore,
+          priorityReason,
+          priorityEscalation: priorityWrite.priorityEscalation,
+          priorityEscalatedNotifiedAt: priorityWrite.priorityEscalatedNotifiedAt,
           enteredStatusAt:
             update.enteredStatusAt !== undefined
               ? update.enteredStatusAt

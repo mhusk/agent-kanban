@@ -135,7 +135,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(deleteRes.status).toBe(405);
   });
 
-  it('authenticates via JWT (OAuth path) and API key, lists 34 tools, enforces visibility, and stamps actorType: agent', async () => {
+  it('authenticates via JWT (OAuth path) and API key, lists 30 tools, enforces visibility, and stamps actorType: agent', async () => {
     // 1. JWT path (Alex)
     const alexClient = await connectMcpClient(alexToken);
     expect(alexClient.getServerVersion()?.version).toBe(SHARED_VERSION);
@@ -154,7 +154,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
     const toolsList = await alexClient.listTools();
     const toolNames = toolsList.tools.map((t) => t.name);
-    expect(toolNames).toHaveLength(34);
+    expect(toolNames).toHaveLength(30);
     for (const expected of [
       'list_cards',
       'list_recurring_cards',
@@ -164,7 +164,6 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       'get_card_by_trello',
       'search_cards',
       'get_workspace_snapshot',
-      'smart_query_cards',
       'get_activity',
       'create_card',
       'update_card',
@@ -172,7 +171,6 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       'complete_card',
       'request_card_rescore',
       'archive_card',
-      'bulk_update_priorities',
       'bulk_update_cards',
       'bulk_complete_cards',
       'add_comment',
@@ -188,10 +186,16 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       'search_notes',
       'create_note',
       'update_note',
+    ]) {
+      expect(toolNames).toContain(expected);
+    }
+    for (const removed of [
+      'smart_query_cards',
+      'bulk_update_priorities',
       'archive_note',
       'export_notes',
     ]) {
-      expect(toolNames).toContain(expected);
+      expect(toolNames).not.toContain(removed);
     }
 
     // Create private Alex card via MCP JWT with agentName
@@ -221,9 +225,9 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     const listedPayload = JSON.parse(listedRawText) as { cards: Card[] };
     expect(listedPayload.cards.every((c) => !('searchTokens' in c))).toBe(true);
 
-    // Bulk reprioritize via MCP JWT
+    // Bulk reprioritize via MCP JWT using bulk_update_cards
     const bulkPrio = await alexClient.callTool({
-      name: 'bulk_update_priorities',
+      name: 'bulk_update_cards',
       arguments: {
         updates: [
           {

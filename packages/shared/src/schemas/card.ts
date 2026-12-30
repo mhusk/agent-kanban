@@ -1041,27 +1041,16 @@ export const RescoreCardInputSchema = z.object({
 });
 export type RescoreCardInput = z.infer<typeof RescoreCardInputSchema>;
 
-export const BulkPriorityUpdateItemSchema = z.object({
-  cardId: EntityIdSchema,
-  priorityScore: PriorityScoreSchema,
-  priorityBaseScore: PriorityScoreSchema.optional(),
-  priorityEscalation: PriorityEscalationSchema.optional(),
-  priorityReason: PriorityReasonSchema.optional(),
-});
-export type BulkPriorityUpdateItem = z.infer<typeof BulkPriorityUpdateItemSchema>;
-
-export const BulkPriorityUpdateSchema = z.object({
-  updates: z.array(BulkPriorityUpdateItemSchema).min(1).max(200),
-  note: NoteSchema.optional(),
-});
-export type BulkPriorityUpdate = z.infer<typeof BulkPriorityUpdateSchema>;
-
 export const BulkCardUpdateItemSchema = z.object({
   cardId: EntityIdSchema,
   status: CardStatusSchema.optional(),
   tags: NormalizedTagsSchema.optional(),
   addTags: NormalizedTagsSchema.optional(),
   removeTags: NormalizedTagsSchema.optional(),
+  priorityScore: PriorityScoreSchema.optional(),
+  priorityBaseScore: PriorityScoreSchema.optional(),
+  priorityEscalation: PriorityEscalationSchema.optional(),
+  priorityReason: PriorityReasonSchema.optional(),
   due: dueInputSchema().nullable().optional(),
   dueInDays: dueInDaysInputSchema().optional(),
   dueFirm: z
@@ -1109,6 +1098,32 @@ export const McpBulkCardUpdateItemSchema = z
     tags: NormalizedTagsSchema.optional(),
     addTags: NormalizedTagsSchema.optional(),
     removeTags: NormalizedTagsSchema.optional(),
+    priorityScore: z
+      .number()
+      .min(0)
+      .max(100)
+      .nullable()
+      .optional()
+      .describe('Stored floor, 0-100 or null. Reads add a time bonus on top.'),
+    priorityBaseScore: z
+      .number()
+      .min(0)
+      .max(100)
+      .nullable()
+      .optional()
+      .describe('Sets the stored floor and wins over priorityScore.'),
+    priorityEscalation: z
+      .enum(['auto', 'locked'])
+      .optional()
+      .describe("'auto' climbs as the due date nears. 'locked' stays at the floor."),
+    priorityReason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .nullable()
+      .optional()
+      .describe('Short explanation for the assigned priority score, or null to clear.'),
     due: dueInputSchema().nullable().optional(),
     dueInDays: dueInDaysInputSchema().optional(),
     dueFirm: z
@@ -1152,13 +1167,6 @@ export const BulkCompleteCardsSchema = z.object({
 });
 export type BulkCompleteCards = z.infer<typeof BulkCompleteCardsSchema>;
 
-export const SmartQueryTypeSchema = z.enum([
-  'overdue_or_due_within_days',
-  'stale_in_todo_days',
-  'upcoming_recurring',
-]);
-export type SmartQueryType = z.infer<typeof SmartQueryTypeSchema>;
-
 export const RenameTagInputSchema = z
   .object({
     fromTag: TagSchema,
@@ -1171,9 +1179,3 @@ export const RenameTagInputSchema = z
     note: value.note,
   }));
 export type RenameTagInput = z.infer<typeof RenameTagInputSchema>;
-
-export const SmartQueryInputSchema = z.object({
-  query: SmartQueryTypeSchema,
-  days: z.coerce.number().int().min(0).max(3650).optional(),
-});
-export type SmartQueryInput = z.infer<typeof SmartQueryInputSchema>;
