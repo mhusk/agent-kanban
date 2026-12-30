@@ -1,14 +1,28 @@
 import { applicationDefault } from 'firebase-admin/app';
-import type { DocumentReference, Firestore } from 'firebase-admin/firestore';
+import type { DocumentReference, Firestore, Query } from 'firebase-admin/firestore';
 import { CardSchema, type Card } from '@agent-kanban/shared';
 import { getConfig } from '../config.js';
+import { mapWithConcurrency, SCHEDULED_JOB_CONCURRENCY } from '../lib/concurrency.js';
 import { AppError } from '../lib/errors.js';
 import { getDb, getFirebaseApp } from '../lib/firebase.js';
+import { selectQueryFields } from '../lib/visibility.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 
 const MS_PER_DAY = 86_400_000;
 const RETENTION_DAYS = 30;
 const DELETE_BATCH_LIMIT = 400;
+
+export const DAILY_ARCHIVE_QUERY_LIMIT = 500;
+export const DAILY_PRUNE_QUERY_LIMIT = 2000;
+export const DONE_ARCHIVE_SELECT_FIELDS = ['recurrence'] as const;
+export const WEBHOOK_DELIVERY_PRUNE_SELECT_FIELDS = ['status'] as const;
+
+function applyQueryLimit(query: Query, maxDocs: number): Query {
+  if (typeof (query as Partial<Query>).limit === 'function') {
+    return query.limit(maxDocs);
+  }
+  return query;
+}
 
 const SYSTEM_AUTH = {
   actorType: 'system' as const,
@@ -51,14 +65,20 @@ function normalizeBucketUri(rawBucket: string): string {
 }
 
 async function batchDeleteRefs(db: Firestore, refs: readonly DocumentReference[]): Promise<number> {
+  if (refs.length === 0) {
+    return 0;
+  }
+  const chunks: Array<readonly DocumentReference[]> = [];
   for (let i = 0; i < refs.length; i += DELETE_BATCH_LIMIT) {
+    chunks.push(refs.slice(i, i + DELETE_BATCH_LIMIT));
+  }
+  await mapWithConcurrency(chunks, SCHEDULED_JOB_CONCURRENCY, async (chunk) => {
     const batch = db.batch();
-    const chunk = refs.slice(i, i + DELETE_BATCH_LIMIT);
     for (const ref of chunk) {
       batch.delete(ref);
     }
     await batch.commit();
-  }
+  });
   return refs.length;
 }
 
@@ -112,91 +132,98 @@ export async function runDailyMaintenance(
   const retentionCutoffIso = new Date(now.getTime() - RETENTION_DAYS * MS_PER_DAY).toISOString();
 
   // 1. Auto-archive stale non-recurring done cards
-  const doneSnap = await db
-    .collection('cards')
-    .where('status', '==', 'done')
-    .where('archived', '==', false)
-    .where('enteredStatusAt', '<', archiveCutoffIso)
-    .get();
+  const doneSnap = await applyQueryLimit(
+    selectQueryFields(
+      db
+        .collection('cards')
+        .where('status', '==', 'done')
+        .where('archived', '==', false)
+        .where('enteredStatusAt', '<', archiveCutoffIso),
+      DONE_ARCHIVE_SELECT_FIELDS,
+    ),
+    DAILY_ARCHIVE_QUERY_LIMIT,
+  ).get();
 
-  let archivedCount = 0;
-  for (const doc of doneSnap.docs) {
-    const candidate = parseStoredCard(doc.id, doc.data());
-    if (candidate.recurrence !== null) {
-      continue;
-    }
+  const eligibleDoneDocs = doneSnap.docs.filter((doc) => (doc.data().recurrence ?? null) === null);
+  const archiveResults = await mapWithConcurrency(
+    eligibleDoneDocs,
+    SCHEDULED_JOB_CONCURRENCY,
+    async (doc) => {
+      const cardRef = db.collection('cards').doc(doc.id);
+      return db.runTransaction(async (tx) => {
+        const snap = await tx.get(cardRef);
+        if (!snap.exists) {
+          return false;
+        }
+        const latest = parseStoredCard(snap.id, snap.data() ?? {});
+        if (
+          latest.archived ||
+          latest.status !== 'done' ||
+          latest.recurrence !== null ||
+          latest.enteredStatusAt >= archiveCutoffIso
+        ) {
+          return false;
+        }
 
-    const cardRef = db.collection('cards').doc(doc.id);
-    const didArchive = await db.runTransaction(async (tx) => {
-      const snap = await tx.get(cardRef);
-      if (!snap.exists) {
-        return false;
-      }
-      const latest = parseStoredCard(snap.id, snap.data() ?? {});
-      if (
-        latest.archived ||
-        latest.status !== 'done' ||
-        latest.recurrence !== null ||
-        latest.enteredStatusAt >= archiveCutoffIso
-      ) {
-        return false;
-      }
+        const activity = buildActivityEntry({
+          cardId: latest.id,
+          visibleToUserIds: latest.visibleToUserIds,
+          auth: SYSTEM_AUTH,
+          action: 'card.auto_archived',
+          diff: {
+            archived: { from: false, to: true },
+          },
+          note: `Auto-archived after ${autoArchiveDays} days in Done`,
+          createdAt: nowIso,
+        });
 
-      const activity = buildActivityEntry({
-        cardId: latest.id,
-        visibleToUserIds: latest.visibleToUserIds,
-        auth: SYSTEM_AUTH,
-        action: 'card.auto_archived',
-        diff: {
-          archived: { from: false, to: true },
-        },
-        note: `Auto-archived after ${autoArchiveDays} days in Done`,
-        createdAt: nowIso,
+        tx.update(cardRef, {
+          archived: true,
+          updatedAt: nowIso,
+        });
+        writeActivityInTransaction(tx, db, activity);
+        return true;
       });
+    },
+  );
+  const archivedCount = archiveResults.filter(Boolean).length;
 
-      tx.update(cardRef, {
-        archived: true,
-        updatedAt: nowIso,
-      });
-      writeActivityInTransaction(tx, db, activity);
-      return true;
-    });
-
-    if (didArchive) {
-      archivedCount += 1;
-    }
-  }
-
-  // 2. Prune events > 30 days old and completed webhookDeliveries > 30 days old
-  const oldEventsSnap = await db
-    .collection('events')
-    .where('createdAt', '<', retentionCutoffIso)
-    .get();
-  const prunedEventsCount = await batchDeleteRefs(
-    db,
-    oldEventsSnap.docs.map((doc) => doc.ref),
+  // 2. Prune events > 30 days old, completed webhookDeliveries > 30 days old, and expired idempotencyKeys
+  const eventsQuery = applyQueryLimit(
+    selectQueryFields(db.collection('events').where('createdAt', '<', retentionCutoffIso), []),
+    DAILY_PRUNE_QUERY_LIMIT,
+  );
+  const deliveriesQuery = applyQueryLimit(
+    selectQueryFields(
+      db.collection('webhookDeliveries').where('updatedAt', '<', retentionCutoffIso),
+      WEBHOOK_DELIVERY_PRUNE_SELECT_FIELDS,
+    ),
+    DAILY_PRUNE_QUERY_LIMIT,
+  );
+  const idempotencyQuery = applyQueryLimit(
+    selectQueryFields(db.collection('idempotencyKeys').where('expiresAt', '<', nowIso), []),
+    DAILY_PRUNE_QUERY_LIMIT,
   );
 
-  const oldDeliveriesSnap = await db
-    .collection('webhookDeliveries')
-    .where('updatedAt', '<', retentionCutoffIso)
-    .get();
+  const [oldEventsSnap, oldDeliveriesSnap, expiredIdempotencySnap] = await Promise.all([
+    eventsQuery.get(),
+    deliveriesQuery.get(),
+    idempotencyQuery.get(),
+  ]);
+
+  const eventRefs = oldEventsSnap.docs.map((doc) => doc.ref);
   const completedDeliveryRefs = oldDeliveriesSnap.docs
     .filter((doc) => {
       const status = doc.data().status;
       return status === 'succeeded' || status === 'failed';
     })
     .map((doc) => doc.ref);
-  const prunedDeliveriesCount = await batchDeleteRefs(db, completedDeliveryRefs);
+  const idempotencyRefs = expiredIdempotencySnap.docs.map((doc) => doc.ref);
 
-  const expiredIdempotencySnap = await db
-    .collection('idempotencyKeys')
-    .where('expiresAt', '<', nowIso)
-    .get();
-  const prunedIdempotencyKeysCount = await batchDeleteRefs(
-    db,
-    expiredIdempotencySnap.docs.map((doc) => doc.ref),
-  );
+  await batchDeleteRefs(db, [...eventRefs, ...completedDeliveryRefs, ...idempotencyRefs]);
+  const prunedEventsCount = eventRefs.length;
+  const prunedDeliveriesCount = completedDeliveryRefs.length;
+  const prunedIdempotencyKeysCount = idempotencyRefs.length;
 
   // 3. Managed Firestore export when BACKUP_BUCKET is configured
   let backupOutputUri: string | null = null;
