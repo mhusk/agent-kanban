@@ -8,7 +8,7 @@ import express, {
   type Response,
 } from 'express';
 import { APP_NAME, SHARED_VERSION } from '@agent-kanban/shared';
-import { ZodError, type ZodType, type ZodTypeDef } from 'zod';
+import { ZodError } from 'zod';
 import { assertEmulatorAuthAllowed, getConfig, type AppConfig } from './config.js';
 import {
   handleEmulatorStorageGet,
@@ -84,41 +84,6 @@ export const requestIdMiddleware: RequestHandler = (
   res.setHeader('X-Request-Id', requestId);
   next();
 };
-
-export interface RequestValidationSchemas<TBody = unknown, TQuery = unknown, TParams = unknown> {
-  body?: ZodType<TBody, ZodTypeDef, unknown>;
-  query?: ZodType<TQuery, ZodTypeDef, unknown>;
-  params?: ZodType<TParams, ZodTypeDef, unknown>;
-}
-
-export function validateRequest<TBody = unknown, TQuery = unknown, TParams = unknown>(
-  schemas: RequestValidationSchemas<TBody, TQuery, TParams>,
-): RequestHandler {
-  return (req: Request, _res: Response, next: NextFunction): void => {
-    try {
-      if (schemas.params) {
-        req.params = parseWithSchema(
-          schemas.params,
-          req.params,
-          'Invalid route parameters',
-        ) as Request['params'];
-      }
-      if (schemas.query) {
-        req.query = parseWithSchema(
-          schemas.query,
-          req.query,
-          'Invalid query parameters',
-        ) as Request['query'];
-      }
-      if (schemas.body) {
-        req.body = parseWithSchema(schemas.body, req.body, 'Invalid request body');
-      }
-      next();
-    } catch (error) {
-      next(error);
-    }
-  };
-}
 
 interface BodyParserError extends Error {
   type?: string;

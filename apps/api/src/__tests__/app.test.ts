@@ -2,13 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { write } from 'firebase-functions/logger';
 import { describe, expect, it, vi } from 'vitest';
 import { z, ZodError } from 'zod';
-import {
-  AppError,
-  errorHandler,
-  parseWithSchema,
-  requestIdMiddleware,
-  validateRequest,
-} from '../app.js';
+import { AppError, errorHandler, parseWithSchema, requestIdMiddleware } from '../app.js';
 import { assertEmulatorAuthAllowed, readConfig } from '../config.js';
 
 vi.mock('firebase-functions/logger', () => ({
@@ -185,26 +179,10 @@ describe('Express middleware, Zod validation helper & structured error handler',
     expect(mock2.getHeader('x-request-id')).toBe(req2.requestId);
   });
 
-  it('validates payloads via parseWithSchema and validateRequest', () => {
+  it('validates payloads via parseWithSchema', () => {
     const schema = z.object({ title: z.string().trim().min(1) });
     expect(parseWithSchema(schema, { title: '  Fix sink  ' })).toEqual({ title: 'Fix sink' });
     expect(() => parseWithSchema(schema, { title: '' })).toThrow(AppError);
-
-    const middleware = validateRequest({ body: schema });
-
-    const okReq = { body: { title: '  Renew books  ' } } as unknown as Request;
-    const okNext = vi.fn();
-    middleware(okReq, createMockResponse().res, okNext as unknown as NextFunction);
-    expect(okReq.body).toEqual({ title: 'Renew books' });
-    expect(okNext).toHaveBeenCalledWith();
-
-    const badReq = { body: { title: '' } } as unknown as Request;
-    const badNext = vi.fn();
-    middleware(badReq, createMockResponse().res, badNext as unknown as NextFunction);
-    const err = badNext.mock.calls[0]?.[0];
-    expect(err).toBeInstanceOf(AppError);
-    expect((err as AppError).statusCode).toBe(400);
-    expect((err as AppError).code).toBe('VALIDATION_ERROR');
   });
 
   it('formats AppError, ZodError, body-parser errors, and unexpected errors consistently', () => {

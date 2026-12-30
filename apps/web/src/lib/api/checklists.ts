@@ -7,7 +7,6 @@ import {
   type ChecklistItem,
   type CreateChecklistInput,
   type ReorderChecklistItemsInput,
-  type UpdateChecklistInput,
 } from '@agent-kanban/shared';
 import { apiRequest, type AccessTokenProvider } from './client.js';
 
@@ -20,26 +19,6 @@ export async function createChecklist(
     `/api/cards/${encodeURIComponent(cardId)}/checklists`,
     {
       method: 'POST',
-      body: payload,
-      getAccessToken,
-    },
-  );
-  return {
-    card: CardSchema.parse(data.card),
-    checklist: ChecklistSchema.parse(data.checklist),
-  };
-}
-
-export async function updateChecklist(
-  getAccessToken: AccessTokenProvider,
-  cardId: string,
-  checklistId: string,
-  payload: UpdateChecklistInput,
-): Promise<{ card: Card; checklist: Checklist }> {
-  const data = await apiRequest<{ card: unknown; checklist: unknown }>(
-    `/api/cards/${encodeURIComponent(cardId)}/checklists/${encodeURIComponent(checklistId)}`,
-    {
-      method: 'PATCH',
       body: payload,
       getAccessToken,
     },
