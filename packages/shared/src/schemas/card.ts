@@ -758,11 +758,66 @@ export const CreateChecklistItemInputSchema = z
     checked: z.boolean().optional().default(false),
     declined: z.boolean().optional().default(false),
     due: IsoDateOnlySchema.nullable().optional().default(null),
+    position: z.number().int().min(0).optional(),
+    afterItemId: EntityIdSchema.optional(),
+    beforeItemId: EntityIdSchema.optional(),
     ifUpdatedAt: IsoDateTimeSchema.optional(),
     note: NoteSchema.optional(),
   })
-  .superRefine(rejectConflictingChecklistMarks);
+  .superRefine((value, ctx) => {
+    rejectConflictingChecklistMarks(value, ctx);
+    const placementCount = [value.position, value.afterItemId, value.beforeItemId].filter(
+      (entry) => entry !== undefined,
+    ).length;
+    if (placementCount > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide at most one of "position", "afterItemId", or "beforeItemId"',
+      });
+    }
+  });
 export type CreateChecklistItemInput = z.infer<typeof CreateChecklistItemInputSchema>;
+
+export const ReorderChecklistItemsInputSchema = z
+  .object({
+    itemIds: z.array(EntityIdSchema).optional(),
+    itemId: EntityIdSchema.optional(),
+    position: z.number().int().min(0).optional(),
+    afterItemId: EntityIdSchema.optional(),
+    beforeItemId: EntityIdSchema.optional(),
+    ifUpdatedAt: IsoDateTimeSchema.optional(),
+    note: NoteSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    const placementCount = [value.position, value.afterItemId, value.beforeItemId].filter(
+      (entry) => entry !== undefined,
+    ).length;
+    if (value.itemIds !== undefined) {
+      if (value.itemId !== undefined || placementCount > 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'Do not pass "itemIds" together with "itemId", "position", "afterItemId", or "beforeItemId"',
+        });
+      }
+      return;
+    }
+    if (value.itemId === undefined || placementCount !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'Provide either "itemIds" or "itemId" with exactly one of "position", "afterItemId", or "beforeItemId"',
+      });
+      return;
+    }
+    if (value.afterItemId === value.itemId || value.beforeItemId === value.itemId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Cannot position a checklist item relative to itself',
+      });
+    }
+  });
+export type ReorderChecklistItemsInput = z.infer<typeof ReorderChecklistItemsInputSchema>;
 
 export const UpdateChecklistItemInputSchema = z
   .object({

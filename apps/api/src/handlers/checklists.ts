@@ -7,6 +7,7 @@ import {
   CreateCardChecklistInputSchema,
   CreateChecklistItemInputSchema,
   EntityIdSchema,
+  ReorderChecklistItemsInputSchema,
   UpdateChecklistInputSchema,
   UpdateChecklistItemInputSchema,
   applyChecklistDueRollup,
@@ -474,6 +475,30 @@ export async function deleteChecklistHandler(
   });
 }
 
+function resolveInsertIndex(
+  items: readonly ChecklistItem[],
+  placement: { position?: number; afterItemId?: string; beforeItemId?: string },
+): number {
+  if (placement.position !== undefined) {
+    return Math.min(placement.position, items.length);
+  }
+  if (placement.afterItemId !== undefined) {
+    const index = items.findIndex((entry) => entry.id === placement.afterItemId);
+    if (index === -1) {
+      throw new AppError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item not found');
+    }
+    return index + 1;
+  }
+  if (placement.beforeItemId !== undefined) {
+    const index = items.findIndex((entry) => entry.id === placement.beforeItemId);
+    if (index === -1) {
+      throw new AppError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item not found');
+    }
+    return index;
+  }
+  return items.length;
+}
+
 export async function addChecklistItemHandler(
   auth: AuthContext,
   rawCardId: unknown,
@@ -522,9 +547,18 @@ export async function addChecklistItemHandler(
         due: input.due,
       };
 
+      const insertAt = resolveInsertIndex(targetChecklist.items, {
+        position: input.position,
+        afterItemId: input.afterItemId,
+        beforeItemId: input.beforeItemId,
+      });
       const updatedChecklist: Checklist = {
         ...targetChecklist,
-        items: [...targetChecklist.items, newItem],
+        items: [
+          ...targetChecklist.items.slice(0, insertAt),
+          newItem,
+          ...targetChecklist.items.slice(insertAt),
+        ],
       };
 
       const nextChecklists = existing.checklists.map((chk, i) =>
@@ -546,6 +580,113 @@ export async function addChecklistItemHandler(
       };
     },
     toBody: (card, item) => ({ card, item }),
+  });
+}
+
+export async function reorderChecklistItemsHandler(
+  auth: AuthContext,
+  rawCardId: unknown,
+  rawChecklistId: unknown,
+  rawInput: unknown,
+  deps: IdempotentHandlerDeps = {},
+): Promise<IdempotentTransactionResult<{ card: PublicCard; checklist: Checklist }>> {
+  const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
+  const checklistId = parseWithSchema(EntityIdSchema, rawChecklistId, 'Invalid checklist ID');
+  const input = parseWithSchema(
+    ReorderChecklistItemsInputSchema,
+    rawInput,
+    'Invalid checklist reorder payload',
+  );
+  const db = deps.db ?? getDb();
+  const getNow = deps.now ?? (() => new Date());
+
+  return runIdempotentCardMutation({
+    db,
+    auth,
+    cardId,
+    scope: 'cards.checklists.items.reorder',
+    resourceKey: `${cardId}\0${checklistId}`,
+    idempotencyKey: deps.idempotencyKey,
+    status: 200,
+    ifUpdatedAt: input.ifUpdatedAt,
+    note: input.note,
+    getNow,
+    householdTimezone: deps.householdTimezone,
+    apply: (existing, nowIso) => {
+      const checklistIndex = existing.checklists.findIndex((chk) => chk.id === checklistId);
+      if (checklistIndex === -1) {
+        throw new AppError(404, 'CHECKLIST_NOT_FOUND', 'Checklist not found');
+      }
+
+      const prevChecklist = existing.checklists[checklistIndex]!;
+      let nextItems: ChecklistItem[];
+
+      if (input.itemIds !== undefined) {
+        const existingById = new Map(prevChecklist.items.map((item) => [item.id, item]));
+        const seen = new Set<string>();
+        const unknownItemIds: string[] = [];
+
+        for (const id of input.itemIds) {
+          if (seen.has(id)) {
+            throw new AppError(400, 'VALIDATION_ERROR', `Duplicate checklist item ID "${id}"`);
+          }
+          seen.add(id);
+          if (!existingById.has(id)) {
+            unknownItemIds.push(id);
+          }
+        }
+
+        const missingItemIds = prevChecklist.items
+          .filter((item) => !seen.has(item.id))
+          .map((item) => item.id);
+
+        if (unknownItemIds.length > 0 || missingItemIds.length > 0) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'itemIds must be an exact permutation of existing checklist items',
+            { unknownItemIds, missingItemIds },
+          );
+        }
+
+        nextItems = input.itemIds.map((id) => existingById.get(id)!);
+      } else {
+        const sourceIndex = prevChecklist.items.findIndex((item) => item.id === input.itemId);
+        if (sourceIndex === -1) {
+          throw new AppError(404, 'CHECKLIST_ITEM_NOT_FOUND', 'Checklist item not found');
+        }
+        const movedItem = prevChecklist.items[sourceIndex]!;
+        const remaining = prevChecklist.items.filter((_, i) => i !== sourceIndex);
+        const insertAt = resolveInsertIndex(remaining, {
+          position: input.position,
+          afterItemId: input.afterItemId,
+          beforeItemId: input.beforeItemId,
+        });
+        nextItems = [...remaining.slice(0, insertAt), movedItem, ...remaining.slice(insertAt)];
+      }
+
+      const updatedChecklist: Checklist = {
+        ...prevChecklist,
+        items: nextItems,
+      };
+      const nextChecklists = existing.checklists.map((chk, i) =>
+        i === checklistIndex ? updatedChecklist : chk,
+      );
+      const nextCard = nextCardFromChecklists(existing, nextChecklists, nowIso);
+
+      return {
+        nextCard,
+        action: 'card.checklist_updated',
+        diff: {
+          checklist: {
+            from: prevChecklist,
+            to: updatedChecklist,
+          },
+        },
+        extra: updatedChecklist,
+      };
+    },
+    toBody: (card, checklist) => ({ card, checklist }),
   });
 }
 
