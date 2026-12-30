@@ -74,7 +74,7 @@ New feature implementation plans go in `docs/features/`, one file per feature, n
 - `packages/shared/src/` — Zod schemas, shared domain helpers (priority escalation, recurrence, search tokenization, tag normalization), and `SHARED_VERSION`.
 - `apps/api/src/routes/` — Thin Express routers using `asyncRoute`, `requireReqAuth`, and `sendIdempotent` from `routes/routeUtils.ts`; delegate all logic to handlers.
 - `apps/api/src/handlers/` — Business logic shared by REST and MCP:
-  - `cards/` (re-exported via `cards.ts`): helpers (`deps.ts`, `trello.ts`, `sorting.ts`, `presenters.ts`, `pagination.ts`) and operations (`create.ts`, `list.ts`, `search.ts`, `read.ts`, `update.ts`, `status.ts`, `complete.ts`, `activity.ts`, `recurring.ts`).
+  - `cards/` (re-exported via `cards.ts`): helpers (`deps.ts`, `sorting.ts`, `presenters.ts`, `pagination.ts`) and operations (`create.ts`, `list.ts`, `search.ts`, `read.ts`, `update.ts`, `status.ts`, `complete.ts`, `activity.ts`, `recurring.ts`).
   - `priorities/` (re-exported via `priorities.ts`): `shared.ts`, `bulk.ts`, `bulkComplete.ts`, `smartQuery.ts`, `snapshot.ts`.
   - Single-file domain handlers: `notes.ts`, `checklists.ts`, `comments.ts`, `attachments.ts`, `tags.ts`, `events.ts`, `analytics.ts`, `subscriptions.ts`, `agentConnections.ts`, `shipments.ts`, `ship24Webhook.ts`, `users.ts`.
 - `apps/api/src/mcp/` — Streamable HTTP MCP server (`server.ts`), domain tool registrars (`tools/*.ts`, registration order pinned by `apps/api/fixtures/mcp-tools-version.json`), and version-pin helper (`mcpToolsFixture.ts`).

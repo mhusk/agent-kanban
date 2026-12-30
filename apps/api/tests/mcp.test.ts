@@ -135,7 +135,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(deleteRes.status).toBe(405);
   });
 
-  it('authenticates via JWT (OAuth path) and API key, lists 30 tools, enforces visibility, and stamps actorType: agent', async () => {
+  it('authenticates via JWT (OAuth path) and API key, lists 29 tools, enforces visibility, and stamps actorType: agent', async () => {
     // 1. JWT path (Alex)
     const alexClient = await connectMcpClient(alexToken);
     expect(alexClient.getServerVersion()?.version).toBe(SHARED_VERSION);
@@ -154,14 +154,13 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
     const toolsList = await alexClient.listTools();
     const toolNames = toolsList.tools.map((t) => t.name);
-    expect(toolNames).toHaveLength(30);
+    expect(toolNames).toHaveLength(29);
     for (const expected of [
       'list_cards',
       'list_recurring_cards',
       'list_tags',
       'list_users',
       'get_card',
-      'get_card_by_trello',
       'search_cards',
       'get_workspace_snapshot',
       'get_activity',
@@ -190,6 +189,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       expect(toolNames).toContain(expected);
     }
     for (const removed of [
+      'get_card_by_trello',
       'smart_query_cards',
       'bulk_update_priorities',
       'archive_note',
@@ -197,6 +197,9 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     ]) {
       expect(toolNames).not.toContain(removed);
     }
+    const createCardTool = toolsList.tools.find((t) => t.name === 'create_card');
+    expect(createCardTool?.description).not.toContain('get_card_by_trello');
+    expect(createCardTool?.description).not.toContain('DUPLICATE_TRELLO_CARD');
 
     // Create private Alex card via MCP JWT with agentName
     const createdPrivate = await alexClient.callTool({
@@ -576,43 +579,6 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(fullCard.description).toBe(longDesc);
     expect('searchTokens' in fullCard).toBe(false);
 
-    // Phase 4: duplicate trelloShortLink via MCP create_card fails and names existingCardId without adding a second card
-    const existingTrelloCard = await samClient.callTool({
-      name: 'create_card',
-      arguments: {
-        title: 'Unique Trello card',
-        trelloShortLink: 'UnIqT01',
-        assignedUserIds: ['user-sam'],
-      },
-    });
-    expect((existingTrelloCard as { isError?: boolean }).isError).not.toBe(true);
-    const existingId = parseToolText<{ id: string }>(existingTrelloCard).id;
-
-    const dupCreate = await samClient.callTool({
-      name: 'create_card',
-      arguments: {
-        title: 'Duplicate Trello card',
-        trelloUrl: 'https://trello.com/c/UnIqT01/duplicate-slug',
-        assignedUserIds: ['user-sam'],
-      },
-    });
-    expect((dupCreate as { isError?: boolean }).isError).toBe(true);
-    const dupErr = parseToolText<{
-      error: { code: string; message: string; details?: { existingCardId?: string } };
-    }>(dupCreate);
-    expect(dupErr.error.code).toBe('DUPLICATE_TRELLO_CARD');
-    expect(dupErr.error.message).toContain(existingId);
-    expect(dupErr.error.details?.existingCardId).toBe(existingId);
-
-    const searchAfterDup = await samClient.callTool({
-      name: 'search_cards',
-      arguments: { q: 'Trello card' },
-    });
-    const searchHits = parseToolText<{ cards: Card[] }>(searchAfterDup).cards.filter(
-      (c) => c.trelloShortLink === 'UnIqT01',
-    );
-    expect(searchHits).toHaveLength(1);
-
     // Phase 5: date-only due is stored as plain YYYY-MM-DD with dueHasTime: false
     const dateOnlyCreate = await samClient.callTool({
       name: 'create_card',
@@ -724,7 +690,7 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
       'UNKNOWN_USER',
     );
 
-    // Phase 8: tool schemas publish aliases and handlers resolve trelloUrl/trelloShortLink and query
+    // Phase 8: tool schemas publish aliases and handlers resolve query
     const listedTools = await samClient.listTools();
     const searchTool = listedTools.tools.find((t) => t.name === 'search_cards');
     const searchProps = Object.keys(
@@ -733,35 +699,6 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     expect(searchProps).toEqual(expect.arrayContaining(['q', 'query', 'archived']));
     const searchRequired = (searchTool?.inputSchema as { required?: string[] })?.required ?? [];
     expect(searchRequired).not.toContain('q');
-
-    const trelloTool = listedTools.tools.find((t) => t.name === 'get_card_by_trello');
-    const trelloProps = Object.keys(
-      (trelloTool?.inputSchema as { properties?: Record<string, unknown> })?.properties ?? {},
-    );
-    expect(trelloProps).toEqual(
-      expect.arrayContaining(['url', 'shortLink', 'trelloUrl', 'trelloShortLink']),
-    );
-
-    const byShortLink = parseToolText<{ card: Card }>(
-      await samClient.callTool({
-        name: 'get_card_by_trello',
-        arguments: { shortLink: 'UnIqT01' },
-      }),
-    ).card;
-    const byTrelloShortLink = parseToolText<{ card: Card }>(
-      await samClient.callTool({
-        name: 'get_card_by_trello',
-        arguments: { trelloShortLink: 'UnIqT01' },
-      }),
-    ).card;
-    const byTrelloUrl = parseToolText<{ card: Card }>(
-      await samClient.callTool({
-        name: 'get_card_by_trello',
-        arguments: { trelloUrl: 'https://trello.com/c/UnIqT01/any-slug' },
-      }),
-    ).card;
-    expect(byTrelloShortLink.id).toBe(byShortLink.id);
-    expect(byTrelloUrl.id).toBe(byShortLink.id);
 
     const searchByQ = parseToolText<{ cards: Card[] }>(
       await samClient.callTool({
