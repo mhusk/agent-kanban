@@ -1,4 +1,4 @@
-import type { CreatePushSubscriptionInput } from '@agent-kanban/shared';
+import type { CreatePushSubscriptionInput, PushConfigResponse } from '@agent-kanban/shared';
 import {
   fetchPushConfig,
   removePushSubscription,
@@ -30,9 +30,63 @@ export interface PushSectionCopy {
 }
 
 const PUSH_OPT_OUT_KEY = 'agent-kanban:push-opted-out';
+const PUSH_SYNCED_FINGERPRINT_KEY = 'agent-kanban:push-synced-fingerprint';
 
 interface NavigatorWithStandalone extends Navigator {
   standalone?: boolean;
+}
+
+export interface ResyncPushResult {
+  config: PushConfigResponse | null;
+  synced: boolean;
+}
+
+export function buildPushSubscriptionFingerprint(params: {
+  userId: string;
+  publicKey: string;
+  subscription: CreatePushSubscriptionInput;
+}): string {
+  return JSON.stringify({
+    userId: params.userId,
+    publicKey: params.publicKey,
+    endpoint: params.subscription.endpoint,
+    p256dh: params.subscription.keys.p256dh,
+    auth: params.subscription.keys.auth,
+    expirationTime: params.subscription.expirationTime,
+  });
+}
+
+export function getSyncedPushFingerprint(): string | null {
+  try {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return window.localStorage.getItem(PUSH_SYNCED_FINGERPRINT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setSyncedPushFingerprint(fingerprint: string): void {
+  try {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    window.localStorage.setItem(PUSH_SYNCED_FINGERPRINT_KEY, fingerprint);
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
+}
+
+export function clearSyncedPushFingerprint(): void {
+  try {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    window.localStorage.removeItem(PUSH_SYNCED_FINGERPRINT_KEY);
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
 }
 
 export function isLocalPushOptedOut(): boolean {
@@ -328,6 +382,7 @@ export interface SubscribeDeviceResult {
 export async function subscribeCurrentDevice(
   publicKey: string,
   getAccessToken: AccessTokenProvider,
+  userId?: string,
 ): Promise<SubscribeDeviceResult> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     throw new Error('Service worker is not supported in this browser.');
@@ -357,6 +412,13 @@ export async function subscribeCurrentDevice(
   }
 
   await savePushSubscription(getAccessToken, payload);
+  if (userId) {
+    setSyncedPushFingerprint(
+      buildPushSubscriptionFingerprint({ userId, publicKey, subscription: payload }),
+    );
+  } else {
+    clearSyncedPushFingerprint();
+  }
 
   try {
     await sendTestPushNotification(getAccessToken);
@@ -373,6 +435,7 @@ export async function subscribeCurrentDevice(
 
 export async function unsubscribeCurrentDevice(getAccessToken: AccessTokenProvider): Promise<void> {
   setLocalPushOptedOut(true);
+  clearSyncedPushFingerprint();
   const registration = await getActiveRegistration();
   const subscription = await registration?.pushManager?.getSubscription();
   if (subscription) {
@@ -389,6 +452,7 @@ export async function cleanupPushOnSignOut(
   getAccessToken: AccessTokenProvider,
   timeoutMs = 2000,
 ): Promise<void> {
+  clearSyncedPushFingerprint();
   const runCleanup = async () => {
     const registration = await getActiveRegistration();
     const subscription = await registration?.pushManager?.getSubscription();
@@ -419,13 +483,17 @@ export async function cleanupPushOnSignOut(
   }
 }
 
-export async function resyncPushOnLaunch(getAccessToken: AccessTokenProvider): Promise<void> {
+export async function resyncPushOnLaunch(
+  getAccessToken: AccessTokenProvider,
+  userId: string,
+): Promise<ResyncPushResult> {
   const capabilities = detectPushCapabilities();
   if (!capabilities.pushSupported) {
-    return;
+    return { config: null, synced: false };
   }
 
   if (capabilities.permission === 'denied') {
+    clearSyncedPushFingerprint();
     const registration = await getActiveRegistration();
     const subscription = await registration?.pushManager?.getSubscription();
     if (subscription) {
@@ -441,23 +509,23 @@ export async function resyncPushOnLaunch(getAccessToken: AccessTokenProvider): P
       }
     }
     await clearLocalAppBadge();
-    return;
+    return { config: null, synced: false };
   }
 
   if (capabilities.permission !== 'granted') {
-    return;
+    return { config: null, synced: false };
   }
 
   const config = await fetchPushConfig(getAccessToken);
   if (!config.configured || !config.publicKey) {
-    return;
+    return { config, synced: false };
   }
 
   const registration = await navigator.serviceWorker.ready;
   const applicationServerKey = urlBase64ToUint8Array(config.publicKey);
   let subscription = await registration.pushManager.getSubscription();
   if (!subscription && isLocalPushOptedOut()) {
-    return;
+    return { config, synced: false };
   }
   if (
     subscription &&
@@ -474,7 +542,27 @@ export async function resyncPushOnLaunch(getAccessToken: AccessTokenProvider): P
   }
 
   const payload = extractPushSubscriptionInput(subscription.toJSON());
-  if (payload) {
-    await savePushSubscription(getAccessToken, payload);
+  if (!payload) {
+    return { config, synced: false };
   }
+
+  const fingerprint = buildPushSubscriptionFingerprint({
+    userId,
+    publicKey: config.publicKey,
+    subscription: payload,
+  });
+
+  if (config.subscriptionCount > 0 && getSyncedPushFingerprint() === fingerprint) {
+    return { config, synced: false };
+  }
+
+  await savePushSubscription(getAccessToken, payload);
+  setSyncedPushFingerprint(fingerprint);
+  return {
+    config: {
+      ...config,
+      subscriptionCount: Math.max(config.subscriptionCount, 1),
+    },
+    synced: true,
+  };
 }

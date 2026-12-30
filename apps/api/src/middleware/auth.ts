@@ -645,6 +645,7 @@ export async function authenticateApiKey(
     handle: owner.handle,
     email: owner.email,
     workosUserId: owner.workosUserId,
+    user: owner,
     connectionId: cachedConnection.connectionId,
     platform: cachedConnection.platform,
     agentName,
@@ -710,6 +711,7 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions = {}): Reque
           handle: user.handle,
           email: user.email,
           workosUserId: user.workosUserId,
+          user,
         };
 
         next();
@@ -838,6 +840,7 @@ export function createMcpAuthMiddleware(options: AuthMiddlewareOptions = {}): Re
             handle: user.handle,
             email: user.email,
             workosUserId: user.workosUserId,
+            user,
             connectionId: connection.id,
             platform: connection.platform,
             agentName,
@@ -861,6 +864,7 @@ export function createMcpAuthMiddleware(options: AuthMiddlewareOptions = {}): Re
           handle: user.handle,
           email: user.email,
           workosUserId: user.workosUserId,
+          user,
         };
 
         next();

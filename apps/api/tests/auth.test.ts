@@ -161,6 +161,15 @@ describe('Auth middleware, allowlist, user endpoints & seed script (Emulator)', 
     expect(meBody.user.handle).toBe('alex');
     expect(meBody.user.role).toBe('admin');
     expect(meBody.user.workosUserId).toBe(expectedSub);
+    expect(meBody.user.createdAt).toBeTruthy();
+
+    // Repeat GET /api/me returns the same complete user payload (reusing req.auth.user)
+    const repeatMeRes = await fetch(`${BASE_URL}/api/me`, {
+      headers: { authorization: `Bearer ${alexToken}` },
+    });
+    expect(repeatMeRes.status).toBe(200);
+    const repeatMeBody = (await repeatMeRes.json()) as { user: ApiUser };
+    expect(repeatMeBody.user).toEqual(meBody.user);
 
     // Confirm workosUserId was persisted on users/user-alex in Firestore
     const alexAfter = await db.collection('users').doc('user-alex').get();

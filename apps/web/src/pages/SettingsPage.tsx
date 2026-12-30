@@ -154,7 +154,7 @@ export function SettingsPage({
       />
 
       {/* Notifications */}
-      <PushNotificationsSection getAccessToken={getAccessToken} />
+      <PushNotificationsSection getAccessToken={getAccessToken} userId={user.id} />
 
       <WebhooksSection
         user={user}

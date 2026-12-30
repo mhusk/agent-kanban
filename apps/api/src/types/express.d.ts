@@ -1,4 +1,4 @@
-import type { ActorType, UserRole } from '@agent-kanban/shared';
+import type { ActorType, User, UserRole } from '@agent-kanban/shared';
 
 export interface AuthContext {
   userId: string;
@@ -9,6 +9,7 @@ export interface AuthContext {
   handle: string;
   email: string;
   workosUserId: string | null;
+  user?: User;
   agentName?: string;
   platform?: string;
   connectionId?: string;
