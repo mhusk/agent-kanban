@@ -7,8 +7,15 @@ export const DRY_RUN_PLACEHOLDER_WORKSPACE_ID = '00000000-0000-0000-0000-0000000
 export const DEFAULT_LOOKBACK_DAYS = 7;
 export const DEFAULT_TTL_DAYS = 14;
 export const DEFAULT_CLOUD_FUNCTION = 'api';
+export const DEFAULT_ERROR_LOG_FUNCTIONS = [
+  'api',
+  'onEventCreated',
+  'scanDueCards',
+  'dailyMaintenance',
+];
 export const DEFAULT_CLOUD_REGION = 'us-central1';
 export const DEFAULT_REPO_SLUG = 'mhusk/agent-kanban';
+export const DEFAULT_MAX_LOGGING_PAGES = 20;
 
 export const PRODUCTION_LOGS_DATA_SOURCE = 'gcp-cloud-logging';
 export const PRODUCTION_LOGS_STREAM = 'production-logs';
@@ -19,7 +26,7 @@ export const FIRESTORE_TELEMETRY_STREAM = 'firestore-telemetry';
 export const FIRESTORE_TELEMETRY_SCHEMA = 'agent-kanban.firestore-telemetry.v1';
 
 const MANAGED_BY_ANNOTATION = 'stitch-context-sync';
-const MAX_LOGGING_PAGES = 5;
+const MAX_LOGGING_PAGES = DEFAULT_MAX_LOGGING_PAGES;
 const LOGGING_PAGE_SIZE = 1000;
 const MAX_SAMPLE_ERRORS = 20;
 const MAX_SLOWEST_ENDPOINTS = 20;
@@ -33,20 +40,64 @@ const FIRESTORE_METRIC_TYPES = [
 ];
 
 /**
+ * Parses a comma-separated list or array of Cloud Function names into a deduplicated array.
+ * @param {string | string[]} raw
+ * @returns {string[]}
+ */
+function normalizeFunctionList(raw) {
+  const parts = Array.isArray(raw) ? raw : String(raw).split(',');
+  const seen = new Set();
+  const result = [];
+  for (const part of parts) {
+    const trimmed = String(part).trim();
+    if (trimmed.length > 0 && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
+
+/**
+ * Builds a Cloud Logging resource filter matching one or more Cloud Function names
+ * across both 2nd-gen (`service_name`) and 1st-gen (`function_name`) labels.
+ * @param {string[]} functionNames
+ * @returns {string}
+ */
+export function buildFunctionLogFilter(functionNames) {
+  const names = normalizeFunctionList(functionNames);
+  if (names.length === 0) {
+    throw new Error('At least one Cloud Function name is required to build a log filter.');
+  }
+  const clauses = names.flatMap((name) => [
+    `resource.labels.service_name=${JSON.stringify(name)}`,
+    `resource.labels.function_name=${JSON.stringify(name)}`,
+  ]);
+  return `(${clauses.join(' OR ')})`;
+}
+
+/**
  * Parses CLI arguments for stitch-context-sync.
  * @param {string[]} argv
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function parseCliArgs(argv, env = process.env) {
+  const envErrorFunctions =
+    typeof env.CLOUD_ERROR_FUNCTIONS === 'string' && env.CLOUD_ERROR_FUNCTIONS.trim().length > 0
+      ? normalizeFunctionList(env.CLOUD_ERROR_FUNCTIONS)
+      : [...DEFAULT_ERROR_LOG_FUNCTIONS];
+
   const options = {
     dryRun: false,
     skipGcp: false,
     workspace: env.STITCH_WORKSPACE_ID || env.STITCH_WORKSPACE || '',
     project: env.GCP_PROJECT_ID || env.FIREBASE_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT || '',
     functionName: env.CLOUD_FUNCTION_NAME || DEFAULT_CLOUD_FUNCTION,
+    errorFunctions: envErrorFunctions,
     region: env.CLOUD_FUNCTION_REGION || DEFAULT_CLOUD_REGION,
     lookbackDays: Number(env.STITCH_LOOKBACK_DAYS || DEFAULT_LOOKBACK_DAYS),
     ttlDays: Number(env.STITCH_TTL_DAYS || DEFAULT_TTL_DAYS),
+    maxLoggingPages: Number(env.STITCH_MAX_LOGGING_PAGES || DEFAULT_MAX_LOGGING_PAGES),
     repoRoot: process.cwd(),
     stitchBin: env.STITCH_BIN || '',
     outputPath: '',
@@ -66,6 +117,10 @@ export function parseCliArgs(argv, env = process.env) {
       options.project = argv[++i];
     } else if (arg.startsWith('--project=')) {
       options.project = arg.slice('--project='.length);
+    } else if (arg === '--error-functions' && argv[i + 1]) {
+      options.errorFunctions = normalizeFunctionList(argv[++i]);
+    } else if (arg.startsWith('--error-functions=')) {
+      options.errorFunctions = normalizeFunctionList(arg.slice('--error-functions='.length));
     } else if (arg === '--days' && argv[i + 1]) {
       options.lookbackDays = Number(argv[++i]);
     } else if (arg.startsWith('--days=')) {
@@ -74,6 +129,10 @@ export function parseCliArgs(argv, env = process.env) {
       options.ttlDays = Number(argv[++i]);
     } else if (arg.startsWith('--ttl-days=')) {
       options.ttlDays = Number(arg.slice('--ttl-days='.length));
+    } else if (arg === '--max-logging-pages' && argv[i + 1]) {
+      options.maxLoggingPages = Number(argv[++i]);
+    } else if (arg.startsWith('--max-logging-pages=')) {
+      options.maxLoggingPages = Number(arg.slice('--max-logging-pages='.length));
     } else if (arg === '--repo-root' && argv[i + 1]) {
       options.repoRoot = path.resolve(argv[++i]);
     } else if (arg.startsWith('--repo-root=')) {
@@ -98,6 +157,12 @@ export function parseCliArgs(argv, env = process.env) {
   }
   if (!Number.isFinite(options.ttlDays) || options.ttlDays < 1) {
     throw new Error(`Invalid --ttl-days value: ${options.ttlDays}`);
+  }
+  if (!Number.isInteger(options.maxLoggingPages) || options.maxLoggingPages < 1) {
+    throw new Error(`Invalid --max-logging-pages value: ${options.maxLoggingPages}`);
+  }
+  if (options.errorFunctions.length === 0) {
+    throw new Error('Invalid --error-functions value: must specify at least one function name');
   }
 
   return options;
@@ -233,6 +298,61 @@ function sanitizeLogMessage(text) {
 }
 
 /**
+ * Determines whether a 4xx HTTP response is an expected protocol response rather than an
+ * actionable client error:
+ * - HTTP 405 on GET, HEAD, or DELETE /mcp (stateless Streamable HTTP MCP accepts POST only)
+ * - HTTP 401 on POST /mcp (OAuth discovery challenge returning WWW-Authenticate)
+ * @param {{ method: string; route: string; status: number }} params
+ * @returns {boolean}
+ */
+export function isExpectedClientError({ method, route, status }) {
+  const upperMethod = typeof method === 'string' ? method.toUpperCase() : '';
+  if (route === '/mcp' && status === 405) {
+    return upperMethod === 'GET' || upperMethod === 'HEAD' || upperMethod === 'DELETE';
+  }
+  if (route === '/mcp' && status === 401 && upperMethod === 'POST') {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns a copy of a status-code count map with keys sorted numerically.
+ * @param {Record<string, number>} counts
+ * @returns {Record<string, number>}
+ */
+function sortStatusCodeCounts(counts) {
+  /** @type {Record<string, number>} */
+  const sorted = {};
+  for (const key of Object.keys(counts).sort((a, b) => Number(a) - Number(b))) {
+    sorted[key] = counts[key];
+  }
+  return sorted;
+}
+
+/**
+ * Extracts the source Cloud Function name from a Cloud Logging entry's resource labels.
+ * Canonicalizes casing against known function names (Cloud Run Gen2 lowercases `service_name`).
+ * @param {Record<string, unknown>} entry
+ * @param {Map<string, string>} canonicalByLower
+ * @returns {string}
+ */
+function extractLogFunctionName(entry, canonicalByLower) {
+  const resource = /** @type {Record<string, unknown> | undefined} */ (entry.resource);
+  const labels = /** @type {Record<string, unknown> | undefined} */ (resource?.labels);
+  const raw =
+    typeof labels?.service_name === 'string' && labels.service_name.trim().length > 0
+      ? labels.service_name.trim()
+      : typeof labels?.function_name === 'string' && labels.function_name.trim().length > 0
+        ? labels.function_name.trim()
+        : '';
+  if (!raw) {
+    return 'unknown';
+  }
+  return canonicalByLower.get(raw.toLowerCase()) ?? raw;
+}
+
+/**
  * Aggregates Cloud Logging entries and cross-references against statically defined API routes.
  * @param {{
  *   requestEntries: Array<Record<string, unknown>>;
@@ -242,6 +362,9 @@ function sanitizeLogMessage(text) {
  *   windowEnd: string;
  *   telemetryStatus?: 'ok' | 'skipped' | 'error';
  *   telemetryNote?: string;
+ *   errorFunctions?: string[];
+ *   requestLogsTruncated?: boolean;
+ *   errorLogsTruncated?: boolean;
  * }} params
  */
 export function aggregateProductionLogs({
@@ -252,13 +375,19 @@ export function aggregateProductionLogs({
   windowEnd,
   telemetryStatus = 'ok',
   telemetryNote = '',
+  errorFunctions = DEFAULT_ERROR_LOG_FUNCTIONS,
+  requestLogsTruncated = false,
+  errorLogsTruncated = false,
 }) {
   let totalRequests = 0;
   let status2xx = 0;
   let status3xx = 0;
   let status4xx = 0;
   let status5xx = 0;
+  let expected4xxCount = 0;
 
+  /** @type {Record<string, number>} */
+  const rawStatusCodeCounts = {};
   const endpointMap = new Map();
   const surfaceCounts = {};
   const actorTypeCounts = {};
@@ -276,10 +405,20 @@ export function aggregateProductionLogs({
       typeof payload.latencyMs === 'number' ? payload.latencyMs : Number(payload.latencyMs);
 
     totalRequests += 1;
+    if (Number.isInteger(status) && status >= 100 && status <= 599) {
+      const codeKey = String(status);
+      rawStatusCodeCounts[codeKey] = (rawStatusCodeCounts[codeKey] ?? 0) + 1;
+    }
+    const isExpected4xx =
+      status >= 400 && status < 500 && isExpectedClientError({ method, route, status });
     if (status >= 200 && status < 300) status2xx += 1;
     else if (status >= 300 && status < 400) status3xx += 1;
-    else if (status >= 400 && status < 500) status4xx += 1;
-    else if (status >= 500) status5xx += 1;
+    else if (status >= 400 && status < 500) {
+      status4xx += 1;
+      if (isExpected4xx) {
+        expected4xxCount += 1;
+      }
+    } else if (status >= 500) status5xx += 1;
 
     const surface = typeof payload.surface === 'string' ? payload.surface : 'unknown';
     surfaceCounts[surface] = (surfaceCounts[surface] ?? 0) + 1;
@@ -296,13 +435,25 @@ export function aggregateProductionLogs({
         key,
         count: 0,
         status4xx: 0,
+        expected4xx: 0,
         status5xx: 0,
+        /** @type {Record<string, number>} */
+        statusCodeCounts: {},
         latencies: [],
       };
       endpointMap.set(key, stats);
     }
     stats.count += 1;
-    if (status >= 400 && status < 500) stats.status4xx += 1;
+    if (Number.isInteger(status) && status >= 100 && status <= 599) {
+      const codeKey = String(status);
+      stats.statusCodeCounts[codeKey] = (stats.statusCodeCounts[codeKey] ?? 0) + 1;
+    }
+    if (status >= 400 && status < 500) {
+      stats.status4xx += 1;
+      if (isExpected4xx) {
+        stats.expected4xx += 1;
+      }
+    }
     if (status >= 500) stats.status5xx += 1;
     if (Number.isFinite(latencyMs) && latencyMs >= 0) {
       stats.latencies.push(latencyMs);
@@ -337,6 +488,8 @@ export function aggregateProductionLogs({
     }
   }
 
+  const actionable4xxCount = status4xx - expected4xxCount;
+
   const endpointStats = [];
   for (const stats of endpointMap.values()) {
     stats.latencies.sort((a, b) => a - b);
@@ -346,15 +499,21 @@ export function aggregateProductionLogs({
             (stats.latencies.reduce((sum, v) => sum + v, 0) / stats.latencies.length) * 100,
           ) / 100
         : null;
+    const epActionable4xx = stats.status4xx - stats.expected4xx;
     endpointStats.push({
       method: stats.method,
       route: stats.route,
       key: stats.key,
       requestCount: stats.count,
+      statusCodeCounts: sortStatusCodeCounts(stats.statusCodeCounts),
       status4xxCount: stats.status4xx,
+      expected4xxCount: stats.expected4xx,
+      actionable4xxCount: epActionable4xx,
       status5xxCount: stats.status5xx,
       errorRate4xx:
         stats.count > 0 ? Math.round((stats.status4xx / stats.count) * 10000) / 10000 : 0,
+      actionableErrorRate4xx:
+        stats.count > 0 ? Math.round((epActionable4xx / stats.count) * 10000) / 10000 : 0,
       errorRate5xx:
         stats.count > 0 ? Math.round((stats.status5xx / stats.count) * 10000) / 10000 : 0,
       avgLatencyMs: avgMs,
@@ -419,10 +578,21 @@ export function aggregateProductionLogs({
       status5xxCount: ep.status5xxCount,
     }));
 
-  // Summarize ERROR-severity log entries
+  // Summarize ERROR-severity log entries across all monitored Cloud Functions
+  const monitoredFunctions = normalizeFunctionList(errorFunctions);
+  const canonicalByLower = new Map(monitoredFunctions.map((fn) => [fn.toLowerCase(), fn]));
+  /** @type {Record<string, number>} */
+  const errorCountsByFunction = {};
+  for (const fn of monitoredFunctions) {
+    errorCountsByFunction[fn] = 0;
+  }
+
   const errorGroupMap = new Map();
   for (const entry of errorEntries) {
     const payload = /** @type {Record<string, unknown>} */ (entry.jsonPayload ?? {});
+    const sourceFunction = extractLogFunctionName(entry, canonicalByLower);
+    errorCountsByFunction[sourceFunction] = (errorCountsByFunction[sourceFunction] ?? 0) + 1;
+
     const rawMsg =
       typeof payload.message === 'string'
         ? payload.message
@@ -433,10 +603,11 @@ export function aggregateProductionLogs({
     const tool = typeof payload.tool === 'string' ? payload.tool : null;
     const errorName = typeof payload.errorName === 'string' ? payload.errorName : 'Error';
     const errorCode = typeof payload.errorCode === 'string' ? payload.errorCode : null;
-    const groupKey = `${route}|${tool ?? ''}|${errorName}|${errorCode ?? ''}`;
+    const groupKey = `${sourceFunction}|${route}|${tool ?? ''}|${errorName}|${errorCode ?? ''}`;
     let group = errorGroupMap.get(groupKey);
     if (!group) {
       group = {
+        functionName: sourceFunction,
         route,
         tool,
         errorName,
@@ -474,9 +645,17 @@ export function aggregateProductionLogs({
         '4xx': status4xx,
         '5xx': status5xx,
       },
+      statusCodeCounts: sortStatusCodeCounts(rawStatusCodeCounts),
+      expected4xxCount,
+      actionable4xxCount,
       errorRate4xx: totalRequests > 0 ? Math.round((status4xx / totalRequests) * 10000) / 10000 : 0,
+      actionableErrorRate4xx:
+        totalRequests > 0 ? Math.round((actionable4xxCount / totalRequests) * 10000) / 10000 : 0,
       errorRate5xx: totalRequests > 0 ? Math.round((status5xx / totalRequests) * 10000) / 10000 : 0,
       errorLogCount: errorEntries.length,
+      errorCountsByFunction,
+      requestLogsTruncated: Boolean(requestLogsTruncated),
+      errorLogsTruncated: Boolean(errorLogsTruncated),
       definedProductionRouteCount: prodRoutes.length,
       definedEmulatorRouteCount: definedRoutes.length - prodRoutes.length,
       observedDefinedRouteCount:
@@ -965,6 +1144,8 @@ export async function resolveGcpAccessToken(env = process.env) {
 
 /**
  * Fetches Cloud Logging entries for a filter via the REST API.
+ * Returns `{ entries, truncated }` where `truncated` is true whenever `nextPageToken`
+ * remains after fetching the final allowed page.
  * @param {{
  *   projectId: string;
  *   accessToken: string;
@@ -973,6 +1154,7 @@ export async function resolveGcpAccessToken(env = process.env) {
  *   pageSize?: number;
  *   fetchFn?: typeof fetch;
  * }} params
+ * @returns {Promise<{ entries: Array<Record<string, unknown>>; truncated: boolean }>}
  */
 export async function fetchCloudLoggingEntries({
   projectId,
@@ -984,6 +1166,7 @@ export async function fetchCloudLoggingEntries({
 }) {
   const entries = [];
   let pageToken = undefined;
+  let truncated = false;
 
   for (let page = 0; page < maxPages; page += 1) {
     const body = {
@@ -1021,9 +1204,12 @@ export async function fetchCloudLoggingEntries({
       break;
     }
     pageToken = data.nextPageToken;
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
   }
 
-  return entries;
+  return { entries, truncated };
 }
 
 /**
@@ -1203,6 +1389,7 @@ export async function collectFirestoreMetrics({
  *   ttlDays: number;
  *   now?: Date;
  *   functionName?: string;
+ *   errorFunctions?: string[];
  *   region?: string;
  * }} params
  */
@@ -1212,16 +1399,26 @@ export function buildProductionLogsPayload({
   ttlDays,
   now = new Date(),
   functionName = DEFAULT_CLOUD_FUNCTION,
+  errorFunctions = DEFAULT_ERROR_LOG_FUNCTIONS,
   region = DEFAULT_CLOUD_REGION,
 }) {
   const expireTime = new Date(now.getTime() + ttlDays * 86_400_000).toISOString();
   const s = aggregatedLogs.summary;
   const dateLabel = now.toISOString().slice(0, 10);
+  const monitoredErrorFunctions = normalizeFunctionList(errorFunctions);
+
+  const truncatedStreams = [];
+  if (s.requestLogsTruncated) truncatedStreams.push('request logs');
+  if (s.errorLogsTruncated) truncatedStreams.push('error logs');
+  const truncationWarning =
+    truncatedStreams.length > 0
+      ? ` WARNING: ${truncatedStreams.join(' and ')} truncated at page cap.`
+      : '';
 
   const description =
     aggregatedLogs.telemetryStatus === 'ok'
-      ? `Weekly production API logs snapshot (${lookbackDays}d ending ${dateLabel}, function=${functionName}/${region}): ${s.totalRequests} requests, ${(s.errorRate4xx * 100).toFixed(2)}% 4xx, ${(s.errorRate5xx * 100).toFixed(2)}% 5xx, ${s.errorLogCount} error logs, ${s.zeroTrafficRouteCount}/${s.definedProductionRouteCount} zero-traffic routes.`
-      : `Weekly production API route & logs snapshot (${lookbackDays}d ending ${dateLabel}, function=${functionName}/${region}): ${s.definedProductionRouteCount} defined production routes discovered (live Cloud Logging ${aggregatedLogs.telemetryStatus}).`;
+      ? `Weekly production API logs snapshot (${lookbackDays}d ending ${dateLabel}, function=${functionName}/${region}, errorFunctions=${monitoredErrorFunctions.join(',')}): ${s.totalRequests} requests, ${(s.errorRate4xx * 100).toFixed(2)}% 4xx (${(s.actionableErrorRate4xx * 100).toFixed(2)}% actionable), ${(s.errorRate5xx * 100).toFixed(2)}% 5xx, ${s.errorLogCount} error logs, ${s.zeroTrafficRouteCount}/${s.definedProductionRouteCount} zero-traffic routes.${truncationWarning}`
+      : `Weekly production API route & logs snapshot (${lookbackDays}d ending ${dateLabel}, function=${functionName}/${region}, errorFunctions=${monitoredErrorFunctions.join(',')}): ${s.definedProductionRouteCount} defined production routes discovered (live Cloud Logging ${aggregatedLogs.telemetryStatus}).${truncationWarning}`;
 
   return {
     dataSource: PRODUCTION_LOGS_DATA_SOURCE,
@@ -1233,6 +1430,7 @@ export function buildProductionLogsPayload({
       managedBy: MANAGED_BY_ANNOTATION,
       environment: 'production',
       functionName,
+      errorFunctions: monitoredErrorFunctions.join(','),
       region,
       lookbackDays: String(lookbackDays),
     },
@@ -1240,6 +1438,7 @@ export function buildProductionLogsPayload({
     data: {
       generatedAt: now.toISOString(),
       functionName,
+      errorFunctions: monitoredErrorFunctions,
       region,
       lookbackDays,
       ...aggregatedLogs,
@@ -1516,9 +1715,11 @@ export function syncContextToStitch({
  *   workspace?: string;
  *   project: string;
  *   functionName?: string;
+ *   errorFunctions?: string[];
  *   region?: string;
  *   lookbackDays?: number;
  *   ttlDays?: number;
+ *   maxLoggingPages?: number;
  *   repoRoot?: string;
  *   stitchBin?: string;
  *   outputPath?: string;
@@ -1539,6 +1740,10 @@ export async function runContextSync(options) {
   const lookbackDays = options.lookbackDays ?? DEFAULT_LOOKBACK_DAYS;
   const ttlDays = options.ttlDays ?? DEFAULT_TTL_DAYS;
   const functionName = options.functionName ?? DEFAULT_CLOUD_FUNCTION;
+  const errorFunctions = normalizeFunctionList(
+    options.errorFunctions ?? DEFAULT_ERROR_LOG_FUNCTIONS,
+  );
+  const maxLoggingPages = options.maxLoggingPages ?? DEFAULT_MAX_LOGGING_PAGES;
   const region = options.region ?? DEFAULT_CLOUD_REGION;
   const repoRoot = options.repoRoot ?? process.cwd();
   const fetchFn = options.fetchFn ?? fetch;
@@ -1561,9 +1766,11 @@ export async function runContextSync(options) {
     ? await (options.getAccessToken ? options.getAccessToken() : resolveGcpAccessToken())
     : null;
 
-  // 4. Collect Cloud Logging telemetry for the `api` Cloud Function.
+  // 4. Collect Cloud Logging telemetry (request logs scoped to `api`; error logs across all monitored functions).
   let requestEntries = [];
   let errorEntries = [];
+  let requestLogsTruncated = false;
+  let errorLogsTruncated = false;
   let loggingStatus = 'skipped';
   let loggingNote = '';
 
@@ -1575,23 +1782,30 @@ export async function runContextSync(options) {
     loggingNote = 'GCP credentials unavailable; skipped Cloud Logging query.';
   } else {
     try {
-      const serviceFilter = `(resource.labels.service_name="${functionName}" OR resource.labels.function_name="${functionName}")`;
+      const requestServiceFilter = buildFunctionLogFilter([functionName]);
+      const errorServiceFilter = buildFunctionLogFilter(errorFunctions);
       const timeFilter = `timestamp>="${windowStart}" AND timestamp<="${windowEnd}"`;
 
-      [requestEntries, errorEntries] = await Promise.all([
+      const [requestResult, errorResult] = await Promise.all([
         fetchCloudLoggingEntries({
           projectId: options.project,
           accessToken,
-          filter: `${serviceFilter} AND ${timeFilter} AND jsonPayload.message="request"`,
+          filter: `${requestServiceFilter} AND ${timeFilter} AND jsonPayload.message="request"`,
+          maxPages: maxLoggingPages,
           fetchFn,
         }),
         fetchCloudLoggingEntries({
           projectId: options.project,
           accessToken,
-          filter: `${serviceFilter} AND ${timeFilter} AND severity>=ERROR`,
+          filter: `${errorServiceFilter} AND ${timeFilter} AND severity>=ERROR`,
+          maxPages: maxLoggingPages,
           fetchFn,
         }),
       ]);
+      requestEntries = requestResult.entries;
+      requestLogsTruncated = requestResult.truncated;
+      errorEntries = errorResult.entries;
+      errorLogsTruncated = errorResult.truncated;
       loggingStatus = 'ok';
     } catch (error) {
       loggingStatus = 'error';
@@ -1607,6 +1821,9 @@ export async function runContextSync(options) {
     windowEnd,
     telemetryStatus: /** @type {'ok' | 'skipped' | 'error'} */ (loggingStatus),
     telemetryNote: loggingNote,
+    errorFunctions,
+    requestLogsTruncated,
+    errorLogsTruncated,
   });
 
   // 5. Collect Firestore Cloud Monitoring metrics.
@@ -1626,6 +1843,7 @@ export async function runContextSync(options) {
     ttlDays,
     now,
     functionName,
+    errorFunctions,
     region,
   });
 
@@ -1693,17 +1911,21 @@ telemetry (Cloud Monitoring + firestore.indexes.json analysis) and syncs them in
 Stitch Loop via @google/stitch.
 
 Options:
-  --dry-run             Run static analysis, build payloads, and validate via Stitch CLI
-                        without writing live contexts or requiring STITCH_API_KEY
-  --skip-gcp            Skip live GCP Cloud Logging and Cloud Monitoring queries
-  --workspace <id>      Stitch workspace ID (env: STITCH_WORKSPACE_ID; required for live runs)
-  --project <id>        GCP project ID (env: GCP_PROJECT_ID or FIREBASE_PROJECT_ID)
-  --days <n>            Lookback window in days (default: ${DEFAULT_LOOKBACK_DAYS})
-  --ttl-days <n>        Context expireTime rolling TTL in days (default: ${DEFAULT_TTL_DAYS})
-  --repo-root <path>    Repository root directory (default: cwd)
-  --stitch-bin <path>   Explicit path to stitch CLI binary
-  --output <path>       Optional file path to write JSON summary output
-  -h, --help            Show this help message
+  --dry-run                  Run static analysis, build payloads, and validate via Stitch CLI
+                             without writing live contexts or requiring STITCH_API_KEY
+  --skip-gcp                 Skip live GCP Cloud Logging and Cloud Monitoring queries
+  --workspace <id>           Stitch workspace ID (env: STITCH_WORKSPACE_ID; required for live runs)
+  --project <id>             GCP project ID (env: GCP_PROJECT_ID or FIREBASE_PROJECT_ID)
+  --error-functions <list>   Comma-separated Cloud Functions to query for severity>=ERROR logs
+                             (env: CLOUD_ERROR_FUNCTIONS; default: ${DEFAULT_ERROR_LOG_FUNCTIONS.join(',')})
+  --days <n>                 Lookback window in days (default: ${DEFAULT_LOOKBACK_DAYS})
+  --ttl-days <n>             Context expireTime rolling TTL in days (default: ${DEFAULT_TTL_DAYS})
+  --max-logging-pages <n>    Max Cloud Logging pages per query, 1,000 entries/page
+                             (env: STITCH_MAX_LOGGING_PAGES; default: ${DEFAULT_MAX_LOGGING_PAGES})
+  --repo-root <path>         Repository root directory (default: cwd)
+  --stitch-bin <path>        Explicit path to stitch CLI binary
+  --output <path>            Optional file path to write JSON summary output
+  -h, --help                 Show this help message
 `);
 }
 
