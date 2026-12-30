@@ -50,11 +50,12 @@ import {
   bulkUpdateCards,
   createCard,
   createIdempotencyKey,
-  fetchCards,
+  fetchCardsPage,
   fetchHouseholdUsers,
   isApiError,
   searchCardsPage,
   updateCardDeferUntil,
+  type CardListPage,
   type CardSearchPage,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
@@ -218,25 +219,59 @@ export function KanbanBoardPage({
 
   const isSearching = debouncedSearch.length > 0;
 
-  const activeCardsQuery = useQuery({
+  const activeCardsQuery = useInfiniteQuery({
     queryKey: ['cards', 'board', 'active'],
-    queryFn: ({ signal }) =>
-      fetchCards(
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      fetchCardsPage(
         getAccessToken,
-        { archived: 'false', includeDeferred: 'true', sort: 'priority' },
+        {
+          status: 'todo,doing,blocked',
+          archived: 'false',
+          includeDeferred: 'true',
+          sort: 'priority',
+          cursor: pageParam,
+        },
         signal,
       ),
+    getNextPageParam: nextSearchPageParam,
     enabled: !isSearching,
   });
 
-  const archivedDoneCardsQuery = useQuery({
-    queryKey: ['cards', 'board', 'archived-done'],
-    queryFn: ({ signal }) =>
-      fetchCards(
+  const doneCardsQuery = useInfiniteQuery({
+    queryKey: ['cards', 'board', 'done'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      fetchCardsPage(
         getAccessToken,
-        { archived: 'true', includeDeferred: 'false', sort: 'updated' },
+        {
+          status: 'done',
+          archived: 'false',
+          sort: 'updated',
+          cursor: pageParam,
+        },
         signal,
       ),
+    getNextPageParam: nextSearchPageParam,
+    enabled: !isSearching,
+  });
+
+  const archivedDoneCardsQuery = useInfiniteQuery({
+    queryKey: ['cards', 'board', 'archived-done'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      fetchCardsPage(
+        getAccessToken,
+        {
+          status: 'done',
+          archived: 'true',
+          includeDeferred: 'false',
+          sort: 'updated',
+          cursor: pageParam,
+        },
+        signal,
+      ),
+    getNextPageParam: nextSearchPageParam,
     enabled: !isSearching && includeArchivedDone,
   });
 
@@ -252,6 +287,59 @@ export function KanbanBoardPage({
     getNextPageParam: nextSearchPageParam,
     enabled: isSearching,
   });
+
+  useEffect(() => {
+    if (
+      !isSearching &&
+      activeCardsQuery.hasNextPage &&
+      !activeCardsQuery.isFetchingNextPage &&
+      !activeCardsQuery.isError
+    ) {
+      void activeCardsQuery.fetchNextPage();
+    }
+  }, [
+    activeCardsQuery.fetchNextPage,
+    activeCardsQuery.hasNextPage,
+    activeCardsQuery.isError,
+    activeCardsQuery.isFetchingNextPage,
+    isSearching,
+  ]);
+
+  useEffect(() => {
+    if (
+      !isSearching &&
+      doneCardsQuery.hasNextPage &&
+      !doneCardsQuery.isFetchingNextPage &&
+      !doneCardsQuery.isError
+    ) {
+      void doneCardsQuery.fetchNextPage();
+    }
+  }, [
+    doneCardsQuery.fetchNextPage,
+    doneCardsQuery.hasNextPage,
+    doneCardsQuery.isError,
+    doneCardsQuery.isFetchingNextPage,
+    isSearching,
+  ]);
+
+  useEffect(() => {
+    if (
+      !isSearching &&
+      includeArchivedDone &&
+      archivedDoneCardsQuery.hasNextPage &&
+      !archivedDoneCardsQuery.isFetchingNextPage &&
+      !archivedDoneCardsQuery.isError
+    ) {
+      void archivedDoneCardsQuery.fetchNextPage();
+    }
+  }, [
+    archivedDoneCardsQuery.fetchNextPage,
+    archivedDoneCardsQuery.hasNextPage,
+    archivedDoneCardsQuery.isError,
+    archivedDoneCardsQuery.isFetchingNextPage,
+    includeArchivedDone,
+    isSearching,
+  ]);
 
   useEffect(() => {
     if (
@@ -274,18 +362,16 @@ export function KanbanBoardPage({
     if (isSearching) {
       return flattenSearchPages(searchCardsQuery.data?.pages);
     }
-    const active = activeCardsQuery.data ?? [];
-    if (!includeArchivedDone) {
-      return active;
-    }
-    const archived = archivedDoneCardsQuery.data ?? [];
-    if (archived.length === 0) {
-      return active;
-    }
-    return deduplicateCardsById([...active, ...archived]);
+    const active = flattenSearchPages(activeCardsQuery.data?.pages);
+    const done = flattenSearchPages(doneCardsQuery.data?.pages);
+    const archived = includeArchivedDone
+      ? flattenSearchPages(archivedDoneCardsQuery.data?.pages)
+      : [];
+    return deduplicateCardsById([...active, ...done, ...archived]);
   }, [
-    activeCardsQuery.data,
-    archivedDoneCardsQuery.data,
+    activeCardsQuery.data?.pages,
+    archivedDoneCardsQuery.data?.pages,
+    doneCardsQuery.data?.pages,
     includeArchivedDone,
     isSearching,
     searchCardsQuery.data?.pages,
@@ -293,16 +379,23 @@ export function KanbanBoardPage({
 
   const dataUpdatedAt = isSearching
     ? searchCardsQuery.dataUpdatedAt
-    : Math.max(activeCardsQuery.dataUpdatedAt, archivedDoneCardsQuery.dataUpdatedAt);
+    : Math.max(
+        activeCardsQuery.dataUpdatedAt,
+        doneCardsQuery.dataUpdatedAt,
+        archivedDoneCardsQuery.dataUpdatedAt,
+      );
   const boardHasError = isSearching
     ? searchCardsQuery.isError
-    : activeCardsQuery.isError || (includeArchivedDone && archivedDoneCardsQuery.isError);
+    : activeCardsQuery.isError ||
+      doneCardsQuery.isError ||
+      (includeArchivedDone && archivedDoneCardsQuery.isError);
   const refetchBoard = () => {
     if (isSearching) {
       return searchCardsQuery.refetch();
     }
     return Promise.all([
       activeCardsQuery.refetch(),
+      doneCardsQuery.refetch(),
       ...(includeArchivedDone ? [archivedDoneCardsQuery.refetch()] : []),
     ]);
   };
@@ -609,10 +702,12 @@ export function KanbanBoardPage({
     isApiError(error) || error instanceof Error ? error.message : 'Unable to move the cards.';
 
   const persistBoardPatches = async (updates: BoardCardPatch[]) => {
-    const snapshots = queryClient.getQueriesData<Card[] | InfiniteData<CardSearchPage>>({
+    const snapshots = queryClient.getQueriesData<
+      Card[] | InfiniteData<CardListPage | CardSearchPage>
+    >({
       queryKey: ['cards', 'board'],
     });
-    queryClient.setQueriesData<Card[] | InfiniteData<CardSearchPage>>(
+    queryClient.setQueriesData<Card[] | InfiniteData<CardListPage | CardSearchPage>>(
       { queryKey: ['cards', 'board'] },
       (current) => {
         if (Array.isArray(current)) {

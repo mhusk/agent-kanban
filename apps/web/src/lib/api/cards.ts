@@ -18,13 +18,21 @@ export interface CardListFilters {
   sort?: 'priority' | 'updated';
   includeDeferred?: 'true' | 'false';
   hasRecurrence?: 'true' | 'false';
+  limit?: number;
+  cursor?: string;
 }
 
-export async function fetchCards(
+export interface CardListPage {
+  cards: Card[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export async function fetchCardsPage(
   getAccessToken: AccessTokenProvider,
   filters: CardListFilters = {},
   signal?: AbortSignal,
-): Promise<Card[]> {
+): Promise<CardListPage> {
   const params = new URLSearchParams();
   if (filters.status !== undefined) {
     params.set('status', filters.status);
@@ -50,13 +58,40 @@ export async function fetchCards(
   if (filters.hasRecurrence !== undefined) {
     params.set('hasRecurrence', filters.hasRecurrence);
   }
+  if (filters.limit !== undefined) {
+    params.set('limit', String(filters.limit));
+  }
+  if (filters.cursor !== undefined && filters.cursor.length > 0) {
+    params.set('cursor', filters.cursor);
+  }
   const qs = params.toString();
   const path = qs.length > 0 ? `/api/cards?${qs}` : '/api/cards';
-  const data = await apiRequest<{ cards: unknown }>(path, {
+  const data = await apiRequest<{
+    cards: unknown;
+    hasMore?: boolean;
+    nextCursor?: string | null;
+  }>(path, {
     getAccessToken,
     signal,
   });
-  return CardSchema.array().parse(data.cards);
+  const nextCursor =
+    data.hasMore === true && typeof data.nextCursor === 'string' && data.nextCursor.length > 0
+      ? data.nextCursor
+      : null;
+  return {
+    cards: CardSchema.array().parse(data.cards),
+    hasMore: nextCursor !== null,
+    nextCursor,
+  };
+}
+
+export async function fetchCards(
+  getAccessToken: AccessTokenProvider,
+  filters: CardListFilters = {},
+  signal?: AbortSignal,
+): Promise<Card[]> {
+  const page = await fetchCardsPage(getAccessToken, filters, signal);
+  return page.cards;
 }
 
 export interface CardSearchPage {

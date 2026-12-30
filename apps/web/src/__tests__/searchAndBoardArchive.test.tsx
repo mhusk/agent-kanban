@@ -14,7 +14,7 @@ import { ShortcutChromeProvider } from '../components/ShortcutChrome.js';
 import { ToastProvider } from '../components/ToastProvider.js';
 import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import { ListCursorProvider } from '../hooks/useListKeyboardNav.js';
-import { searchCardsPage } from '../lib/api/cards.js';
+import { fetchCards, fetchCardsPage, searchCardsPage } from '../lib/api/cards.js';
 import { DonePage } from '../pages/DonePage.js';
 import { KanbanBoardPage } from '../pages/KanbanBoardPage.js';
 
@@ -235,6 +235,79 @@ describe('searchCardsPage API helper', () => {
   });
 });
 
+describe('fetchCardsPage and fetchCards API helpers', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('serializes limit, cursor, and status filters on /api/cards and forwards AbortSignal', async () => {
+    const controller = new AbortController();
+    const card = makeCard('card-list-1', { title: 'Priority card' });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({
+        cards: [card],
+        returned: 1,
+        hasMore: true,
+        nextCursor: 'list-cursor-2',
+      }),
+    );
+
+    const page = await fetchCardsPage(
+      async () => 'test-token',
+      {
+        status: 'todo,doing,blocked',
+        archived: 'false',
+        sort: 'priority',
+        includeDeferred: 'true',
+        limit: 50,
+        cursor: 'list-cursor-1',
+      },
+      controller.signal,
+    );
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(String(url)).toBe(
+      '/api/cards?status=todo%2Cdoing%2Cblocked&archived=false&sort=priority&includeDeferred=true&limit=50&cursor=list-cursor-1',
+    );
+    expect(init?.signal).toBe(controller.signal);
+    expect(page).toEqual({
+      cards: [card],
+      hasMore: true,
+      nextCursor: 'list-cursor-2',
+    });
+  });
+
+  it('normalizes missing or empty cursors and keeps fetchCards returning Card[]', async () => {
+    const card = makeCard('card-list-2', { title: 'Final page card' });
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({
+          cards: [card],
+          hasMore: true,
+          nextCursor: '',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          cards: [card],
+          hasMore: false,
+          nextCursor: null,
+        }),
+      );
+
+    const page = await fetchCardsPage(async () => 'test-token', { status: 'done' });
+    expect(page).toEqual({
+      cards: [card],
+      hasMore: false,
+      nextCursor: null,
+    });
+
+    const cards = await fetchCards(async () => 'test-token', { status: 'done' });
+    expect(cards).toEqual([card]);
+  });
+});
+
 describe('CommandPalette incremental search', () => {
   let origShowModal: typeof HTMLDialogElement.prototype.showModal | undefined;
   let origClose: typeof HTMLDialogElement.prototype.close | undefined;
@@ -409,9 +482,12 @@ describe('KanbanBoardPage split active and archived queries', () => {
       if (url.pathname === '/api/cards') {
         cardRequests.push(url.pathname + url.search);
         if (url.searchParams.get('archived') === 'true') {
-          return jsonResponse({ cards: [archivedDone] });
+          return jsonResponse({ cards: [archivedDone], hasMore: false, nextCursor: null });
         }
-        return jsonResponse({ cards: [activeTodo, activeDone] });
+        if (url.searchParams.get('status') === 'done') {
+          return jsonResponse({ cards: [activeDone], hasMore: false, nextCursor: null });
+        }
+        return jsonResponse({ cards: [activeTodo], hasMore: false, nextCursor: null });
       }
       throw new Error(`Unexpected fetch: ${url.pathname}`);
     });
@@ -419,11 +495,17 @@ describe('KanbanBoardPage split active and archived queries', () => {
     const view = renderWithProviders(<KanbanBoardPage user={ALEX} />);
     await view.mount();
     await waitForCondition(
-      () => (view.host.textContent ?? '').includes('Active Todo Card'),
-      'active board cards loaded',
+      () =>
+        (view.host.textContent ?? '').includes('Active Todo Card') &&
+        (view.host.textContent ?? '').includes('Active Done Card'),
+      'active and done board cards loaded',
     );
 
-    expect(cardRequests).toEqual(['/api/cards?archived=false&sort=priority&includeDeferred=true']);
+    expect(cardRequests).toHaveLength(2);
+    expect(cardRequests).toContain(
+      '/api/cards?status=todo%2Cdoing%2Cblocked&archived=false&sort=priority&includeDeferred=true',
+    );
+    expect(cardRequests).toContain('/api/cards?status=done&archived=false&sort=updated');
     expect(view.host.textContent).not.toContain('Archived Done Card');
 
     // Toggle "Include archived" ON
@@ -441,25 +523,36 @@ describe('KanbanBoardPage split active and archived queries', () => {
       'archived Done card loaded',
     );
 
-    expect(cardRequests).toEqual(['/api/cards?archived=true&sort=updated&includeDeferred=false']);
+    expect(cardRequests).toEqual([
+      '/api/cards?status=done&archived=true&sort=updated&includeDeferred=false',
+    ]);
     expect(view.host.textContent).toContain('Active Todo Card');
     expect(view.host.textContent).toContain('Active Done Card');
     expect(view.host.textContent).toContain('Archived Done Card');
 
-    // Mutation invalidation refreshes both active and archived board queries via ['cards'] prefix
+    // Mutation invalidation refreshes active, unarchived done, and archived done board queries via ['cards'] prefix
     cardRequests.length = 0;
     await act(async () => {
       await invalidateCardsAndTags(view.queryClient);
     });
-    await waitForCondition(() => cardRequests.length === 2, 'both queries refetched on invalidate');
-    expect(cardRequests).toContain('/api/cards?archived=false&sort=priority&includeDeferred=true');
-    expect(cardRequests).toContain('/api/cards?archived=true&sort=updated&includeDeferred=false');
+    await waitForCondition(
+      () => cardRequests.length === 3,
+      'all 3 queries refetched on invalidate',
+    );
+    expect(cardRequests).toContain(
+      '/api/cards?status=todo%2Cdoing%2Cblocked&archived=false&sort=priority&includeDeferred=true',
+    );
+    expect(cardRequests).toContain('/api/cards?status=done&archived=false&sort=updated');
+    expect(cardRequests).toContain(
+      '/api/cards?status=done&archived=true&sort=updated&includeDeferred=false',
+    );
 
     await view.unmount();
   });
 
-  it('initial mount with archived Done enabled dispatches active and archived requests concurrently', async () => {
+  it('initial mount with archived Done enabled dispatches active, done, and archived requests concurrently', async () => {
     const activeDeferred = deferred<Response>();
+    const doneDeferred = deferred<Response>();
     const archivedDeferred = deferred<Response>();
     const started: string[] = [];
 
@@ -470,9 +563,13 @@ describe('KanbanBoardPage split active and archived queries', () => {
       }
       if (url.pathname === '/api/cards') {
         const archived = url.searchParams.get('archived');
-        started.push(archived ?? 'none');
+        const status = url.searchParams.get('status');
+        started.push(`${status ?? 'none'}:${archived ?? 'none'}`);
         if (archived === 'true') {
           return archivedDeferred.promise;
+        }
+        if (status === 'done') {
+          return doneDeferred.promise;
         }
         return activeDeferred.promise;
       }
@@ -482,14 +579,27 @@ describe('KanbanBoardPage split active and archived queries', () => {
     const view = renderWithProviders(<KanbanBoardPage user={ALEX} initialIncludeArchivedDone />);
     await view.mount();
 
-    // Both requests must be in flight BEFORE either resolves!
-    await waitForCondition(() => started.length === 2, 'both active and archived requests started');
-    expect(started).toContain('false');
-    expect(started).toContain('true');
+    // All 3 requests must be in flight BEFORE any resolves!
+    await waitForCondition(
+      () => started.length === 3,
+      'active, done, and archived requests started concurrently',
+    );
+    expect(started).toContain('todo,doing,blocked:false');
+    expect(started).toContain('done:false');
+    expect(started).toContain('done:true');
 
     activeDeferred.resolve(
       jsonResponse({
         cards: [makeCard('card-active-1', { title: 'Parallel Active Card', status: 'todo' })],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+    doneDeferred.resolve(
+      jsonResponse({
+        cards: [makeCard('card-done-2', { title: 'Parallel Done Card', status: 'done' })],
+        hasMore: false,
+        nextCursor: null,
       }),
     );
     archivedDeferred.resolve(
@@ -501,17 +611,240 @@ describe('KanbanBoardPage split active and archived queries', () => {
             archived: true,
           }),
         ],
+        hasMore: false,
+        nextCursor: null,
       }),
     );
 
     await waitForCondition(
       () =>
         (view.host.textContent ?? '').includes('Parallel Active Card') &&
+        (view.host.textContent ?? '').includes('Parallel Done Card') &&
         (view.host.textContent ?? '').includes('Parallel Archived Done'),
-      'both parallel queries rendered',
+      'all parallel queries rendered',
     );
 
     await view.unmount();
+  });
+
+  it('drains multi-page cursor queries for active, done, and archived board lists and deduplicates overlapping cards', async () => {
+    const activePage1 = makeCard('card-act-1', { title: 'Active Page 1', status: 'doing' });
+    const activePage2 = makeCard('card-act-2', { title: 'Active Page 2', status: 'blocked' });
+    const donePage1 = makeCard('card-dn-1', { title: 'Done Page 1', status: 'done' });
+    const donePage2 = makeCard('card-dn-2', { title: 'Done Page 2', status: 'done' });
+    const archivedPage1 = makeCard('card-arc-1', {
+      title: 'Archived Page 1',
+      status: 'done',
+      archived: true,
+    });
+    const archivedPage2 = makeCard('card-arc-2', {
+      title: 'Archived Page 2',
+      status: 'done',
+      archived: true,
+    });
+
+    const cardRequests: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/users') {
+        return jsonResponse({ users: USERS });
+      }
+      if (url.pathname === '/api/cards') {
+        cardRequests.push(url.pathname + url.search);
+        const status = url.searchParams.get('status');
+        const archived = url.searchParams.get('archived');
+        const cursor = url.searchParams.get('cursor');
+
+        if (status === 'todo,doing,blocked') {
+          if (!cursor) {
+            return jsonResponse({
+              cards: [activePage1],
+              hasMore: true,
+              nextCursor: 'act-cursor-2',
+            });
+          }
+          if (cursor === 'act-cursor-2') {
+            return jsonResponse({
+              cards: [activePage1, activePage2],
+              hasMore: false,
+              nextCursor: null,
+            });
+          }
+        }
+        if (status === 'done' && archived === 'false') {
+          if (!cursor) {
+            return jsonResponse({
+              cards: [donePage1],
+              hasMore: true,
+              nextCursor: 'done-cursor-2',
+            });
+          }
+          if (cursor === 'done-cursor-2') {
+            return jsonResponse({
+              cards: [donePage2],
+              hasMore: false,
+              nextCursor: null,
+            });
+          }
+        }
+        if (status === 'done' && archived === 'true') {
+          if (!cursor) {
+            return jsonResponse({
+              cards: [archivedPage1],
+              hasMore: true,
+              nextCursor: 'arc-cursor-2',
+            });
+          }
+          if (cursor === 'arc-cursor-2') {
+            return jsonResponse({
+              cards: [archivedPage1, archivedPage2],
+              hasMore: false,
+              nextCursor: null,
+            });
+          }
+        }
+      }
+      throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+    });
+
+    const view = renderWithProviders(<KanbanBoardPage user={ALEX} initialIncludeArchivedDone />);
+    await view.mount();
+    await waitForCondition(
+      () =>
+        (view.host.textContent ?? '').includes('Active Page 2') &&
+        (view.host.textContent ?? '').includes('Done Page 2') &&
+        (view.host.textContent ?? '').includes('Archived Page 2'),
+      'all multi-page board queries drained',
+    );
+
+    expect(cardRequests).toContain(
+      '/api/cards?status=todo%2Cdoing%2Cblocked&archived=false&sort=priority&includeDeferred=true',
+    );
+    expect(cardRequests).toContain(
+      '/api/cards?status=todo%2Cdoing%2Cblocked&archived=false&sort=priority&includeDeferred=true&cursor=act-cursor-2',
+    );
+    expect(cardRequests).toContain('/api/cards?status=done&archived=false&sort=updated');
+    expect(cardRequests).toContain(
+      '/api/cards?status=done&archived=false&sort=updated&cursor=done-cursor-2',
+    );
+    expect(cardRequests).toContain(
+      '/api/cards?status=done&archived=true&sort=updated&includeDeferred=false',
+    );
+    expect(cardRequests).toContain(
+      '/api/cards?status=done&archived=true&sort=updated&includeDeferred=false&cursor=arc-cursor-2',
+    );
+
+    // Duplicates across page boundaries are rendered once
+    expect(view.host.querySelectorAll('[data-card-row="card-act-1"]').length).toBe(1);
+    expect(view.host.querySelectorAll('[data-card-row="card-arc-1"]').length).toBe(1);
+    expect(view.host.querySelectorAll('[data-card-row]').length).toBe(6);
+
+    await view.unmount();
+  });
+
+  it('terminates pagination on repeated cursors and stops auto-fetching on page errors until Retry', async () => {
+    const activePage1 = makeCard('card-dup-1', { title: 'Dup Cursor Card 1', status: 'doing' });
+    const activePage2 = makeCard('card-dup-2', { title: 'Dup Cursor Card 2', status: 'doing' });
+    const activeRequests: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/users') {
+        return jsonResponse({ users: USERS });
+      }
+      if (url.pathname === '/api/cards') {
+        if (url.searchParams.get('status') === 'done') {
+          return jsonResponse({ cards: [], hasMore: false, nextCursor: null });
+        }
+        activeRequests.push(url.pathname + url.search);
+        const cursor = url.searchParams.get('cursor');
+        if (!cursor) {
+          return jsonResponse({
+            cards: [activePage1],
+            hasMore: true,
+            nextCursor: 'stuck-cursor',
+          });
+        }
+        return jsonResponse({
+          cards: [activePage2],
+          hasMore: true,
+          nextCursor: 'stuck-cursor',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+    });
+
+    const dupView = renderWithProviders(<KanbanBoardPage user={ALEX} />);
+    await dupView.mount();
+    await waitForCondition(
+      () => (dupView.host.textContent ?? '').includes('Dup Cursor Card 2'),
+      'second page loaded before repeated cursor terminates',
+    );
+    await flush(50);
+    expect(activeRequests).toEqual([
+      '/api/cards?status=todo%2Cdoing%2Cblocked&archived=false&sort=priority&includeDeferred=true',
+      '/api/cards?status=todo%2Cdoing%2Cblocked&archived=false&sort=priority&includeDeferred=true&cursor=stuck-cursor',
+    ]);
+    await dupView.unmount();
+
+    // Error on page 2 stops auto-fetch loop and recovers on Retry
+    const errPage1 = makeCard('card-err-1', { title: 'Error Flow Page 1', status: 'doing' });
+    const errPage2 = makeCard('card-err-2', { title: 'Error Flow Page 2', status: 'doing' });
+    let page2Attempts = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/users') {
+        return jsonResponse({ users: USERS });
+      }
+      if (url.pathname === '/api/cards') {
+        if (url.searchParams.get('status') === 'done') {
+          return jsonResponse({ cards: [], hasMore: false, nextCursor: null });
+        }
+        const cursor = url.searchParams.get('cursor');
+        if (!cursor) {
+          return jsonResponse({
+            cards: [errPage1],
+            hasMore: true,
+            nextCursor: 'err-cursor-2',
+          });
+        }
+        page2Attempts += 1;
+        if (page2Attempts === 1) {
+          return jsonResponse({ error: { code: 'INTERNAL', message: 'Temporary failure' } }, 500);
+        }
+        return jsonResponse({
+          cards: [errPage2],
+          hasMore: false,
+          nextCursor: null,
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+    });
+
+    const errView = renderWithProviders(<KanbanBoardPage user={ALEX} />);
+    await errView.mount();
+    await waitForCondition(
+      () => (errView.host.textContent ?? '').includes('Unable to load the board.'),
+      'board error alert rendered after page 2 failure',
+    );
+    await flush(50);
+    expect(page2Attempts).toBe(1);
+
+    const retryButton = Array.from(errView.host.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Retry'),
+    );
+    expect(retryButton).toBeTruthy();
+    await act(async () => {
+      retryButton!.click();
+    });
+    await waitForCondition(
+      () => (errView.host.textContent ?? '').includes('Error Flow Page 2'),
+      'board recovered after Retry',
+    );
+    expect(errView.host.textContent).not.toContain('Unable to load the board.');
+
+    await errView.unmount();
   });
 });
 
@@ -686,6 +1019,147 @@ describe('useFilteredCards and DonePage incremental search with AbortSignal canc
 
     await view.unmount();
     await secondView.unmount();
+  });
+
+  it('drains multi-page list queries in useFilteredCards with includeAllArchivedStatuses, deduplicates, stops on duplicate cursors, and recovers from errors', async () => {
+    const doneCard = makeCard('card-list-done', {
+      title: 'Unarchived Done List Card',
+      status: 'done',
+      archived: false,
+    });
+    const activeTodoCard = makeCard('card-list-todo-unarchived', {
+      title: 'Hidden Unarchived Todo',
+      status: 'todo',
+      archived: false,
+    });
+    const archivedTodoCard = makeCard('card-list-todo-archived', {
+      title: 'Archived Todo History',
+      status: 'todo',
+      archived: true,
+    });
+    const listRequests: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/users') {
+        return jsonResponse({ users: USERS });
+      }
+      if (url.pathname === '/api/cards') {
+        listRequests.push(url.pathname + url.search);
+        const archived = url.searchParams.get('archived');
+        const cursor = url.searchParams.get('cursor');
+        if (archived === 'false') {
+          return jsonResponse({ cards: [doneCard], hasMore: false, nextCursor: null });
+        }
+        if (archived === 'all') {
+          if (!cursor) {
+            return jsonResponse({
+              cards: [doneCard, activeTodoCard],
+              hasMore: true,
+              nextCursor: 'done-list-cursor-2',
+            });
+          }
+          return jsonResponse({
+            cards: [doneCard, archivedTodoCard],
+            hasMore: true,
+            nextCursor: 'done-list-cursor-2',
+          });
+        }
+      }
+      throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+    });
+
+    const view = renderWithProviders(<DonePage user={ALEX} />);
+    await view.mount();
+    await waitForCondition(
+      () => (view.host.textContent ?? '').includes('Unarchived Done List Card'),
+      'initial DonePage list loaded',
+    );
+
+    const archivedCheckbox = Array.from(view.host.querySelectorAll('label'))
+      .find((label) => label.textContent?.includes('Include archived'))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(archivedCheckbox).toBeTruthy();
+
+    await act(async () => {
+      archivedCheckbox!.click();
+    });
+    await waitForCondition(
+      () => (view.host.textContent ?? '').includes('Archived Todo History'),
+      'multi-page archived DonePage list drained',
+    );
+    await flush(50);
+
+    // Repeated cursor stopped pagination after page 2
+    expect(listRequests).toEqual([
+      '/api/cards?status=done&archived=false&sort=updated',
+      '/api/cards?archived=all&sort=updated',
+      '/api/cards?archived=all&sort=updated&cursor=done-list-cursor-2',
+    ]);
+    // Unarchived non-done card was filtered out; doneCard deduplicated; archivedTodoCard kept
+    expect(view.host.textContent).not.toContain('Hidden Unarchived Todo');
+    expect(view.host.querySelectorAll('[data-card-row]').length).toBe(2);
+    await view.unmount();
+
+    // Error on page 2 stops auto-fetch loop and recovers on Retry
+    const page1Card = makeCard('card-err-list-1', {
+      title: 'Done List Err Page 1',
+      status: 'done',
+    });
+    const page2Card = makeCard('card-err-list-2', {
+      title: 'Done List Err Page 2',
+      status: 'done',
+    });
+    let page2Calls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/users') {
+        return jsonResponse({ users: USERS });
+      }
+      if (url.pathname === '/api/cards') {
+        const cursor = url.searchParams.get('cursor');
+        if (!cursor) {
+          return jsonResponse({
+            cards: [page1Card],
+            hasMore: true,
+            nextCursor: 'list-err-cursor-2',
+          });
+        }
+        page2Calls += 1;
+        if (page2Calls === 1) {
+          return jsonResponse({ error: { code: 'INTERNAL', message: 'List page 2 failed' } }, 500);
+        }
+        return jsonResponse({
+          cards: [page2Card],
+          hasMore: false,
+          nextCursor: null,
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+    });
+
+    const errView = renderWithProviders(<DonePage user={ALEX} />);
+    await errView.mount();
+    await waitForCondition(
+      () => (errView.host.textContent ?? '').includes('List page 2 failed'),
+      'DonePage error alert displayed',
+    );
+    await flush(50);
+    expect(page2Calls).toBe(1);
+
+    const retryButton = Array.from(errView.host.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Retry'),
+    );
+    expect(retryButton).toBeTruthy();
+    await act(async () => {
+      retryButton!.click();
+    });
+    await waitForCondition(
+      () => (errView.host.textContent ?? '').includes('Done List Err Page 2'),
+      'DonePage recovered after Retry',
+    );
+    await errView.unmount();
   });
 });
 

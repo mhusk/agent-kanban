@@ -11,7 +11,7 @@ import { ShortcutChromeProvider } from '../components/ShortcutChrome.js';
 import { ToastProvider } from '../components/ToastProvider.js';
 import * as cardSelection from '../hooks/useCardSelection.js';
 import { ListCursorProvider, useListKeyboardNav } from '../hooks/useListKeyboardNav.js';
-import { fetchCards, fetchHouseholdUsers } from '../lib/api.js';
+import { fetchCardsPage, fetchHouseholdUsers } from '../lib/api.js';
 import * as boardFilters from '../lib/boardFilters.js';
 import * as formatLib from '../lib/format.js';
 import { KanbanBoardPage } from '../pages/KanbanBoardPage.js';
@@ -29,7 +29,7 @@ vi.mock('../lib/api.js', async () => {
   const actual = await vi.importActual<typeof import('../lib/api.js')>('../lib/api.js');
   return {
     ...actual,
-    fetchCards: vi.fn(),
+    fetchCardsPage: vi.fn(),
     fetchHouseholdUsers: vi.fn(),
   };
 });
@@ -142,7 +142,15 @@ describe('KanbanBoardPage hover performance and cursor isolation', () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     vi.mocked(fetchHouseholdUsers).mockResolvedValue(USERS);
-    vi.mocked(fetchCards).mockResolvedValue(buildBoardCards(150, 30));
+    const allCards = buildBoardCards(150, 30);
+    vi.mocked(fetchCardsPage).mockImplementation(async (_getToken, filters = {}) => {
+      const allowed = filters.status ? new Set(filters.status.split(',')) : null;
+      return {
+        cards: allowed ? allCards.filter((card) => allowed.has(card.status)) : allCards,
+        hasMore: false,
+        nextCursor: null,
+      };
+    });
   });
 
   afterEach(() => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { Card, CardStatus, User } from '@agent-kanban/shared';
-import { fetchCards, fetchHouseholdUsers, searchCardsPage } from '../lib/api.js';
+import { fetchCardsPage, fetchHouseholdUsers, searchCardsPage } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
 import { flattenSearchPages, nextSearchPageParam } from '../lib/cardSearch.js';
 import { TAGS_QUERY_KEY, cardMatchesSelectedTag, collectAvailableTags } from '../lib/tagPicker.js';
@@ -81,32 +81,40 @@ export function useFilteredCards({
     staleTime: 60_000,
   });
 
-  const listQuery = useQuery({
+  const listQuery = useInfiniteQuery({
     queryKey: ['cards', { status: statusKey, archived, includeAllArchivedStatuses, sort }],
-    queryFn: async ({ signal }) => {
-      if (includeAllArchivedStatuses) {
-        const fetched = await fetchCards(
-          getAccessToken,
-          {
-            archived,
-            ...(sort !== undefined ? { sort } : {}),
-          },
-          signal,
-        );
-        return fetched.filter((card) => statuses.includes(card.status) || card.archived);
-      }
-      return fetchCards(
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      fetchCardsPage(
         getAccessToken,
         {
-          status: statusKey,
+          ...(includeAllArchivedStatuses ? {} : { status: statusKey }),
           archived,
           ...(sort !== undefined ? { sort } : {}),
+          cursor: pageParam,
         },
         signal,
-      );
-    },
+      ),
+    getNextPageParam: nextSearchPageParam,
     enabled: !isSearching,
   });
+
+  useEffect(() => {
+    if (
+      !isSearching &&
+      listQuery.hasNextPage &&
+      !listQuery.isFetchingNextPage &&
+      !listQuery.isError
+    ) {
+      void listQuery.fetchNextPage();
+    }
+  }, [
+    isSearching,
+    listQuery.fetchNextPage,
+    listQuery.hasNextPage,
+    listQuery.isError,
+    listQuery.isFetchingNextPage,
+  ]);
 
   const searchQuery = useInfiniteQuery({
     queryKey: [
@@ -154,9 +162,20 @@ export function useFilteredCards({
     );
   }, [includeAllArchivedStatuses, isSearching, searchQuery.data?.pages, statuses]);
 
+  const listCards = useMemo(() => {
+    if (isSearching) {
+      return [];
+    }
+    const flattened = flattenSearchPages(listQuery.data?.pages);
+    if (!includeAllArchivedStatuses) {
+      return flattened;
+    }
+    return flattened.filter((card) => statuses.includes(card.status) || card.archived);
+  }, [includeAllArchivedStatuses, isSearching, listQuery.data?.pages, statuses]);
+
   const allStatusCards = useMemo(
-    () => (isSearching ? searchedCards : (listQuery.data ?? [])),
-    [isSearching, listQuery.data, searchedCards],
+    () => (isSearching ? searchedCards : listCards),
+    [isSearching, listCards, searchedCards],
   );
 
   const availableTags = useMemo(() => collectAvailableTags(allStatusCards), [allStatusCards]);
