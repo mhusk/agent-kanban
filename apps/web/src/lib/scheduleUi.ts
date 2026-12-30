@@ -18,6 +18,66 @@ export const SCHEDULE_BUCKETS: ReadonlyArray<{ id: ScheduleBucketId; title: stri
 
 const DATE_ONLY_UTC_MIDNIGHT = /T00:00:00\.000Z$/;
 const MS_PER_DAY = 86_400_000;
+const MAX_TIMEZONE_CACHE_SIZE = 128;
+
+const validatedTimeZones = new Map<string, string>();
+const calendarDayFormatters = new Map<string, Intl.DateTimeFormat>();
+const shortWeekdayFormatters = new Map<string, Intl.DateTimeFormat>();
+const zonedDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+let utcDateOnlyFormatter: Intl.DateTimeFormat | null = null;
+
+function getCalendarDayFormatter(zone: string): Intl.DateTimeFormat {
+  let formatter = calendarDayFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    calendarDayFormatters.set(zone, formatter);
+  }
+  return formatter;
+}
+
+function getShortWeekdayFormatter(zone: string): Intl.DateTimeFormat {
+  let formatter = shortWeekdayFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      weekday: 'short',
+    });
+    shortWeekdayFormatters.set(zone, formatter);
+  }
+  return formatter;
+}
+
+function getUtcDateOnlyFormatter(): Intl.DateTimeFormat {
+  if (!utcDateOnlyFormatter) {
+    utcDateOnlyFormatter = new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+  }
+  return utcDateOnlyFormatter;
+}
+
+function getZonedDateTimeFormatter(zone: string): Intl.DateTimeFormat {
+  let formatter = zonedDateTimeFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: zone,
+    });
+    zonedDateTimeFormatters.set(zone, formatter);
+  }
+  return formatter;
+}
 
 export interface ScheduleCardRef {
   card: Card;
@@ -75,12 +135,7 @@ export function calendarDayKey(iso: string, timeZone: string, dateOnly: boolean)
 
   const instant = new Date(iso);
   const zone = safeTimeZone(timeZone);
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(instant);
+  const parts = getCalendarDayFormatter(zone).formatToParts(instant);
   const year = parts.find((part) => part.type === 'year')?.value ?? '0000';
   const month = parts.find((part) => part.type === 'month')?.value ?? '01';
   const day = parts.find((part) => part.type === 'day')?.value ?? '01';
@@ -108,6 +163,18 @@ export function bucketForDayOffset(offset: number): ScheduleBucketId {
   return 'later';
 }
 
+function formatSnoozeChipsForOffset(
+  deferUntil: string,
+  zone: string,
+  offset: number,
+): { wakesLabel: string; snoozedLabel: string } {
+  const wakesLabel =
+    offset <= 0 ? 'Wakes today' : offset === 1 ? 'Wakes in 1d' : `Wakes in ${offset}d`;
+  const weekday = getShortWeekdayFormatter(zone).format(new Date(deferUntil));
+  const snoozedLabel = offset <= 0 ? 'Snoozed until today' : `Snoozed until ${weekday}`;
+  return { wakesLabel, snoozedLabel };
+}
+
 export function formatSnoozeChips(
   deferUntil: string,
   timeZone: string,
@@ -117,14 +184,7 @@ export function formatSnoozeChips(
   const todayKey = calendarDayKey(now.toISOString(), zone, false);
   const wakeKey = calendarDayKey(deferUntil, zone, false);
   const offset = calendarDayOffset(wakeKey, todayKey);
-  const wakesLabel =
-    offset <= 0 ? 'Wakes today' : offset === 1 ? 'Wakes in 1d' : `Wakes in ${offset}d`;
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    weekday: 'short',
-  }).format(new Date(deferUntil));
-  const snoozedLabel = offset <= 0 ? 'Snoozed until today' : `Snoozed until ${weekday}`;
-  return { wakesLabel, snoozedLabel };
+  return formatSnoozeChipsForOffset(deferUntil, zone, offset);
 }
 
 /** Zoned clock time for the same instant `formatSnoozeChips` summarizes. */
@@ -142,24 +202,13 @@ export function formatScheduleInstant(
   }
   if (dateOnly || isDateOnlyInstant(iso)) {
     const [year, month, day] = iso.slice(0, 10).split('-').map(Number);
-    return new Intl.DateTimeFormat(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      timeZone: 'UTC',
-    }).format(new Date(Date.UTC(year!, month! - 1, day!)));
+    return getUtcDateOnlyFormatter().format(new Date(Date.UTC(year!, month! - 1, day!)));
   }
   return formatZonedDateTime(iso, timeZone);
 }
 
 function formatZonedDateTime(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: safeTimeZone(timeZone),
-  }).format(new Date(iso));
+  return getZonedDateTimeFormatter(safeTimeZone(timeZone)).format(new Date(iso));
 }
 
 export function formatLastCompletedSummary(iso: string | null, timeZone: string): string {
@@ -213,7 +262,8 @@ export function buildUpcomingTimeline(
   },
   now: Date = new Date(),
 ): UpcomingTimelineItem[] {
-  const zone = input.timezone.trim().length > 0 ? input.timezone : 'UTC';
+  const zone = safeTimeZone(input.timezone.trim().length > 0 ? input.timezone : 'UTC');
+  const todayKey = calendarDayKey(now.toISOString(), zone, false);
   const items: UpcomingTimelineItem[] = [];
 
   for (const entry of input.recurring) {
@@ -225,9 +275,9 @@ export function buildUpcomingTimeline(
           : null;
     const deferred = isCardDeferred(entry.card, now) && deferIso !== null;
     if (deferred && deferIso !== null) {
-      items.push(snoozedItem(entry.card, deferIso, entry.cadence, zone, now));
+      items.push(snoozedItem(entry.card, deferIso, entry.cadence, zone, todayKey));
     } else {
-      items.push(activeItem(entry, zone, now));
+      items.push(activeItem(entry, zone, todayKey));
     }
 
     const represented = new Set<string>();
@@ -239,7 +289,7 @@ export function buildUpcomingTimeline(
         return;
       }
       const dateOnly = isDateOnlyInstant(occurrence);
-      const offset = dayOffset(occurrence, zone, now, dateOnly);
+      const offset = dayOffsetFromToday(occurrence, zone, todayKey, dateOnly);
       if (offset < 0) {
         return;
       }
@@ -263,7 +313,7 @@ export function buildUpcomingTimeline(
     if (deferIso === null || !isCardDeferred(card, now)) {
       continue;
     }
-    items.push(snoozedItem(card, deferIso, null, zone, now));
+    items.push(snoozedItem(card, deferIso, null, zone, todayKey));
   }
 
   for (const card of input.followUpCards ?? []) {
@@ -271,7 +321,7 @@ export function buildUpcomingTimeline(
     if (followIso === null) {
       continue;
     }
-    items.push(followUpItem(card, followIso, zone, now));
+    items.push(followUpItem(card, followIso, zone, todayKey));
   }
 
   for (const card of input.checkBackCards ?? []) {
@@ -280,7 +330,7 @@ export function buildUpcomingTimeline(
     if (checkIso === null) {
       continue;
     }
-    items.push(checkBackItem(card, checkIso, zone, now));
+    items.push(checkBackItem(card, checkIso, zone, todayKey));
   }
 
   items.sort((a, b) => {
@@ -333,36 +383,38 @@ export function buildNextActionPresets(now: Date = new Date()): NextActionPreset
   ];
 }
 
-export function formatFollowUpLabel(followUpAt: string, timeZone: string, now: Date): string {
-  const zone = safeTimeZone(timeZone);
-  const offset = dayOffset(followUpAt, zone, now, false);
+function formatFollowUpLabelForOffset(followUpAt: string, zone: string, offset: number): string {
   if (offset <= 0) {
     return 'Follow up today';
   }
   if (offset === 1) {
     return 'Follow up tomorrow';
   }
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    weekday: 'short',
-  }).format(new Date(followUpAt));
+  const weekday = getShortWeekdayFormatter(zone).format(new Date(followUpAt));
   return `Follow up ${weekday}`;
 }
 
-export function formatCheckBackLabel(checkBackAt: string, timeZone: string, now: Date): string {
+export function formatFollowUpLabel(followUpAt: string, timeZone: string, now: Date): string {
   const zone = safeTimeZone(timeZone);
-  const offset = dayOffset(checkBackAt, zone, now, false);
+  const offset = dayOffset(followUpAt, zone, now, false);
+  return formatFollowUpLabelForOffset(followUpAt, zone, offset);
+}
+
+function formatCheckBackLabelForOffset(checkBackAt: string, zone: string, offset: number): string {
   if (offset <= 0) {
     return 'Check back today';
   }
   if (offset === 1) {
     return 'Check back tomorrow';
   }
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    weekday: 'short',
-  }).format(new Date(checkBackAt));
+  const weekday = getShortWeekdayFormatter(zone).format(new Date(checkBackAt));
   return `Check back ${weekday}`;
+}
+
+export function formatCheckBackLabel(checkBackAt: string, timeZone: string, now: Date): string {
+  const zone = safeTimeZone(timeZone);
+  const offset = dayOffset(checkBackAt, zone, now, false);
+  return formatCheckBackLabelForOffset(checkBackAt, zone, offset);
 }
 
 export function formatNextActionLabel(
@@ -386,27 +438,45 @@ export function formatNextActionLabel(
 }
 
 function safeTimeZone(timeZone: string): string {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone }).format(new Date());
-    return timeZone;
-  } catch {
-    return 'UTC';
+  const cached = validatedTimeZones.get(timeZone);
+  if (cached !== undefined) {
+    return cached;
   }
+  let resolved = 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    resolved = timeZone;
+  } catch {
+    resolved = 'UTC';
+  }
+  if (validatedTimeZones.size < MAX_TIMEZONE_CACHE_SIZE) {
+    validatedTimeZones.set(timeZone, resolved);
+  }
+  return resolved;
+}
+
+function dayOffsetFromToday(
+  iso: string,
+  zone: string,
+  todayKey: string,
+  dateOnly: boolean,
+): number {
+  const targetKey = calendarDayKey(iso, zone, dateOnly);
+  return calendarDayOffset(targetKey, todayKey);
 }
 
 function dayOffset(iso: string, timeZone: string, now: Date, dateOnly: boolean): number {
   const todayKey = calendarDayKey(now.toISOString(), timeZone, false);
-  const targetKey = calendarDayKey(iso, timeZone, dateOnly);
-  return calendarDayOffset(targetKey, todayKey);
+  return dayOffsetFromToday(iso, timeZone, todayKey, dateOnly);
 }
 
 function followUpItem(
   card: Card,
   followUpAt: string,
-  timeZone: string,
-  now: Date,
+  zone: string,
+  todayKey: string,
 ): UpcomingTimelineItem {
-  const offset = dayOffset(followUpAt, timeZone, now, false);
+  const offset = dayOffsetFromToday(followUpAt, zone, todayKey, false);
   return {
     key: `${card.id}:follow-up`,
     card,
@@ -414,7 +484,7 @@ function followUpItem(
     kind: 'follow_up',
     whenIso: followUpAt,
     dateOnly: false,
-    wakesLabel: formatFollowUpLabel(followUpAt, timeZone, now),
+    wakesLabel: formatFollowUpLabelForOffset(followUpAt, zone, offset),
     snoozedLabel: null,
     cadence: null,
     sortOffset: offset,
@@ -424,10 +494,10 @@ function followUpItem(
 function checkBackItem(
   card: Card,
   checkBackAt: string,
-  timeZone: string,
-  now: Date,
+  zone: string,
+  todayKey: string,
 ): UpcomingTimelineItem {
-  const offset = dayOffset(checkBackAt, timeZone, now, false);
+  const offset = dayOffsetFromToday(checkBackAt, zone, todayKey, false);
   return {
     key: `${card.id}:check-back`,
     card,
@@ -435,7 +505,7 @@ function checkBackItem(
     kind: 'check_back',
     whenIso: checkBackAt,
     dateOnly: false,
-    wakesLabel: formatCheckBackLabel(checkBackAt, timeZone, now),
+    wakesLabel: formatCheckBackLabelForOffset(checkBackAt, zone, offset),
     snoozedLabel: null,
     cadence: null,
     sortOffset: offset,
@@ -446,11 +516,11 @@ function snoozedItem(
   card: Card,
   deferUntil: string,
   cadence: string | null,
-  timeZone: string,
-  now: Date,
+  zone: string,
+  todayKey: string,
 ): UpcomingTimelineItem {
-  const offset = dayOffset(deferUntil, timeZone, now, false);
-  const chips = formatSnoozeChips(deferUntil, timeZone, now);
+  const offset = dayOffsetFromToday(deferUntil, zone, todayKey, false);
+  const chips = formatSnoozeChipsForOffset(deferUntil, zone, offset);
   return {
     key: `${card.id}:snoozed`,
     card,
@@ -465,7 +535,7 @@ function snoozedItem(
   };
 }
 
-function activeItem(entry: ScheduleCardRef, timeZone: string, now: Date): UpcomingTimelineItem {
+function activeItem(entry: ScheduleCardRef, zone: string, todayKey: string): UpcomingTimelineItem {
   const whenIso = entry.card.due;
   if (whenIso === null) {
     return {
@@ -482,7 +552,7 @@ function activeItem(entry: ScheduleCardRef, timeZone: string, now: Date): Upcomi
     };
   }
   const dateOnly = isDateOnlyInstant(whenIso);
-  const offset = dayOffset(whenIso, timeZone, now, dateOnly);
+  const offset = dayOffsetFromToday(whenIso, zone, todayKey, dateOnly);
   return {
     key: `${entry.card.id}:active`,
     card: entry.card,

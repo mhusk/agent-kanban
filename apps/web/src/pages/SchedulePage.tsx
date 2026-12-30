@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { memo, useCallback, useMemo, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isCardDeferred, type Card } from '@agent-kanban/shared';
 import { Link, useLocation, useNavigate, type Location } from 'react-router-dom';
@@ -11,7 +11,6 @@ import {
 } from '../hooks/useCardSelection.js';
 import {
   useCardCursor,
-  useFocusedCardId,
   useListKeyboardNav,
   useRegisterListCursor,
 } from '../hooks/useListKeyboardNav.js';
@@ -35,28 +34,167 @@ import {
 } from '../lib/scheduleUi.js';
 
 type ScheduleMode = 'upcoming' | 'all';
+type UpcomingTimelineGroup = ReturnType<typeof groupUpcomingTimeline>[number];
 
 const HORIZON_DAYS = 60;
+const EMPTY_TIMELINE_GROUPS: UpcomingTimelineGroup[] = [];
+const EMPTY_PRIMARY_KEY_MAP = new Map<string, string>();
+const EMPTY_CARDS: Card[] = [];
+const EMPTY_IDS: string[] = [];
 
-function orderedScheduleCards(schedule: RecurringSchedule, mode: ScheduleMode): Card[] {
+interface DerivedScheduleData {
+  groups: UpcomingTimelineGroup[];
+  primaryKeyByCard: ReadonlyMap<string, string>;
+  orderedCards: Card[];
+  orderedIds: string[];
+}
+
+function deriveScheduleData(
+  schedule: RecurringSchedule | undefined,
+  mode: ScheduleMode,
+): DerivedScheduleData {
+  if (!schedule) {
+    return {
+      groups: EMPTY_TIMELINE_GROUPS,
+      primaryKeyByCard: EMPTY_PRIMARY_KEY_MAP,
+      orderedCards: EMPTY_CARDS,
+      orderedIds: EMPTY_IDS,
+    };
+  }
   if (mode === 'all') {
-    return schedule.recurring.map((entry) => entry.card);
+    const orderedCards = schedule.recurring.map((entry) => entry.card);
+    return {
+      groups: EMPTY_TIMELINE_GROUPS,
+      primaryKeyByCard: EMPTY_PRIMARY_KEY_MAP,
+      orderedCards,
+      orderedIds: orderedCards.map((card) => card.id),
+    };
   }
   const groups = groupUpcomingTimeline(
     buildUpcomingTimeline(schedule, new Date(schedule.generatedAt)),
   );
   const seen = new Set<string>();
-  const cards: Card[] = [];
+  const orderedCards: Card[] = [];
+  const orderedIds: string[] = [];
+  const primaryKeyByCard = new Map<string, string>();
   for (const group of groups) {
     for (const item of group.items) {
-      if (seen.has(item.card.id)) {
-        continue;
+      if (item.kind !== 'occurrence' && !primaryKeyByCard.has(item.card.id)) {
+        primaryKeyByCard.set(item.card.id, item.key);
       }
-      seen.add(item.card.id);
-      cards.push(item.card);
+      if (!seen.has(item.card.id)) {
+        seen.add(item.card.id);
+        orderedCards.push(item.card);
+        orderedIds.push(item.card.id);
+      }
     }
   }
-  return cards;
+  return { groups, primaryKeyByCard, orderedCards, orderedIds };
+}
+
+interface TimelinePointerStore {
+  getSnapshot: () => string | null;
+  setPointerKey: (nextKey: string | null, focusedCardId: string | null) => void;
+  clearPointerKey: (rowKey: string, focusedCardId: string | null) => void;
+  subscribeRow: (rowKey: string, listener: () => void) => () => void;
+  subscribePrimary: (cardId: string, listener: () => void) => () => void;
+}
+
+function createTimelinePointerStore(): TimelinePointerStore {
+  let pointerKey: string | null = null;
+  const rowListeners = new Map<string, Set<() => void>>();
+  const primaryListeners = new Map<string, Set<() => void>>();
+
+  const updatePointerKey = (nextKey: string | null, focusedCardId: string | null) => {
+    const prevKey = pointerKey;
+    if (prevKey === nextKey) {
+      return;
+    }
+    pointerKey = nextKey;
+    const toNotify = new Set<() => void>();
+    if (prevKey !== null) {
+      rowListeners.get(prevKey)?.forEach((listener) => toNotify.add(listener));
+    }
+    if (nextKey !== null) {
+      rowListeners.get(nextKey)?.forEach((listener) => toNotify.add(listener));
+    }
+    if ((prevKey === null) !== (nextKey === null) && focusedCardId !== null) {
+      primaryListeners.get(focusedCardId)?.forEach((listener) => toNotify.add(listener));
+    }
+    toNotify.forEach((listener) => listener());
+  };
+
+  return {
+    getSnapshot: () => pointerKey,
+    setPointerKey: updatePointerKey,
+    clearPointerKey: (rowKey: string, focusedCardId: string | null) => {
+      if (pointerKey === rowKey) {
+        updatePointerKey(null, focusedCardId);
+      }
+    },
+    subscribeRow: (rowKey: string, listener: () => void) => {
+      let listeners = rowListeners.get(rowKey);
+      if (!listeners) {
+        listeners = new Set();
+        rowListeners.set(rowKey, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          rowListeners.delete(rowKey);
+        }
+      };
+    },
+    subscribePrimary: (cardId: string, listener: () => void) => {
+      let listeners = primaryListeners.get(cardId);
+      if (!listeners) {
+        listeners = new Set();
+        primaryListeners.set(cardId, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          primaryListeners.delete(cardId);
+        }
+      };
+    },
+  };
+}
+
+function useTimelineRowHighlight(
+  pointerStore: TimelinePointerStore,
+  rowKey: string,
+  cardId: string,
+  primary: boolean,
+): boolean {
+  const { store: focusStore } = useListKeyboardNav();
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const unsubRow = pointerStore.subscribeRow(rowKey, listener);
+      if (!primary) {
+        return unsubRow;
+      }
+      const unsubPrimary = pointerStore.subscribePrimary(cardId, listener);
+      const unsubCard = focusStore.subscribeCard(cardId, listener);
+      return () => {
+        unsubRow();
+        unsubPrimary();
+        unsubCard();
+      };
+    },
+    [cardId, focusStore, pointerStore, primary, rowKey],
+  );
+  const getSnapshot = useCallback(() => {
+    const pointerKey = pointerStore.getSnapshot();
+    if (pointerKey !== null) {
+      return pointerKey === rowKey;
+    }
+    return primary && focusStore.getSnapshot() === cardId;
+  }, [cardId, focusStore, pointerStore, primary, rowKey]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 function isSelectionTarget(target: EventTarget | null): boolean {
@@ -163,14 +301,37 @@ export function SchedulePage({
   });
 
   const schedule = scheduleQuery.data;
-  const orderedCards = schedule ? orderedScheduleCards(schedule, mode) : [];
-  const orderedIds = orderedCards.map((card) => card.id);
+  const { groups, primaryKeyByCard, orderedCards, orderedIds } = useMemo(
+    () => deriveScheduleData(schedule, mode),
+    [schedule, mode],
+  );
   const selection = useCardSelection(orderedIds, cardSelectionContextKey(['schedule', mode]));
-  const cardsById = new Map(orderedCards.map((card) => [card.id, card]));
-  const selectedCards = selection.selectedIds.flatMap((id) => {
-    const card = cardsById.get(id);
-    return card ? [card] : [];
-  });
+  const cardsById = useMemo(
+    () => new Map(orderedCards.map((card) => [card.id, card])),
+    [orderedCards],
+  );
+  const selectedCards = useMemo(
+    () =>
+      selection.selectedIds.flatMap((id) => {
+        const card = cardsById.get(id);
+        return card ? [card] : [];
+      }),
+    [cardsById, selection.selectedIds],
+  );
+  const wakeMutate = wakeMutation.mutate;
+  const handleWake = useCallback(
+    (card: Card) => {
+      wakeMutate(card);
+    },
+    [wakeMutate],
+  );
+  const completeMutate = completeMutation.mutate;
+  const handleComplete = useCallback(
+    (card: Card) => {
+      completeMutate(card);
+    },
+    [completeMutate],
+  );
   useRegisterListCursor({
     orderedIds,
     cards: orderedCards,
@@ -266,12 +427,14 @@ export function SchedulePage({
       ) : schedule ? (
         mode === 'upcoming' ? (
           <UpcomingTimeline
-            schedule={schedule}
+            groups={groups}
+            primaryKeyByCard={primaryKeyByCard}
+            timeZone={schedule.timezone}
             selection={selection}
             embedded={embedded}
             onClose={onClose}
             wakingCardId={wakeMutation.isPending ? (wakeMutation.variables?.id ?? null) : null}
-            onWake={(card) => wakeMutation.mutate(card)}
+            onWake={handleWake}
           />
         ) : (
           <AllRecurringList
@@ -283,8 +446,8 @@ export function SchedulePage({
             completingCardId={
               completeMutation.isPending ? (completeMutation.variables?.id ?? null) : null
             }
-            onWake={(card) => wakeMutation.mutate(card)}
-            onComplete={(card) => completeMutation.mutate(card)}
+            onWake={handleWake}
+            onComplete={handleComplete}
           />
         )
       ) : null}
@@ -323,34 +486,41 @@ function ModeButton({
 }
 
 function UpcomingTimeline({
-  schedule,
+  groups,
+  primaryKeyByCard,
+  timeZone,
   selection,
   embedded,
   onClose,
   wakingCardId,
   onWake,
 }: {
-  schedule: RecurringSchedule;
+  groups: readonly UpcomingTimelineGroup[];
+  primaryKeyByCard: ReadonlyMap<string, string>;
+  timeZone: string;
   selection: ListSelection;
   embedded: boolean;
   onClose?: () => void;
   wakingCardId: string | null;
   onWake: (card: Card) => void;
 }) {
-  const { hoverCard } = useListKeyboardNav();
-  const focusedCardId = useFocusedCardId();
-  const [pointerKey, setPointerKey] = useState<string | null>(null);
-  const groups = groupUpcomingTimeline(
-    buildUpcomingTimeline(schedule, new Date(schedule.generatedAt)),
+  const { store: focusStore, hoverCard } = useListKeyboardNav();
+  const [pointerStore] = useState<TimelinePointerStore>(createTimelinePointerStore);
+
+  const handleRowHover = useCallback(
+    (rowKey: string, cardId: string) => {
+      pointerStore.setPointerKey(rowKey, focusStore.getSnapshot());
+      hoverCard(cardId);
+    },
+    [focusStore, hoverCard, pointerStore],
   );
-  const primaryKeyByCard = new Map<string, string>();
-  for (const group of groups) {
-    for (const item of group.items) {
-      if (item.kind !== 'occurrence' && !primaryKeyByCard.has(item.card.id)) {
-        primaryKeyByCard.set(item.card.id, item.key);
-      }
-    }
-  }
+
+  const handleRowHoverEnd = useCallback(
+    (rowKey: string) => {
+      pointerStore.clearPointerKey(rowKey, focusStore.getSnapshot());
+    },
+    [focusStore, pointerStore],
+  );
 
   if (groups.length === 0) {
     return (
@@ -371,27 +541,19 @@ function UpcomingTimeline({
           <ul className="space-y-1.5">
             {group.items.map((item) => {
               const primaryKey = primaryKeyByCard.get(item.card.id) ?? null;
-              const highlighted =
-                pointerKey === item.key ||
-                (pointerKey === null && focusedCardId === item.card.id && primaryKey === item.key);
               return (
                 <TimelineRow
                   key={item.key}
                   item={item}
-                  timeZone={schedule.timezone}
+                  timeZone={timeZone}
                   selection={selection}
                   embedded={embedded}
                   onClose={onClose}
                   waking={wakingCardId === item.card.id}
-                  highlighted={highlighted}
                   primary={primaryKey === item.key}
-                  onHover={() => {
-                    setPointerKey(item.key);
-                    hoverCard(item.card.id);
-                  }}
-                  onHoverEnd={() => {
-                    setPointerKey((current) => (current === item.key ? null : current));
-                  }}
+                  pointerStore={pointerStore}
+                  onHover={handleRowHover}
+                  onHoverEnd={handleRowHoverEnd}
                   onWake={onWake}
                 />
               );
@@ -403,15 +565,15 @@ function UpcomingTimeline({
   );
 }
 
-function TimelineRow({
+const TimelineRow = memo(function TimelineRow({
   item,
   timeZone,
   selection,
   embedded,
   onClose,
   waking,
-  highlighted,
   primary,
+  pointerStore,
   onHover,
   onHoverEnd,
   onWake,
@@ -422,13 +584,14 @@ function TimelineRow({
   embedded: boolean;
   onClose?: () => void;
   waking: boolean;
-  highlighted: boolean;
   primary: boolean;
-  onHover: () => void;
-  onHoverEnd: () => void;
+  pointerStore: TimelinePointerStore;
+  onHover: (rowKey: string, cardId: string) => void;
+  onHoverEnd: (rowKey: string) => void;
   onWake: (card: Card) => void;
 }) {
   const { link, openCard } = useScheduleCardNavigation(embedded, onClose);
+  const highlighted = useTimelineRowHighlight(pointerStore, item.key, item.card.id, primary);
   const whenLabel =
     item.kind === 'snoozed'
       ? `Wakes ${formatScheduleInstant(item.whenIso, timeZone, false)}`
@@ -452,8 +615,8 @@ function TimelineRow({
           'flex min-w-0 cursor-pointer items-baseline gap-2 rounded-lg px-2 py-1 text-xs text-slate-500',
           highlightClass,
         ].join(' ')}
-        onMouseEnter={onHover}
-        onMouseLeave={onHoverEnd}
+        onMouseEnter={() => onHover(item.key, item.card.id)}
+        onMouseLeave={() => onHoverEnd(item.key)}
         onClick={(event) => onScheduleCardClick(event, item.card.id, null, openCard)}
       >
         <Link
@@ -484,8 +647,8 @@ function TimelineRow({
         selected ? 'border-sky-600' : 'border-slate-200',
         highlightClass,
       ].join(' ')}
-      onMouseEnter={onHover}
-      onMouseLeave={onHoverEnd}
+      onMouseEnter={() => onHover(item.key, item.card.id)}
+      onMouseLeave={() => onHoverEnd(item.key)}
       onClick={(event) => onScheduleCardClick(event, item.card.id, selection, openCard)}
     >
       <div className="flex min-w-0 items-start gap-2">
@@ -549,7 +712,7 @@ function TimelineRow({
       ) : null}
     </li>
   );
-}
+});
 
 function AllRecurringList({
   schedule,
