@@ -190,27 +190,34 @@ export function CommandPalette({
   );
   const fetchedPageCount = searchQuery.data?.pages.length ?? 0;
 
+  const {
+    fetchNextPage: fetchNextSearchPage,
+    hasNextPage: hasNextSearchPage,
+    isError: isSearchError,
+    isFetchingNextPage: isFetchingNextSearchPage,
+  } = searchQuery;
+
   useEffect(() => {
     if (
       open &&
       debounced.length > 0 &&
       cards.length === 0 &&
       fetchedPageCount === 1 &&
-      searchQuery.hasNextPage &&
-      !searchQuery.isFetchingNextPage &&
-      !searchQuery.isError
+      hasNextSearchPage &&
+      !isFetchingNextSearchPage &&
+      !isSearchError
     ) {
-      void searchQuery.fetchNextPage();
+      void fetchNextSearchPage();
     }
   }, [
     cards.length,
     debounced,
+    fetchNextSearchPage,
     fetchedPageCount,
+    hasNextSearchPage,
+    isFetchingNextSearchPage,
+    isSearchError,
     open,
-    searchQuery.fetchNextPage,
-    searchQuery.hasNextPage,
-    searchQuery.isError,
-    searchQuery.isFetchingNextPage,
   ]);
 
   const itemCount = commands.length + cards.length;

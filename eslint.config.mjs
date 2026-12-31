@@ -1,5 +1,6 @@
 import js from '@eslint/js';
 import eslintConfigPrettier from 'eslint-config-prettier';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
@@ -52,10 +53,17 @@ export default tseslint.config(
   {
     files: ['apps/web/src/**/*.{ts,tsx,js,jsx}'],
     ignores: ['apps/web/src/sw.ts'],
+    plugins: {
+      'react-hooks': reactHooks,
+    },
     languageOptions: {
       globals: {
         ...globals.browser,
       },
+    },
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
     },
   },
   {

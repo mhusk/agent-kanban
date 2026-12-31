@@ -19,12 +19,6 @@ export {
   type SearchCardsHandlerDeps,
 } from './cards/deps.js';
 export {
-  cardMatchesTrelloLookup,
-  extractTrelloShortLink,
-  resolveNormalizedTrelloShortLink,
-  trelloCardUrlPrefixes,
-} from './cards/trello.js';
-export {
   compareOrderedColumnCards,
   compareSnoozedCards,
   compareTodoCards,
@@ -71,7 +65,7 @@ export {
   searchCardsHandler,
   type CardSearchHit,
 } from './cards/search.js';
-export { getCardByIdHandler, getCardByTrelloHandler } from './cards/read.js';
+export { getCardByIdHandler } from './cards/read.js';
 export { updateCardHandler } from './cards/update.js';
 export { archiveCardHandler, changeCardStatusHandler, rescoreCardHandler } from './cards/status.js';
 export { completeCardHandler } from './cards/complete.js';

@@ -6,10 +6,7 @@ import {
   compareSnoozedCards,
   compareTodoCards,
   compareUpdatedDesc,
-  cardMatchesTrelloLookup,
-  extractTrelloShortLink,
   listCardComparator,
-  trelloCardUrlPrefixes,
   nextMonotonicIso,
   paginateItemsByCursorAndBytes,
   parseStoredCard,
@@ -295,52 +292,25 @@ describe('Card handler & service unit tests', () => {
     });
   });
 
-  it('extracts Trello shortLink from standard card URLs and ignores non-Trello URLs', () => {
-    expect(extractTrelloShortLink('https://trello.com/c/AbCd1234/my-task-slug')).toBe('AbCd1234');
-    expect(extractTrelloShortLink('https://www.trello.com/c/xYz987')).toBe('xYz987');
-    expect(extractTrelloShortLink('https://example.com/c/NotTrello')).toBeNull();
-    expect(extractTrelloShortLink(null)).toBeNull();
-  });
-
-  it('builds trello.com URL prefixes for short-link lookups', () => {
-    expect(trelloCardUrlPrefixes('AbCd1234')).toEqual([
-      'https://trello.com/c/AbCd1234',
-      'https://www.trello.com/c/AbCd1234',
-      'http://trello.com/c/AbCd1234',
-      'http://www.trello.com/c/AbCd1234',
-    ]);
-  });
-
-  it('matches Trello lookups by stored short link or URL without treating a longer link as the same', () => {
-    const stored = makeCard({
-      id: 'card-stored',
-      trelloShortLink: 'AbCd1234',
-      trelloUrl: 'https://trello.com/c/AbCd1234/original',
-    });
-    const urlOnly = makeCard({
-      id: 'card-url-only',
-      trelloShortLink: null,
-      trelloUrl: 'https://www.trello.com/c/AbCd1234/legacy',
-    });
-    const longer = makeCard({
-      id: 'card-longer',
-      trelloShortLink: null,
-      trelloUrl: 'https://trello.com/c/AbCd12345/other',
-    });
-
-    expect(cardMatchesTrelloLookup(stored, { shortLink: 'AbCd1234' })).toBe(true);
-    expect(
-      cardMatchesTrelloLookup(urlOnly, {
-        url: 'https://trello.com/c/AbCd1234/different-slug',
+  it('parses and serializes stored cards with legacy Trello metadata cleanly', () => {
+    const rawStoredCard = {
+      ...makeCard({
+        id: 'card-legacy-trello',
+        trelloUrl: 'https://trello.com/c/AbCd1234/legacy-card',
+        trelloShortLink: 'AbCd1234',
       }),
-    ).toBe(true);
-    expect(cardMatchesTrelloLookup(longer, { shortLink: 'AbCd1234' })).toBe(false);
-    expect(
-      cardMatchesTrelloLookup(stored, {
-        shortLink: 'AbCd1234',
-        url: 'https://example.test/not-the-card',
-      }),
-    ).toBe(false);
+    };
+
+    const parsed = parseStoredCard('card-legacy-trello', rawStoredCard);
+    expect(parsed.trelloUrl).toBe('https://trello.com/c/AbCd1234/legacy-card');
+    expect(parsed.trelloShortLink).toBe('AbCd1234');
+
+    const pub = toPublicCard(parsed, new Set());
+    expect(pub.trelloUrl).toBe('https://trello.com/c/AbCd1234/legacy-card');
+    expect(pub.trelloShortLink).toBe('AbCd1234');
+
+    const compact = toCompactCard(parsed);
+    expect(compact.trelloShortLink).toBe('AbCd1234');
   });
 
   it('guarantees monotonic updatedAt timestamps across same-millisecond writes', () => {

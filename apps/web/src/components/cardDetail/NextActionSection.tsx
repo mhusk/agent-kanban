@@ -19,11 +19,14 @@ const REASON_OPTIONS: ReadonlyArray<NextActionReason> = [
   'follow_up',
 ];
 
-function effectiveReason(card: Card): NextActionReason {
-  if (card.nextActionReason === 'follow_up' && card.status !== 'blocked') {
+function effectiveReason(
+  nextActionReason: NextActionReason | null,
+  status: Card['status'],
+): NextActionReason {
+  if (nextActionReason === 'follow_up' && status !== 'blocked') {
     return 'deferred';
   }
-  return card.nextActionReason ?? 'deferred';
+  return nextActionReason ?? 'deferred';
 }
 
 export function NextActionSection({
@@ -39,14 +42,16 @@ export function NextActionSection({
   pending: boolean;
   onSetNextAction: (nextActionAt: string | null, nextActionReason: NextActionReason | null) => void;
 }) {
+  const { id: cardId, nextActionReason, status } = card;
   const [selectedReason, setSelectedReason] = useState<NextActionReason>(() =>
-    effectiveReason(card),
+    effectiveReason(nextActionReason, status),
   );
   const [customError, setCustomError] = useState<string | null>(null);
 
   useEffect(() => {
-    setSelectedReason(effectiveReason(card));
-  }, [card.id, card.nextActionReason, card.status]);
+    void cardId;
+    setSelectedReason(effectiveReason(nextActionReason, status));
+  }, [cardId, nextActionReason, status]);
 
   const now = new Date();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;

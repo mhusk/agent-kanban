@@ -95,7 +95,7 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
     expect(alexGet.status).toBe(200);
     expect(alexGet.data.card.id).toBe('card-seed-3');
 
-    // Create a fresh private card owned by Alex with a note and Trello link
+    // Create a fresh private card owned by Alex with a note
     const createdPrivate = await apiRequest<{ card: Card }>('/api/cards', {
       method: 'POST',
       token: alexToken,
@@ -103,7 +103,6 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
         title: 'Alex private birthday gift plan',
         tags: ['private'],
         awareUserIds: [],
-        trelloUrl: 'https://trello.com/c/Priv1234/gift-plan',
         note: 'Keep hidden from household feed',
       },
     });
@@ -111,9 +110,8 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
     const privateCard = createdPrivate.data.card;
     expect(privateCard.assignedUserIds).toEqual(['user-alex']);
     expect(privateCard.visibleToUserIds).toEqual(['user-alex']);
-    expect(privateCard.trelloShortLink).toBe('Priv1234');
 
-    // Sam cannot read, patch, change status, archive, lookup by Trello, or view activity
+    // Sam cannot read, patch, change status, archive, or view activity
     const samGet = await apiRequest<ApiErrorBody>(`/api/cards/${privateCard.id}`, {
       token: samToken,
     });
@@ -146,11 +144,6 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
       { token: samToken },
     );
     expect(samCardActivity.status).toBe(404);
-
-    const samByTrello = await apiRequest<ApiErrorBody>('/api/cards/by-trello?shortLink=Priv1234', {
-      token: samToken,
-    });
-    expect(samByTrello.status).toBe(404);
 
     // Omitted from Sam's card list and global activity feed
     const samList = await apiRequest<{ cards: Card[] }>('/api/cards', { token: samToken });
@@ -437,80 +430,10 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
     expect(afterBadPatch.data.card.updatedAt).toBe(linksPatch.data.card.updatedAt);
   });
 
-  it('resolves legacy Trello links by trelloUrl and trelloShortLink within visible cards', async () => {
-    const created = await apiRequest<{ card: Card }>('/api/cards', {
-      method: 'POST',
-      token: alexToken,
-      body: {
-        title: 'Legacy Trello migrated task',
-        awareUserIds: ['user-sam'],
-        trelloUrl: 'https://trello.com/c/TrElLo99/legacy-board-card',
-      },
-    });
-    expect(created.status).toBe(201);
-    const card = created.data.card;
-    expect(card.trelloShortLink).toBe('TrElLo99');
-
-    const byUrl = await apiRequest<{ card: Card }>(
-      `/api/cards/by-trello?url=${encodeURIComponent('https://trello.com/c/TrElLo99/legacy-board-card')}`,
-      { token: samToken },
-    );
-    expect(byUrl.status).toBe(200);
-    expect(byUrl.data.card.id).toBe(card.id);
-
-    const byShortLink = await apiRequest<{ card: Card }>(
-      '/api/cards/by-trello?shortLink=TrElLo99',
-      { token: samToken },
-    );
-    expect(byShortLink.status).toBe(200);
-    expect(byShortLink.data.card.id).toBe(card.id);
-
-    // Duplicate trelloShortLink or equivalent trelloUrl is rejected with 409 naming existingCardId
-    const dupByShortLink = await apiRequest<{
-      error: { code: string; message: string; details?: { existingCardId?: string } };
-    }>('/api/cards', {
-      method: 'POST',
-      token: samToken,
-      body: {
-        title: 'Duplicate by shortLink',
-        trelloShortLink: 'TrElLo99',
-      },
-    });
-    expect(dupByShortLink.status).toBe(409);
-    expect(dupByShortLink.data.error.code).toBe('DUPLICATE_TRELLO_CARD');
-    expect(dupByShortLink.data.error.message).toContain(card.id);
-    expect(dupByShortLink.data.error.details?.existingCardId).toBe(card.id);
-
-    const dupByUrl = await apiRequest<{
-      error: { code: string; message: string; details?: { existingCardId?: string } };
-    }>('/api/cards', {
-      method: 'POST',
-      token: alexToken,
-      body: {
-        title: 'Duplicate by URL',
-        trelloUrl: 'https://trello.com/c/TrElLo99/different-slug',
-      },
-    });
-    expect(dupByUrl.status).toBe(409);
-    expect(dupByUrl.data.error.code).toBe('DUPLICATE_TRELLO_CARD');
-    expect(dupByUrl.data.error.details?.existingCardId).toBe(card.id);
-
-    // Visibility isolation: Sam can create a card with Priv1234 (Alex's private card) without leaking Alex's ID
-    const samPrivateSameLink = await apiRequest<{ card: Card }>('/api/cards', {
-      method: 'POST',
-      token: samToken,
-      body: {
-        title: 'Sam independent card for Priv1234',
-        trelloShortLink: 'Priv1234',
-      },
-    });
-    expect(samPrivateSameLink.status).toBe(201);
-  });
-
-  it('resolves and dedupes legacy cards that stored the short link only in trelloUrl', async () => {
+  it('loads stored cards with passive legacy Trello metadata cleanly and no longer exposes /api/cards/by-trello', async () => {
     const now = '2026-04-01T12:00:00.000Z';
     const legacy = CardSchema.parse({
-      id: 'card-legacy-url-only',
+      id: 'card-legacy-trello-passive',
       title: 'Older Trello import',
       description: '',
       status: 'todo',
@@ -527,78 +450,26 @@ describe('Core Card CRUD, visibility, sorting, idempotency, preconditions & acti
       createdAt: now,
       updatedAt: now,
       trelloUrl: 'https://www.trello.com/c/OldLink1/imported-card',
-      trelloShortLink: null,
-      searchTokens: ['older'],
-    });
-    const longerPrefix = CardSchema.parse({
-      ...legacy,
-      id: 'card-legacy-longer-prefix',
-      title: 'Longer short link',
-      trelloUrl: 'https://trello.com/c/OldLink1EXTRA/other-card',
-      visibleToUserIds: ['user-alex', 'user-sam'],
-      assignedUserIds: ['user-alex'],
-      awareUserIds: ['user-sam'],
-    });
-    const privateLegacy = CardSchema.parse({
-      ...legacy,
-      id: 'card-legacy-private-url',
-      title: 'Alex private legacy link',
-      trelloUrl: 'https://trello.com/c/PrivOld1/hidden',
-      assignedUserIds: ['user-alex'],
-      awareUserIds: [],
-      visibleToUserIds: ['user-alex'],
+      trelloShortLink: 'OldLink1',
+      searchTokens: ['older', 'trello', 'import'],
     });
     await db.collection('cards').doc(legacy.id).set(legacy);
-    await db.collection('cards').doc(longerPrefix.id).set(longerPrefix);
-    await db.collection('cards').doc(privateLegacy.id).set(privateLegacy);
 
-    const byShortLink = await apiRequest<{ card: Card }>(
+    const fetched = await apiRequest<{ card: Card }>(`/api/cards/${legacy.id}`, {
+      token: samToken,
+    });
+    expect(fetched.status).toBe(200);
+    expect(fetched.data.card.id).toBe(legacy.id);
+    expect(fetched.data.card.trelloUrl).toBe('https://www.trello.com/c/OldLink1/imported-card');
+    expect(fetched.data.card.trelloShortLink).toBe('OldLink1');
+
+    const removedLookup = await apiRequest<ApiErrorBody>(
       '/api/cards/by-trello?shortLink=OldLink1',
       {
         token: samToken,
       },
     );
-    expect(byShortLink.status).toBe(200);
-    expect(byShortLink.data.card.id).toBe(legacy.id);
-
-    const byUrl = await apiRequest<{ card: Card }>(
-      `/api/cards/by-trello?url=${encodeURIComponent('http://trello.com/c/OldLink1/other-slug')}`,
-      { token: alexToken },
-    );
-    expect(byUrl.status).toBe(200);
-    expect(byUrl.data.card.id).toBe(legacy.id);
-
-    const duplicate = await apiRequest<{
-      error: { code: string; details?: { existingCardId?: string } };
-    }>('/api/cards', {
-      method: 'POST',
-      token: samToken,
-      body: {
-        title: 'Should collide with the legacy URL',
-        trelloShortLink: 'OldLink1',
-      },
-    });
-    expect(duplicate.status).toBe(409);
-    expect(duplicate.data.error.code).toBe('DUPLICATE_TRELLO_CARD');
-    expect(duplicate.data.error.details?.existingCardId).toBe(legacy.id);
-
-    const hiddenLookup = await apiRequest<ApiErrorBody>('/api/cards/by-trello?shortLink=PrivOld1', {
-      token: samToken,
-    });
-    expect(hiddenLookup.status).toBe(404);
-    expect(hiddenLookup.data.error.code).toBe('CARD_NOT_FOUND');
-    expect(JSON.stringify(hiddenLookup.data)).not.toContain(privateLegacy.id);
-
-    const samSamePrivateLink = await apiRequest<{ card: Card }>('/api/cards', {
-      method: 'POST',
-      token: samToken,
-      body: {
-        title: 'Sam card with a private legacy short link',
-        trelloShortLink: 'PrivOld1',
-      },
-    });
-    expect(samSamePrivateLink.status).toBe(201);
-    expect(samSamePrivateLink.data.card.id).not.toBe(privateLegacy.id);
+    expect(removedLookup.status).toBe(404);
   });
 
   it('logs accurate activity diffs/notes across status, archive/unarchive, and paginates card & global activity', async () => {
