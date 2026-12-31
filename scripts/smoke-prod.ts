@@ -4,6 +4,9 @@ export interface ProdSmokeOptions {
   prodUrl: string;
   apiKey?: string;
   fetchFn?: typeof fetch;
+  maxAttempts?: number;
+  initialDelayMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
 }
 
 export interface ProdSmokeResult {
@@ -11,6 +14,13 @@ export interface ProdSmokeResult {
   oauthResource: string;
   snapshotChecked: boolean;
   snapshotCardCount?: number;
+}
+
+const DEFAULT_MAX_ATTEMPTS = 5;
+const DEFAULT_INITIAL_DELAY_MS = 2000;
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function normalizeBaseUrl(raw: string): string {
@@ -22,6 +32,39 @@ function normalizeBaseUrl(raw: string): string {
   return trimmed;
 }
 
+async function fetchWithRetry(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit | undefined,
+  retry: {
+    maxAttempts: number;
+    initialDelayMs: number;
+    sleepFn: (ms: number) => Promise<void>;
+  },
+): Promise<Response> {
+  for (let attempt = 1; attempt <= retry.maxAttempts; attempt += 1) {
+    const isLastAttempt = attempt >= retry.maxAttempts;
+    const delayMs = retry.initialDelayMs * 2 ** (attempt - 1);
+
+    try {
+      const response = await fetchImpl(url, init);
+      if (response.status >= 500 && response.status < 600 && !isLastAttempt) {
+        await response.body?.cancel().catch(() => undefined);
+        await retry.sleepFn(delayMs);
+        continue;
+      }
+      return response;
+    } catch (err) {
+      if (isLastAttempt) {
+        throw err;
+      }
+      await retry.sleepFn(delayMs);
+    }
+  }
+
+  throw new Error(`Exhausted ${retry.maxAttempts} attempts fetching ${url}`);
+}
+
 /**
  * Non-destructive smoke check against a deployed agent-kanban instance:
  * 1. GET /api/health -> 200 & ok === true
@@ -31,8 +74,21 @@ function normalizeBaseUrl(raw: string): string {
 export async function runProdSmoke(options: ProdSmokeOptions): Promise<ProdSmokeResult> {
   const baseUrl = normalizeBaseUrl(options.prodUrl);
   const fetchImpl = options.fetchFn ?? fetch;
+  const rawMaxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const maxAttempts = Number.isFinite(rawMaxAttempts)
+    ? Math.max(1, Math.floor(rawMaxAttempts))
+    : DEFAULT_MAX_ATTEMPTS;
+  const rawInitialDelayMs = options.initialDelayMs ?? DEFAULT_INITIAL_DELAY_MS;
+  const initialDelayMs = Number.isFinite(rawInitialDelayMs)
+    ? Math.max(0, rawInitialDelayMs)
+    : DEFAULT_INITIAL_DELAY_MS;
+  const retry = {
+    maxAttempts,
+    initialDelayMs,
+    sleepFn: options.sleepFn ?? defaultSleep,
+  };
 
-  const healthRes = await fetchImpl(`${baseUrl}/api/health`);
+  const healthRes = await fetchWithRetry(fetchImpl, `${baseUrl}/api/health`, undefined, retry);
   if (!healthRes.ok) {
     throw new Error(`/api/health failed with HTTP ${healthRes.status}`);
   }
@@ -41,7 +97,12 @@ export async function runProdSmoke(options: ProdSmokeOptions): Promise<ProdSmoke
     throw new Error(`/api/health returned unexpected payload: ${JSON.stringify(healthJson)}`);
   }
 
-  const oauthRes = await fetchImpl(`${baseUrl}/.well-known/oauth-protected-resource`);
+  const oauthRes = await fetchWithRetry(
+    fetchImpl,
+    `${baseUrl}/.well-known/oauth-protected-resource`,
+    undefined,
+    retry,
+  );
   if (!oauthRes.ok) {
     throw new Error(`/.well-known/oauth-protected-resource failed with HTTP ${oauthRes.status}`);
   }
@@ -61,12 +122,17 @@ export async function runProdSmoke(options: ProdSmokeOptions): Promise<ProdSmoke
     };
   }
 
-  const snapshotRes = await fetchImpl(`${baseUrl}/api/workspace/snapshot`, {
-    headers: {
-      Authorization: `Bearer ${trimmedKey}`,
-      'X-Agent-Name': 'Production Smoke Check',
+  const snapshotRes = await fetchWithRetry(
+    fetchImpl,
+    `${baseUrl}/api/workspace/snapshot`,
+    {
+      headers: {
+        Authorization: `Bearer ${trimmedKey}`,
+        'X-Agent-Name': 'Production Smoke Check',
+      },
     },
-  });
+    retry,
+  );
   if (!snapshotRes.ok) {
     throw new Error(`/api/workspace/snapshot failed with HTTP ${snapshotRes.status}`);
   }

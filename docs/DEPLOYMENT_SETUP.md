@@ -186,6 +186,7 @@ WorkOS Connect tokens are accepted **only** on `/mcp` and immediately stamped `a
 | `VAPID_PUBLIC_KEY` *(optional — required for Home Screen push)* | URL-safe base64 VAPID public key matching `VAPID_PRIVATE_KEY` |
 | `VAPID_SUBJECT` *(optional — required for Home Screen push)* | Non-localhost `mailto:` or `https:` contact URI (e.g., `mailto:push@example.test`) |
 | `PUBLIC_APP_ORIGIN` *(optional — required for Home Screen push)* | Absolute HTTPS origin with no trailing slash matching the installed Home Screen app URL (e.g., `https://<FIREBASE_PROJECT_ID>.web.app`) |
+| `SMOKE_API_KEY` *(optional)* | Personal `ak_` API key used by the post-deploy smoke check (`scripts/smoke-prod.ts`) to also verify authenticated `GET /api/workspace/snapshot` |
 
 **Session persistence (choose one, otherwise sign-in is lost on every reload in production):**
 - *Recommended:* custom WorkOS auth domain + `VITE_WORKOS_API_HOSTNAME` secret (needs a domain you own for both the app and `auth.` subdomain).
@@ -215,7 +216,7 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 
 ## 6. Deploy & Verify
 
-1. Trigger **Actions → Deploy → Run workflow** on `main` and confirm both `Verify before deploy` and `Deploy to Firebase` pass.
+1. Trigger **Actions → Deploy → Run workflow** on `main` and confirm both `Verify before deploy` and `Deploy to Firebase` pass. Whenever `functions` or `hosting` targets deploy, `Deploy to Firebase` automatically runs `scripts/smoke-prod.ts` against `PUBLIC_APP_ORIGIN` (or `https://<FIREBASE_PROJECT_ID>.web.app`) to verify `/api/health`, `/.well-known/oauth-protected-resource`, and—when `SMOKE_API_KEY` is configured—`/api/workspace/snapshot`.
 2. Open `https://<FIREBASE_PROJECT_ID>.web.app`, sign in with an allowlisted household email, and confirm your profile loads from `/api/me`.
 3. *(Recommended)* Verify an unallowlisted email receives `403` and sees the **"Household access required"** screen.
 
