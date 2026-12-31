@@ -295,8 +295,93 @@ describe('bounded due scanner lookahead', () => {
     const dueQueryFilters = filtersByCall.find((call) => call.some(([field]) => field === 'due'));
     expect(dueQueryFilters).toEqual([
       ['archived', '==', false],
+      ['status', 'in', ['todo', 'doing', 'blocked']],
+      ['overdueNotifiedAt', '==', null],
       ['due', '>', ''],
       ['due', '<=', expectedUpperBound],
     ]);
+    const checkBackQueryFilters = filtersByCall.find((call) =>
+      call.some(([field]) => field === 'checkBackAt'),
+    );
+    expect(checkBackQueryFilters).toEqual([
+      ['archived', '==', false],
+      ['status', 'in', ['todo', 'doing', 'blocked']],
+      ['checkBackNotifiedAt', '==', null],
+      ['checkBackAt', '>', ''],
+      ['checkBackAt', '<=', now.toISOString()],
+    ]);
+  });
+
+  it('skips done and already-notified checkBackAt cards in memory before opening transactions', async () => {
+    const now = new Date('2026-12-23T12:00:00.000Z');
+    const pastCheckBack = '2026-12-22T12:00:00.000Z';
+    const baseCard = {
+      title: 'Check-back card',
+      description: '',
+      tags: [],
+      assignedUserIds: ['user-alex'],
+      awareUserIds: [],
+      visibleToUserIds: ['user-alex'],
+      priorityScore: null,
+      priorityReason: null,
+      due: null,
+      dueFirm: false,
+      dueHasTime: false,
+      recurrence: null,
+      archived: false,
+      enteredStatusAt: now.toISOString(),
+      lastTouchedAt: now.toISOString(),
+      createdBy: 'user-alex',
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      searchTokens: [],
+      trelloUrl: null,
+      trelloShortLink: null,
+      dueSoonNotifiedAt: null,
+      overdueNotifiedAt: null,
+      checkBackAt: pastCheckBack,
+    };
+
+    const staleCheckBackDocs = [
+      {
+        id: 'card-done-checkback',
+        data: () => ({
+          ...baseCard,
+          status: 'done',
+          checkBackNotifiedAt: null,
+        }),
+      },
+      {
+        id: 'card-notified-checkback',
+        data: () => ({
+          ...baseCard,
+          status: 'blocked',
+          checkBackNotifiedAt: '2026-12-22T12:15:00.000Z',
+        }),
+      },
+    ];
+
+    const runTransaction = vi.fn();
+    const fakeDb = {
+      collection: vi.fn(() => {
+        const filters: Array<[string, string, unknown]> = [];
+        const query = {
+          where: vi.fn((field: string, op: string, value: unknown) => {
+            filters.push([field, op, value]);
+            return query;
+          }),
+          get: vi.fn(async () => {
+            const isCheckBack = filters.some(([field]) => field === 'checkBackAt');
+            return { docs: isCheckBack ? staleCheckBackDocs : [] };
+          }),
+        };
+        return query;
+      }),
+      runTransaction,
+    } as unknown as Firestore;
+
+    const result = await runDueScanner(now, 'UTC', { db: fakeDb });
+    expect(result.checkBackDueEmitted).toBe(0);
+    expect(runTransaction).not.toHaveBeenCalled();
   });
 });

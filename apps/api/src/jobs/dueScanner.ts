@@ -21,6 +21,8 @@ const SYSTEM_EVENT_AUTH = {
   userId: 'system',
 };
 
+const OPEN_CARD_STATUSES = ['todo', 'doing', 'blocked'] as const;
+
 export interface DueScannerDeps {
   db?: Firestore;
 }
@@ -380,6 +382,8 @@ export async function runDueScanner(
       db
         .collection('cards')
         .where('archived', '==', false)
+        .where('status', 'in', [...OPEN_CARD_STATUSES])
+        .where('checkBackNotifiedAt', '==', null)
         .where('checkBackAt', '>', '')
         .where('checkBackAt', '<=', nowIso),
       CHECK_BACK_SCAN_SELECT_FIELDS,
@@ -412,6 +416,8 @@ export async function runDueScanner(
       db
         .collection('cards')
         .where('archived', '==', false)
+        .where('status', 'in', [...OPEN_CARD_STATUSES])
+        .where('overdueNotifiedAt', '==', null)
         .where('due', '>', '')
         .where('due', '<=', dueUpperBoundIso),
       DUE_SCAN_SELECT_FIELDS,
@@ -517,7 +523,9 @@ export async function runDueScanner(
   // emitCheckBackDueOnce still performs the authoritative check inside the transaction.
   const eligibleCheckBackDocs = checkBackSnap.docs.filter((doc) => {
     const raw = doc.data();
-    return raw.status !== 'done' && (raw.checkBackNotifiedAt ?? null) === null;
+    return (
+      raw.archived !== true && raw.status !== 'done' && (raw.checkBackNotifiedAt ?? null) === null
+    );
   });
 
   const checkBackResults = await mapWithConcurrency(
