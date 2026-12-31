@@ -728,6 +728,13 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
               return wrapQuery(nextQuery, nextFields);
             };
           }
+          if (prop === 'select' || prop === 'limit') {
+            return (...args: unknown[]) => {
+              const fn = Reflect.get(target, prop, receiver) as (...a: unknown[]) => object;
+              const nextQuery = fn.apply(target, args);
+              return wrapQuery(nextQuery, new Set(fields));
+            };
+          }
           if (prop === 'get') {
             return async () => {
               const snap = await (

@@ -1,15 +1,18 @@
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, Query } from 'firebase-admin/firestore';
 import {
   CardSchema,
   isCardDeferred,
   isDueSoon,
   isOverdue,
   type Card,
+  type CardStatus,
   type EventType,
 } from '@agent-kanban/shared';
 import { getConfig } from '../config.js';
+import { mapWithConcurrency, SCHEDULED_JOB_CONCURRENCY } from '../lib/concurrency.js';
 import { AppError } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
+import { selectQueryFields } from '../lib/visibility.js';
 import { buildActivityEntry, writeActivityInTransaction } from '../services/activity.js';
 import { writeEventInTransaction } from '../services/events.js';
 
@@ -304,6 +307,24 @@ async function emitCheckBackDueOnce(params: {
 }
 
 export const DUE_SCAN_LOOKAHEAD_DAYS = 4;
+export const DUE_SCANNER_ACTION_QUERY_LIMIT = 500;
+export const DUE_SCANNER_SCAN_QUERY_LIMIT = 1000;
+export const DUE_SCAN_SELECT_FIELDS = [
+  'status',
+  'due',
+  'dueHasTime',
+  'deferUntil',
+  'dueSoonNotifiedAt',
+  'overdueNotifiedAt',
+] as const;
+export const CHECK_BACK_SCAN_SELECT_FIELDS = ['status', 'checkBackNotifiedAt'] as const;
+
+function applyQueryLimit(query: Query, maxDocs: number): Query {
+  if (typeof (query as Partial<Query>).limit === 'function') {
+    return query.limit(maxDocs);
+  }
+  return query;
+}
 
 /**
  * Computes an inclusive ISO upper bound for the `due` scan query.
@@ -331,141 +352,194 @@ export async function runDueScanner(
   const timezone = tz ?? getConfig().householdTimezone;
   const nowIso = now.toISOString();
 
-  const wakeSnap = await db
-    .collection('cards')
-    .where('archived', '==', false)
-    .where('deferUntil', '>', '')
-    .where('deferUntil', '<=', nowIso)
-    .get();
+  const wakeQuery = applyQueryLimit(
+    selectQueryFields(
+      db
+        .collection('cards')
+        .where('archived', '==', false)
+        .where('deferUntil', '>', '')
+        .where('deferUntil', '<=', nowIso),
+      [],
+    ),
+    DUE_SCANNER_ACTION_QUERY_LIMIT,
+  );
 
-  let unsnoozedEmitted = 0;
-  for (const doc of wakeSnap.docs) {
-    const woke = await wakeDeferredCard({
+  const followUpQuery = applyQueryLimit(
+    selectQueryFields(
+      db
+        .collection('cards')
+        .where('archived', '==', false)
+        .where('status', '==', 'blocked')
+        .where('followUpAt', '>', '')
+        .where('followUpAt', '<=', nowIso),
+      [],
+    ),
+    DUE_SCANNER_ACTION_QUERY_LIMIT,
+  );
+
+  const checkBackQuery = applyQueryLimit(
+    selectQueryFields(
+      db
+        .collection('cards')
+        .where('archived', '==', false)
+        .where('status', 'in', [...OPEN_CARD_STATUSES])
+        .where('checkBackNotifiedAt', '==', null)
+        .where('checkBackAt', '>', '')
+        .where('checkBackAt', '<=', nowIso),
+      CHECK_BACK_SCAN_SELECT_FIELDS,
+    ),
+    DUE_SCANNER_SCAN_QUERY_LIMIT,
+  );
+
+  // Run independent scan queries concurrently.
+  const [wakeSnap, followUpSnap, checkBackSnap] = await Promise.all([
+    wakeQuery.get(),
+    followUpQuery.get(),
+    checkBackQuery.get(),
+  ]);
+
+  // Wake elapsed snoozes BEFORE querying `due` so newly woken cards remain
+  // eligible for `card.due_soon` in the same run.
+  const wakeResults = await mapWithConcurrency(wakeSnap.docs, SCHEDULED_JOB_CONCURRENCY, (doc) =>
+    wakeDeferredCard({
       db,
       cardId: doc.id,
       now,
       nowIso,
-    });
-    if (woke) {
-      unsnoozedEmitted += 1;
-    }
-  }
-
-  const followUpSnap = await db
-    .collection('cards')
-    .where('archived', '==', false)
-    .where('status', '==', 'blocked')
-    .where('followUpAt', '>', '')
-    .where('followUpAt', '<=', nowIso)
-    .get();
-
-  let followUpsReleased = 0;
-  for (const doc of followUpSnap.docs) {
-    const released = await releaseFollowUpCard({
-      db,
-      cardId: doc.id,
-      nowIso,
-    });
-    if (released) {
-      followUpsReleased += 1;
-    }
-  }
+    }),
+  );
+  const unsnoozedEmitted = wakeResults.filter(Boolean).length;
 
   const dueUpperBoundIso = computeDueScanUpperBoundIso(now);
-  const snap = await db
-    .collection('cards')
-    .where('archived', '==', false)
-    .where('status', 'in', [...OPEN_CARD_STATUSES])
-    .where('overdueNotifiedAt', '==', null)
-    .where('due', '>', '')
-    .where('due', '<=', dueUpperBoundIso)
-    .get();
+  const dueQuery = applyQueryLimit(
+    selectQueryFields(
+      db
+        .collection('cards')
+        .where('archived', '==', false)
+        .where('status', 'in', [...OPEN_CARD_STATUSES])
+        .where('overdueNotifiedAt', '==', null)
+        .where('due', '>', '')
+        .where('due', '<=', dueUpperBoundIso),
+      DUE_SCAN_SELECT_FIELDS,
+    ),
+    DUE_SCANNER_SCAN_QUERY_LIMIT,
+  );
+  const snap = await dueQuery.get();
+
+  const followUpResults = await mapWithConcurrency(
+    followUpSnap.docs,
+    SCHEDULED_JOB_CONCURRENCY,
+    (doc) =>
+      releaseFollowUpCard({
+        db,
+        cardId: doc.id,
+        nowIso,
+      }),
+  );
+  const followUpsReleased = followUpResults.filter(Boolean).length;
 
   let scanned = 0;
-  let dueSoonEmitted = 0;
-  let overdueEmitted = 0;
+  const dueActions: Array<{
+    cardId: string;
+    expectedDue: string;
+    eventType: Extract<EventType, 'card.due_soon' | 'card.overdue'>;
+    flagField: 'dueSoonNotifiedAt' | 'overdueNotifiedAt';
+    skipWhileDeferred: boolean;
+  }> = [];
 
   for (const doc of snap.docs) {
-    const card = parseStoredCard(doc.id, doc.data());
-    if (card.status === 'done' || card.due === null) {
+    const raw = doc.data();
+    const status = typeof raw.status === 'string' ? (raw.status as CardStatus) : undefined;
+    const due = typeof raw.due === 'string' && raw.due.length > 0 ? raw.due : null;
+    if (status === 'done' || due === null) {
       continue;
     }
 
     scanned += 1;
 
-    if (isOverdue(card, now, timezone)) {
-      if (card.overdueNotifiedAt === null) {
-        const emitted = await emitDueEventOnce({
-          db,
-          cardId: card.id,
-          expectedDue: card.due,
+    const dueHasTime = Boolean(raw.dueHasTime);
+    const deferUntil = typeof raw.deferUntil === 'string' ? raw.deferUntil : null;
+    const dueSoonNotifiedAt = raw.dueSoonNotifiedAt ?? null;
+    const overdueNotifiedAt = raw.overdueNotifiedAt ?? null;
+    const dueCard = { due, dueHasTime, status, archived: false };
+
+    if (isOverdue(dueCard, now, timezone)) {
+      if (overdueNotifiedAt === null) {
+        dueActions.push({
+          cardId: doc.id,
+          expectedDue: due,
           eventType: 'card.overdue',
           flagField: 'overdueNotifiedAt',
-          now,
-          nowIso,
-          timezone,
           skipWhileDeferred: false,
         });
-        if (emitted) {
-          overdueEmitted += 1;
-        }
       }
       continue;
     }
 
-    if (isCardDeferred(card, now)) {
+    if (isCardDeferred({ deferUntil }, now)) {
       continue;
     }
 
-    if (isDueSoon(card, now, timezone) && card.dueSoonNotifiedAt === null) {
-      const emitted = await emitDueEventOnce({
-        db,
-        cardId: card.id,
-        expectedDue: card.due,
+    if (isDueSoon(dueCard, now, timezone) && dueSoonNotifiedAt === null) {
+      dueActions.push({
+        cardId: doc.id,
+        expectedDue: due,
         eventType: 'card.due_soon',
         flagField: 'dueSoonNotifiedAt',
+        skipWhileDeferred: true,
+      });
+    }
+  }
+
+  const dueActionResults = await mapWithConcurrency(
+    dueActions,
+    SCHEDULED_JOB_CONCURRENCY,
+    async (action) => {
+      const emitted = await emitDueEventOnce({
+        db,
+        cardId: action.cardId,
+        expectedDue: action.expectedDue,
+        eventType: action.eventType,
+        flagField: action.flagField,
         now,
         nowIso,
         timezone,
-        skipWhileDeferred: true,
+        skipWhileDeferred: action.skipWhileDeferred,
       });
-      if (emitted) {
-        dueSoonEmitted += 1;
-      }
+      return emitted ? action.eventType : null;
+    },
+  );
+  let dueSoonEmitted = 0;
+  let overdueEmitted = 0;
+  for (const emittedType of dueActionResults) {
+    if (emittedType === 'card.due_soon') {
+      dueSoonEmitted += 1;
+    } else if (emittedType === 'card.overdue') {
+      overdueEmitted += 1;
     }
   }
 
-  const checkBackSnap = await db
-    .collection('cards')
-    .where('archived', '==', false)
-    .where('status', 'in', [...OPEN_CARD_STATUSES])
-    .where('checkBackNotifiedAt', '==', null)
-    .where('checkBackAt', '>', '')
-    .where('checkBackAt', '<=', nowIso)
-    .get();
+  // Pre-filter already-notified or done check-back cards before opening transactions;
+  // emitCheckBackDueOnce still performs the authoritative check inside the transaction.
+  const eligibleCheckBackDocs = checkBackSnap.docs.filter((doc) => {
+    const raw = doc.data();
+    return (
+      raw.archived !== true && raw.status !== 'done' && (raw.checkBackNotifiedAt ?? null) === null
+    );
+  });
 
-  let checkBackDueEmitted = 0;
-  for (const doc of checkBackSnap.docs) {
-    const card = parseStoredCard(doc.id, doc.data());
-    if (
-      card.archived ||
-      card.status === 'done' ||
-      card.checkBackAt === null ||
-      card.checkBackNotifiedAt !== null
-    ) {
-      continue;
-    }
-
-    const emitted = await emitCheckBackDueOnce({
-      db,
-      cardId: card.id,
-      nowIso,
-      timezone,
-    });
-    if (emitted) {
-      checkBackDueEmitted += 1;
-    }
-  }
+  const checkBackResults = await mapWithConcurrency(
+    eligibleCheckBackDocs,
+    SCHEDULED_JOB_CONCURRENCY,
+    (doc) =>
+      emitCheckBackDueOnce({
+        db,
+        cardId: doc.id,
+        nowIso,
+        timezone,
+      }),
+  );
+  const checkBackDueEmitted = checkBackResults.filter(Boolean).length;
 
   return {
     scanned,
