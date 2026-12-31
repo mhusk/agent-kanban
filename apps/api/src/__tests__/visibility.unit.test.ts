@@ -26,10 +26,7 @@ const REPO_API_SRC = SRC_ROOT.replace(/\\/g, '/');
 const RAW_VISIBILITY_WHERE = /\.where\(\s*['"]visibleToUserIds['"]\s*,\s*['"]array-contains['"]/;
 const RAW_CARDS_WHERE = /\.collection\(\s*['"]cards['"]\s*\)\s*\.where\(/;
 
-const HANDLER_RAW_CARDS_WHERE_ALLOWLIST = new Set([
-  // Trello lookup queries by shortLink/URL prefix, then filters visibleToUserIds in memory.
-  'handlers/cards/trello.ts',
-]);
+const HANDLER_RAW_CARDS_WHERE_ALLOWLIST = new Set<string>();
 
 function walkTsFiles(dir: string): string[] {
   const results: string[] = [];

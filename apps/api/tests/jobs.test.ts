@@ -1,8 +1,9 @@
 import http from 'node:http';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Card, Event } from '@agent-kanban/shared';
+import { backfillNotificationFlags } from '../../../scripts/backfill-notification-flags.js';
 import { seedEmulator } from '../../../scripts/seed-emulator.js';
 import { runDailyMaintenance } from '../src/jobs/dailyMaintenance.js';
 import { runDueScanner } from '../src/jobs/dueScanner.js';
@@ -701,5 +702,237 @@ describe('Scheduled jobs: due_soon/overdue scanner & daily maintenance (Emulator
         .get()
     ).size;
     expect(doingFollowUps).toBe(0);
+  });
+
+  it('returns zero query reads and zero transactions for done and already-notified cards while preserving due_soon to overdue and reschedules', async () => {
+    const existingCards = await db.collection('cards').get();
+    await Promise.all(existingCards.docs.map((doc) => doc.ref.delete()));
+
+    const counts = { dueDocs: 0, checkBackDocs: 0, transactions: 0 };
+    const resetCounts = () => {
+      counts.dueDocs = 0;
+      counts.checkBackDocs = 0;
+      counts.transactions = 0;
+    };
+
+    const wrapQuery = <T extends object>(query: T, fields: Set<string>): T =>
+      new Proxy(query, {
+        get(target, prop, receiver) {
+          if (prop === 'where') {
+            return (field: string, op: string, value: unknown) => {
+              const nextFields = new Set(fields);
+              nextFields.add(field);
+              const nextQuery = (
+                target as unknown as { where: (f: string, o: string, v: unknown) => object }
+              ).where(field, op, value);
+              return wrapQuery(nextQuery, nextFields);
+            };
+          }
+          if (prop === 'select' || prop === 'limit') {
+            return (...args: unknown[]) => {
+              const fn = Reflect.get(target, prop, receiver) as (...a: unknown[]) => object;
+              const nextQuery = fn.apply(target, args);
+              return wrapQuery(nextQuery, new Set(fields));
+            };
+          }
+          if (prop === 'get') {
+            return async () => {
+              const snap = await (
+                target as unknown as { get: () => Promise<{ size: number }> }
+              ).get();
+              if (fields.has('due')) {
+                counts.dueDocs += snap.size;
+              }
+              if (fields.has('checkBackAt')) {
+                counts.checkBackDocs += snap.size;
+              }
+              return snap;
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+
+    const instrumentedDb = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === 'collection') {
+          return (path: string) => {
+            const col = target.collection(path);
+            return path === 'cards' ? wrapQuery(col, new Set()) : col;
+          };
+        }
+        if (prop === 'runTransaction') {
+          return (...args: Parameters<Firestore['runTransaction']>) => {
+            counts.transactions += 1;
+            return target.runTransaction(...args);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as Firestore;
+
+    // Unarchived done card with past due and legacy past checkBackAt -> zero reads & zero transactions
+    const doneRes = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Done dated card',
+        status: 'done',
+        due: '2026-10-01T12:00:00.000Z',
+        dueHasTime: true,
+      },
+    });
+    expect(doneRes.status).toBe(201);
+    await db.collection('cards').doc(doneRes.data.card.id).update({
+      checkBackAt: '2026-10-01T12:00:00.000Z',
+      checkBackNotifiedAt: null,
+    });
+
+    const t1 = new Date('2026-10-10T18:00:00.000Z');
+    resetCounts();
+    const doneOnlyPass = await runDueScanner(t1, 'America/New_York', { db: instrumentedDb });
+    expect(doneOnlyPass.scanned).toBe(0);
+    expect(doneOnlyPass.checkBackDueEmitted).toBe(0);
+    expect(counts).toEqual({ dueDocs: 0, checkBackDocs: 0, transactions: 0 });
+
+    // Open due-soon card + open blocked check-back card
+    const dueCardRes = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Due soon then overdue card',
+        due: '2026-10-12T12:00:00.000Z',
+        dueHasTime: true,
+      },
+    });
+    expect(dueCardRes.status).toBe(201);
+    const dueCardId = dueCardRes.data.card.id;
+
+    const checkBackCardRes = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Check back card',
+        status: 'blocked',
+        waitingOn: 'Vendor',
+        checkBackAt: '2026-10-10T10:00:00.000Z',
+      },
+    });
+    expect(checkBackCardRes.status).toBe(201);
+    const checkBackCardId = checkBackCardRes.data.card.id;
+
+    // Pass 1: emits due_soon (keeping overdueNotifiedAt null) and check_back_due
+    resetCounts();
+    const pass1 = await runDueScanner(t1, 'America/New_York', { db: instrumentedDb });
+    expect(pass1.dueSoonEmitted).toBe(1);
+    expect(pass1.overdueEmitted).toBe(0);
+    expect(pass1.checkBackDueEmitted).toBe(1);
+    expect(counts).toEqual({ dueDocs: 1, checkBackDocs: 1, transactions: 2 });
+
+    // Pass 2 (15 min later): check_back_due card returns 0 docs & 0 transactions
+    const t2 = new Date('2026-10-10T18:15:00.000Z');
+    resetCounts();
+    const pass2 = await runDueScanner(t2, 'America/New_York', { db: instrumentedDb });
+    expect(pass2.dueSoonEmitted).toBe(0);
+    expect(pass2.overdueEmitted).toBe(0);
+    expect(pass2.checkBackDueEmitted).toBe(0);
+    expect(counts).toEqual({ dueDocs: 1, checkBackDocs: 0, transactions: 0 });
+
+    // Pass 3 (after due time passes): due_soon card still emits overdue
+    const t3 = new Date('2026-10-12T13:00:00.000Z');
+    resetCounts();
+    const pass3 = await runDueScanner(t3, 'America/New_York', { db: instrumentedDb });
+    expect(pass3.overdueEmitted).toBe(1);
+    expect(pass3.checkBackDueEmitted).toBe(0);
+    expect(counts).toEqual({ dueDocs: 1, checkBackDocs: 0, transactions: 1 });
+
+    // Pass 4 (15 min later): both cards are notified -> 0 query reads & 0 transactions
+    const t4 = new Date('2026-10-12T13:15:00.000Z');
+    resetCounts();
+    const pass4 = await runDueScanner(t4, 'America/New_York', { db: instrumentedDb });
+    expect(pass4.scanned).toBe(0);
+    expect(pass4.overdueEmitted).toBe(0);
+    expect(pass4.checkBackDueEmitted).toBe(0);
+    expect(counts).toEqual({ dueDocs: 0, checkBackDocs: 0, transactions: 0 });
+
+    // Rescheduling due and checkBackAt resets notification flags to null -> eligible again
+    const rescheduleDue = await apiRequest<{ card: Card }>(`/api/cards/${dueCardId}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { due: '2026-10-12T13:30:00.000Z', dueHasTime: true },
+    });
+    expect(rescheduleDue.status).toBe(200);
+    expect(rescheduleDue.data.card.overdueNotifiedAt).toBeNull();
+
+    const rescheduleCheckBack = await apiRequest<{ card: Card }>(`/api/cards/${checkBackCardId}`, {
+      method: 'PATCH',
+      token: alexToken,
+      body: { checkBackAt: '2026-10-12T13:30:00.000Z' },
+    });
+    expect(rescheduleCheckBack.status).toBe(200);
+    expect(rescheduleCheckBack.data.card.checkBackNotifiedAt).toBeNull();
+
+    const t5 = new Date('2026-10-12T14:00:00.000Z');
+    resetCounts();
+    const pass5 = await runDueScanner(t5, 'America/New_York', { db: instrumentedDb });
+    expect(pass5.overdueEmitted).toBe(1);
+    expect(pass5.checkBackDueEmitted).toBe(1);
+    expect(counts).toEqual({ dueDocs: 1, checkBackDocs: 1, transactions: 2 });
+  });
+
+  it('backfills legacy cards missing overdueNotifiedAt and checkBackNotifiedAt idempotently so filtered queries include them', async () => {
+    const existingCards = await db.collection('cards').get();
+    await Promise.all(existingCards.docs.map((doc) => doc.ref.delete()));
+
+    const legacyRes = await apiRequest<{ card: Card }>('/api/cards', {
+      method: 'POST',
+      token: alexToken,
+      body: {
+        title: 'Legacy card missing notification flags',
+        status: 'blocked',
+        waitingOn: 'Legacy vendor',
+        due: '2026-10-05T12:00:00.000Z',
+        dueHasTime: true,
+        checkBackAt: '2026-10-05T12:00:00.000Z',
+      },
+    });
+    expect(legacyRes.status).toBe(201);
+    const legacyId = legacyRes.data.card.id;
+
+    // Simulate legacy document where fields were never written
+    await db.collection('cards').doc(legacyId).update({
+      overdueNotifiedAt: FieldValue.delete(),
+      checkBackNotifiedAt: FieldValue.delete(),
+    });
+
+    const logs: string[] = [];
+    const dryRun = await backfillNotificationFlags(db, {
+      apply: false,
+      log: (line) => logs.push(line),
+    });
+    expect(dryRun).toEqual({ scanned: 1, matched: 1, updated: 0 });
+
+    const applied = await backfillNotificationFlags(db, {
+      apply: true,
+      log: (line) => logs.push(line),
+    });
+    expect(applied).toEqual({ scanned: 1, matched: 1, updated: 1 });
+
+    // Second run is a no-op
+    const idempotent = await backfillNotificationFlags(db, {
+      apply: true,
+      log: (line) => logs.push(line),
+    });
+    expect(idempotent).toEqual({ scanned: 1, matched: 0, updated: 0 });
+
+    const scanResult = await runDueScanner(
+      new Date('2026-10-06T12:00:00.000Z'),
+      'America/New_York',
+      { db },
+    );
+    expect(scanResult.overdueEmitted).toBe(1);
+    expect(scanResult.checkBackDueEmitted).toBe(1);
   });
 });

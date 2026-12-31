@@ -5,9 +5,9 @@ on:
     branches:
       - main
     # Direct Markdown-only pushes to main skip both deploy.yml (via
-    # paths-ignore) and ci.yml (which ignores main pushes). Documentation
-    # pull requests and non-main branch pushes still run ci.yml, and
-    # workflow_dispatch is not filtered and still deploys.
+    # paths-ignore) and ci.yml (which runs on pull_request only). Documentation
+    # pull requests still run ci.yml, and workflow_dispatch is not filtered and
+    # still deploys.
     paths-ignore:
       - '**.md'
   workflow_dispatch:
