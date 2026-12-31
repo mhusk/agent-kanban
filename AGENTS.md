@@ -74,7 +74,7 @@ New feature implementation plans go in `docs/features/`, one file per feature, n
 - `packages/shared/src/` — Zod schemas, shared domain helpers (priority escalation, recurrence, search tokenization, tag normalization), and `SHARED_VERSION`.
 - `apps/api/src/routes/` — Thin Express routers using `asyncRoute`, `requireReqAuth`, and `sendIdempotent` from `routes/routeUtils.ts`; delegate all logic to handlers.
 - `apps/api/src/handlers/` — Business logic shared by REST and MCP:
-  - `cards/` (re-exported via `cards.ts`): helpers (`deps.ts`, `trello.ts`, `sorting.ts`, `presenters.ts`, `pagination.ts`) and operations (`create.ts`, `list.ts`, `search.ts`, `read.ts`, `update.ts`, `status.ts`, `complete.ts`, `activity.ts`, `recurring.ts`).
+  - `cards/` (re-exported via `cards.ts`): helpers (`deps.ts`, `sorting.ts`, `presenters.ts`, `pagination.ts`) and operations (`create.ts`, `list.ts`, `search.ts`, `read.ts`, `update.ts`, `status.ts`, `complete.ts`, `activity.ts`, `recurring.ts`).
   - `priorities/` (re-exported via `priorities.ts`): `shared.ts`, `bulk.ts`, `bulkComplete.ts`, `smartQuery.ts`, `snapshot.ts`.
   - Single-file domain handlers: `notes.ts`, `checklists.ts`, `comments.ts`, `attachments.ts`, `tags.ts`, `events.ts`, `analytics.ts`, `subscriptions.ts`, `agentConnections.ts`, `shipments.ts`, `ship24Webhook.ts`, `users.ts`.
 - `apps/api/src/mcp/` — Streamable HTTP MCP server (`server.ts`), domain tool registrars (`tools/*.ts`, registration order pinned by `apps/api/fixtures/mcp-tools-version.json`), and version-pin helper (`mcpToolsFixture.ts`).
@@ -96,13 +96,13 @@ New feature implementation plans go in `docs/features/`, one file per feature, n
 
 ### API test tiers & verification matrix
 
+- **Shared CI / Deploy verification workflow (`.github/workflows/verify-reusable.yml`):** Both `.github/workflows/ci.yml` (`pull_request`) and `.github/workflows/deploy.yml` (`main` pushes and `workflow_dispatch`) call `.github/workflows/verify-reusable.yml`, which runs two parallel jobs behind a `verify` status gate:
+  - `static` (no Java or Playwright): `pnpm hygiene:check`, `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, and `pnpm build`.
+  - `emulator` (Java 21 + cached Playwright Chromium, `firebase-tools@15.40.0`, and Firebase emulators): `pnpm build` followed by `firebase emulators:exec --project demo-agent-kanban --only firestore,storage,functions,hosting "pnpm run test:emulator-all"` (uploading `playwright-test-results` on failure).
+  - `verify`: lightweight status gate (`needs: [static, emulator]`) requiring both parallel jobs to succeed.
+  - Local full verification remains `pnpm ci:verify`, which runs both tiers sequentially. Direct Markdown-only pushes to `main` skip both workflows because `deploy.yml` ignores `**.md` and `ci.yml` runs on `pull_request` only, while documentation pull requests still run `ci.yml`.
 - **Tier 1 (fast, no emulator):** `pnpm test` runs root Vitest, `packages/shared` tests, `apps/api/src/__tests__/` unit tests, and `apps/web/src/__tests__/` unit tests.
 - **Tier 2 (Firebase emulators required):** `apps/api/tests/rules.test.ts` (`test:rules`), `apps/api/tests/*.test.ts` (`test:integration` or single-domain scripts such as `test:cards`, `test:mcp`, `test:notes`, `test:webhooks`, `test:auth`, `test:bulk`, `test:tags`, `test:events`, `test:push`, `test:jobs`, `test:schedule`, `test:attachments`, `test:analytics`), and `e2e/*.spec.ts` (`pnpm test:e2e`).
-- **CI workflow layout (`.github/workflows/ci.yml`):** Runs two parallel jobs behind a `verify` status gate:
-  - `static` (no Java or Playwright): `pnpm hygiene:check`, `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, and `pnpm build`.
-  - `emulator` (Java 21 + cached Playwright Chromium, `firebase-tools@15.40.0`, and Firebase emulators): `pnpm build` followed by `firebase emulators:exec --project demo-agent-kanban --only firestore,storage,functions,hosting "pnpm run test:emulator-all"`.
-  - `verify`: lightweight status gate (`needs: [static, emulator]`) requiring both parallel jobs to succeed.
-  - Local full verification remains `pnpm ci:verify`, which runs both tiers sequentially.
 - **Java 21 note:** CI pins `firebase-tools@15.40.0` (v16 requires Java 25). If your global `firebase` CLI is v16+ on Java 21, run emulator commands via `npx --yes firebase-tools@15.40.0 emulators:exec ...`.
 
 | Changed area                                            | Fast check                                                                  | Full emulator check                                                                                                                              |

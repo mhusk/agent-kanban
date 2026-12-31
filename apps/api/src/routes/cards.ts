@@ -15,7 +15,6 @@ import {
   completeCardHandler,
   createCardHandler,
   getCardByIdHandler,
-  getCardByTrelloHandler,
   listCardActivityHandler,
   listCardsHandler,
   listGlobalActivityHandler,
@@ -80,18 +79,7 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     }),
   );
 
-  // Registered before /cards/:id so "by-trello" and "search" are not captured as card IDs.
-  router.get(
-    '/cards/by-trello',
-    requireAuth,
-    asyncRoute(async (req, res) => {
-      const auth = requireReqAuth(req);
-      const householdTimezone = (configOverride ?? getConfig()).householdTimezone;
-      const result = await getCardByTrelloHandler(auth, req.query, { householdTimezone });
-      res.status(200).json(result);
-    }),
-  );
-
+  // Registered before /cards/:id so "search" is not captured as a card ID.
   router.get(
     '/cards/search',
     requireAuth,

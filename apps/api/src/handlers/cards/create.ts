@@ -31,12 +31,6 @@ import {
   type CreateCardHandlerOptions,
 } from './deps.js';
 import { toPublicCard } from './presenters.js';
-import {
-  compareTrelloMatchPreference,
-  loadTrelloShortLinkCandidates,
-  extractTrelloShortLink,
-  resolveNormalizedTrelloShortLink,
-} from './trello.js';
 
 export async function createCardHandler(
   auth: AuthContext,
@@ -103,35 +97,7 @@ export async function createCardHandler(
       }));
 
       const trelloUrl = input.trelloUrl ?? null;
-      const trelloShortLink = resolveNormalizedTrelloShortLink(trelloUrl, input.trelloShortLink);
-
-      if (trelloShortLink !== null) {
-        const candidates = await loadTrelloShortLinkCandidates(db, trelloShortLink, (query) =>
-          tx.get(query),
-        );
-        const duplicateMatches = candidates.filter((candidate) => {
-          if (!candidate.visibleToUserIds.includes(auth.ownerUserId)) {
-            return false;
-          }
-          const candidateShortLink =
-            candidate.trelloShortLink ?? extractTrelloShortLink(candidate.trelloUrl);
-          return candidateShortLink === trelloShortLink;
-        });
-        if (duplicateMatches.length > 0) {
-          duplicateMatches.sort(compareTrelloMatchPreference);
-          const existing = duplicateMatches[0]!;
-          throw new AppError(
-            409,
-            'DUPLICATE_TRELLO_CARD',
-            `A card already exists for Trello shortLink "${trelloShortLink}" (existing cardId: ${existing.id})`,
-            {
-              existingCardId: existing.id,
-              trelloShortLink,
-              cardUrl: buildCardUrl(existing.id, options.publicOrigin),
-            },
-          );
-        }
-      }
+      const trelloShortLink = input.trelloShortLink ?? null;
 
       const searchTokens = buildSearchTokens({
         title: input.title,
