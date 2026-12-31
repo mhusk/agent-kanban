@@ -267,6 +267,22 @@ jobs:
             --non-interactive \
             --force
 
+      - name: Run production smoke check
+        if: steps.secrets.outputs.configured == 'true' && (steps.targets.outputs.functions == 'true' || steps.targets.outputs.hosting == 'true')
+        env:
+          PUBLIC_APP_ORIGIN: ${{ secrets.PUBLIC_APP_ORIGIN }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          SMOKE_API_KEY: ${{ secrets.SMOKE_API_KEY }}
+        run: |
+          set -euo pipefail
+          trimmed_origin="$(printf '%s' "${PUBLIC_APP_ORIGIN:-}" | tr -d '[:space:]')"
+          if [ -n "$trimmed_origin" ]; then
+            export PROD_URL="$trimmed_origin"
+          else
+            export PROD_URL="https://${FIREBASE_PROJECT_ID}.web.app"
+          fi
+          pnpm exec tsx scripts/smoke-prod.ts
+
       - name: Cleanup temporary deployment files
         if: always()
         run: rm -f "$RUNNER_TEMP/firebase-service-account.json" apps/api/.env
