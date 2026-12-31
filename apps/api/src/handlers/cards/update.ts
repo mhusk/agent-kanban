@@ -35,7 +35,6 @@ import {
 } from './deps.js';
 import { presentPublicCard } from './presenters.js';
 import { resolveSortOrder } from './sorting.js';
-import { extractTrelloShortLink } from './trello.js';
 
 export async function updateCardHandler(
   auth: AuthContext,
@@ -109,18 +108,8 @@ export async function updateCardHandler(
       normalizedDue.due !== existing.due || normalizedDue.dueHasTime !== existing.dueHasTime;
     const due = normalizedDue.due;
     const trelloUrl = input.trelloUrl !== undefined ? input.trelloUrl : existing.trelloUrl;
-    let trelloShortLink =
+    const trelloShortLink =
       input.trelloShortLink !== undefined ? input.trelloShortLink : existing.trelloShortLink;
-
-    if (
-      input.trelloUrl !== undefined &&
-      input.trelloUrl !== existing.trelloUrl &&
-      input.trelloUrl !== null &&
-      input.trelloShortLink === undefined &&
-      existing.trelloShortLink === null
-    ) {
-      trelloShortLink = extractTrelloShortLink(input.trelloUrl);
-    }
 
     const existingLinksById = new Map(existing.links.map((lnk) => [lnk.id, lnk]));
     const links: LinkAttachment[] =

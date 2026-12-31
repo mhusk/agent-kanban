@@ -24,7 +24,7 @@ interface StoredDoc {
 
 interface Filter {
   field: string;
-  op: '==' | '>' | '<=' | '<';
+  op: '==' | '>' | '<=' | '<' | 'in';
   value: unknown;
 }
 
@@ -72,6 +72,8 @@ function matchesFilter(doc: StoredDoc, filter: Filter): boolean {
       return typeof val === 'string' && typeof filter.value === 'string' && val <= filter.value;
     case '<':
       return typeof val === 'string' && typeof filter.value === 'string' && val < filter.value;
+    case 'in':
+      return Array.isArray(filter.value) && filter.value.includes(val);
   }
 }
 
@@ -316,7 +318,7 @@ describe('mapWithConcurrency', () => {
 });
 
 describe('runDueScanner optimizations', () => {
-  it('skips already-notified and done check-back cards with zero transactions on pass 2 and handles legacy undefined checkBackNotifiedAt', async () => {
+  it('skips already-notified, done, and unbackfilled legacy check-back cards with zero transactions on pass 2', async () => {
     const now = new Date('2026-08-20T12:00:00.000Z');
     const pastIso = '2026-08-19T12:00:00.000Z';
 
@@ -329,7 +331,7 @@ describe('runDueScanner optimizations', () => {
 
     const cards: StoredDoc[] = [
       legacyCard,
-      ...Array.from({ length: 19 }, (_, i) =>
+      ...Array.from({ length: 20 }, (_, i) =>
         makeCardDoc({
           id: `cb-active-${i}`,
           status: 'blocked',

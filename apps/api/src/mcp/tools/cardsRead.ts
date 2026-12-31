@@ -2,7 +2,6 @@ import { EntityIdSchema } from '@agent-kanban/shared';
 import { z } from 'zod';
 import {
   getCardByIdHandler,
-  getCardByTrelloHandler,
   listCardsHandler,
   listRecurringCardsHandler,
   searchCardsHandler,
@@ -85,28 +84,7 @@ export function registerCardReadTools(ctx: McpToolContext): void {
       }),
   );
 
-  // 3. get_card_by_trello
-  registerTool(
-    'get_card_by_trello',
-    {
-      description:
-        'Resolve a legacy Trello card URL or shortLink among visible cards (accepts `url` or `trelloUrl`, `shortLink` or `trelloShortLink`).',
-      inputSchema: {
-        url: z.string().optional(),
-        shortLink: z.string().optional(),
-        trelloUrl: z.string().optional(),
-        trelloShortLink: z.string().optional(),
-      },
-    },
-    async (args) =>
-      invokeTool(() =>
-        getCardByTrelloHandler(agentAuth(), args, {
-          householdTimezone: options.householdTimezone,
-        }),
-      ),
-  );
-
-  // 4. search_cards
+  // 3. search_cards
   registerTool(
     'search_cards',
     {

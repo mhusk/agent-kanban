@@ -1,65 +1,15 @@
 name: CI
 
 on:
-  push:
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
-    name: Verify (hygiene, lint, typecheck, unit, emulators, E2E)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-        with:
-          version: 11
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Setup Java 21 (for Firebase Emulators)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # ubuntu-latest already has Chromium's shared libraries. `--with-deps`
-      # still apt-installs ~35 MB of fonts and library upgrades. On a slow
-      # regional Ubuntu mirror that download took ~19 minutes and the deploy
-      # job was cancelled at its 20-minute timeout before `pnpm ci:verify`.
-      # A missing library fails E2E, which still blocks deploy.
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install chromium
-
-      # firebase-tools@16 requires Java 25. 15.40.0 is the last 15.x and still runs emulators on Temurin 21.
-      - name: Install Firebase CLI
-        run: npm install -g firebase-tools@15.40.0
-
-      - name: Run full verification suite
-        run: pnpm ci:verify
-
-      - name: Upload Playwright failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: playwright-test-results
-          path: test-results/
-          if-no-files-found: ignore
+    uses: ./.github/workflows/verify-reusable.yml
