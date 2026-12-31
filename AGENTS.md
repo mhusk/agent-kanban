@@ -55,6 +55,9 @@ Never violate these rules while implementing any step:
 - Any MCP tool or schema change must bump `SHARED_VERSION` and update the tools fixture (`pnpm mcp:tools-fixture`).
 - **No Plaintext Webhook Secrets:**
   - Subscription secrets MUST be envelope-encrypted (AES-256-GCM) with `WEBHOOK_ENCRYPTION_KEY` before writing to Firestore, and API keys MUST be stored only as SHA-256 hashes.
+- **CI/CD Supply-Chain & Version Pinning:**
+  - Every third-party GitHub Action `uses:` reference in `.github/workflows/` MUST be pinned to a full 40-character commit SHA with an inline version comment (e.g., `# v4.4.0`). Do not use mutable major tags like `@v4` or `@v2`. Action SHA updates are automated weekly via `.github/dependabot.yml`.
+  - Global CLI installs MUST pin exact versions across CI and local agent provisioning: `firebase-tools@15.40.0` (in `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, and `.agents/environment.json`) and `@google/stitch@0.14.2` (in `.github/workflows/stitch-context-sync.yml`).
 
 ## 3. When You Get Stuck
 
@@ -98,7 +101,7 @@ New feature implementation plans go in `docs/features/`, one file per feature, n
 
 - **Tier 1 (fast, no emulator):** `pnpm test` runs root Vitest, `packages/shared` tests, `apps/api/src/__tests__/` unit tests, and `apps/web/src/__tests__/` unit tests.
 - **Tier 2 (Firebase emulators required):** `apps/api/tests/rules.test.ts` (`test:rules`), `apps/api/tests/*.test.ts` (`test:integration` or single-domain scripts such as `test:cards`, `test:mcp`, `test:notes`, `test:webhooks`, `test:auth`, `test:bulk`, `test:tags`, `test:events`, `test:push`, `test:jobs`, `test:schedule`, `test:attachments`, `test:analytics`), and `e2e/*.spec.ts` (`pnpm test:e2e`).
-- **Java 21 note:** CI pins `firebase-tools@15.40.0` (v16 requires Java 25). If your global `firebase` CLI is v16+ on Java 21, run emulator commands via `npx --yes firebase-tools@15.40.0 emulators:exec ...`.
+- **Java 21 note:** CI, Deploy, and `.agents/environment.json` all pin `firebase-tools@15.40.0` (v16 requires Java 25). If your global `firebase` CLI is v16+ on Java 21, run emulator commands via `npx --yes firebase-tools@15.40.0 emulators:exec ...`.
 
 | Changed area                                            | Fast check                                                                  | Full emulator check                                                                                                                              |
 | ------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
