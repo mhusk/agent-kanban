@@ -519,11 +519,14 @@ const PANEL_REASON_OPTIONS: ReadonlyArray<NextActionReason> = [
   'follow_up',
 ];
 
-function effectivePanelReason(card: Card): NextActionReason {
-  if (card.nextActionReason === 'follow_up' && card.status !== 'blocked') {
+function effectivePanelReason(
+  nextActionReason: NextActionReason | null,
+  status: Card['status'],
+): NextActionReason {
+  if (nextActionReason === 'follow_up' && status !== 'blocked') {
     return 'deferred';
   }
-  return card.nextActionReason ?? 'deferred';
+  return nextActionReason ?? 'deferred';
 }
 
 export function NextActionForm({
@@ -537,16 +540,18 @@ export function NextActionForm({
   timeZone: string;
   onPatch: (patch: FieldPatch) => Promise<void>;
 }) {
+  const { id: cardId, nextActionReason, status } = card;
   const [selectedReason, setSelectedReason] = useState<NextActionReason>(() =>
-    effectivePanelReason(card),
+    effectivePanelReason(nextActionReason, status),
   );
   const [waitingPerson, setWaitingPerson] = useState(card.waitingOn?.person ?? '');
   const [waitingReason, setWaitingReason] = useState(card.waitingOn?.reason ?? '');
   const [waitingTouched, setWaitingTouched] = useState(false);
 
   useEffect(() => {
-    setSelectedReason(effectivePanelReason(card));
-  }, [card.id, card.nextActionReason, card.status]);
+    void cardId;
+    setSelectedReason(effectivePanelReason(nextActionReason, status));
+  }, [cardId, nextActionReason, status]);
 
   useEffect(() => {
     setWaitingPerson(card.waitingOn?.person ?? '');

@@ -427,18 +427,18 @@ export function useFocusedCardId(): string | null {
 export function useRegisterListCursor(registration: ListRegistration): {
   focusedIdRef: MutableRefObject<string | null>;
 } {
-  const api = useListKeyboardNav();
+  const { attachList, detachList, focusedIdRef } = useListKeyboardNav();
   const sourceRef = useRef(registration);
   sourceRef.current = registration;
 
   useEffect(() => {
-    api.attachList(sourceRef);
+    attachList(sourceRef);
     return () => {
-      api.detachList(sourceRef);
+      detachList(sourceRef);
     };
-  }, [api.attachList, api.detachList]);
+  }, [attachList, detachList]);
 
-  return { focusedIdRef: api.focusedIdRef };
+  return { focusedIdRef };
 }
 
 export function useRegisterBoardFilters(controls: BoardFilterControls): void {
@@ -457,16 +457,16 @@ export function useRegisterBoardFilters(controls: BoardFilterControls): void {
 }
 
 export function useRegisterDetailCard(card: Card | null): void {
-  const api = useListKeyboardNav();
+  const { attachDetail, detachDetail } = useListKeyboardNav();
   const sourceRef = useRef<Card | null>(card);
   sourceRef.current = card;
 
   useEffect(() => {
-    api.attachDetail(sourceRef);
+    attachDetail(sourceRef);
     return () => {
-      api.detachDetail(sourceRef);
+      detachDetail(sourceRef);
     };
-  }, [api.attachDetail, api.detachDetail]);
+  }, [attachDetail, detachDetail]);
 }
 
 export function useCardCursor(cardId: string): {

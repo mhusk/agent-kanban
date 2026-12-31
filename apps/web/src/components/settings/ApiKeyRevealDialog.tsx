@@ -56,7 +56,7 @@ export function ApiKeyRevealDialog({
     return () => {
       dialog.removeEventListener('keydown', stopEscape, true);
     };
-  }, [revealedKeyInfo]);
+  }, [headingRef, revealedKeyInfo]);
 
   const handleCopyKey = async () => {
     if (!revealedKeyInfo) {
