@@ -288,74 +288,81 @@ export function KanbanBoardPage({
     enabled: isSearching,
   });
 
+  const {
+    fetchNextPage: fetchNextActivePage,
+    hasNextPage: hasNextActivePage,
+    isError: isActiveError,
+    isFetchingNextPage: isFetchingNextActivePage,
+  } = activeCardsQuery;
+
   useEffect(() => {
-    if (
-      !isSearching &&
-      activeCardsQuery.hasNextPage &&
-      !activeCardsQuery.isFetchingNextPage &&
-      !activeCardsQuery.isError
-    ) {
-      void activeCardsQuery.fetchNextPage();
+    if (!isSearching && hasNextActivePage && !isFetchingNextActivePage && !isActiveError) {
+      void fetchNextActivePage();
     }
   }, [
-    activeCardsQuery.fetchNextPage,
-    activeCardsQuery.hasNextPage,
-    activeCardsQuery.isError,
-    activeCardsQuery.isFetchingNextPage,
+    fetchNextActivePage,
+    hasNextActivePage,
+    isActiveError,
+    isFetchingNextActivePage,
     isSearching,
   ]);
 
+  const {
+    fetchNextPage: fetchNextDonePage,
+    hasNextPage: hasNextDonePage,
+    isError: isDoneError,
+    isFetchingNextPage: isFetchingNextDonePage,
+  } = doneCardsQuery;
+
   useEffect(() => {
-    if (
-      !isSearching &&
-      doneCardsQuery.hasNextPage &&
-      !doneCardsQuery.isFetchingNextPage &&
-      !doneCardsQuery.isError
-    ) {
-      void doneCardsQuery.fetchNextPage();
+    if (!isSearching && hasNextDonePage && !isFetchingNextDonePage && !isDoneError) {
+      void fetchNextDonePage();
     }
-  }, [
-    doneCardsQuery.fetchNextPage,
-    doneCardsQuery.hasNextPage,
-    doneCardsQuery.isError,
-    doneCardsQuery.isFetchingNextPage,
-    isSearching,
-  ]);
+  }, [fetchNextDonePage, hasNextDonePage, isDoneError, isFetchingNextDonePage, isSearching]);
+
+  const {
+    fetchNextPage: fetchNextArchivedDonePage,
+    hasNextPage: hasNextArchivedDonePage,
+    isError: isArchivedDoneError,
+    isFetchingNextPage: isFetchingNextArchivedDonePage,
+  } = archivedDoneCardsQuery;
 
   useEffect(() => {
     if (
       !isSearching &&
       includeArchivedDone &&
-      archivedDoneCardsQuery.hasNextPage &&
-      !archivedDoneCardsQuery.isFetchingNextPage &&
-      !archivedDoneCardsQuery.isError
+      hasNextArchivedDonePage &&
+      !isFetchingNextArchivedDonePage &&
+      !isArchivedDoneError
     ) {
-      void archivedDoneCardsQuery.fetchNextPage();
+      void fetchNextArchivedDonePage();
     }
   }, [
-    archivedDoneCardsQuery.fetchNextPage,
-    archivedDoneCardsQuery.hasNextPage,
-    archivedDoneCardsQuery.isError,
-    archivedDoneCardsQuery.isFetchingNextPage,
+    fetchNextArchivedDonePage,
+    hasNextArchivedDonePage,
     includeArchivedDone,
+    isArchivedDoneError,
+    isFetchingNextArchivedDonePage,
     isSearching,
   ]);
 
+  const {
+    fetchNextPage: fetchNextSearchPage,
+    hasNextPage: hasNextSearchPage,
+    isError: isSearchError,
+    isFetchingNextPage: isFetchingNextSearchPage,
+  } = searchCardsQuery;
+
   useEffect(() => {
-    if (
-      isSearching &&
-      searchCardsQuery.hasNextPage &&
-      !searchCardsQuery.isFetchingNextPage &&
-      !searchCardsQuery.isError
-    ) {
-      void searchCardsQuery.fetchNextPage();
+    if (isSearching && hasNextSearchPage && !isFetchingNextSearchPage && !isSearchError) {
+      void fetchNextSearchPage();
     }
   }, [
+    fetchNextSearchPage,
+    hasNextSearchPage,
+    isFetchingNextSearchPage,
+    isSearchError,
     isSearching,
-    searchCardsQuery.fetchNextPage,
-    searchCardsQuery.hasNextPage,
-    searchCardsQuery.isError,
-    searchCardsQuery.isFetchingNextPage,
   ]);
 
   const boardCards = useMemo(() => {
@@ -402,7 +409,10 @@ export function KanbanBoardPage({
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
   const usersById = useMemo(() => new Map(users.map((member) => [member.id, member])), [users]);
-  const now = useMemo(() => new Date(), [dataUpdatedAt]);
+  const now = useMemo(
+    () => (dataUpdatedAt > 0 ? new Date(dataUpdatedAt) : new Date()),
+    [dataUpdatedAt],
+  );
   const timeZone = browserTimeZone();
 
   const filtered = useMemo(() => {

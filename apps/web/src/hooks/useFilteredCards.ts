@@ -99,22 +99,18 @@ export function useFilteredCards({
     enabled: !isSearching,
   });
 
+  const {
+    fetchNextPage: fetchNextListPage,
+    hasNextPage: hasNextListPage,
+    isError: isListError,
+    isFetchingNextPage: isFetchingNextListPage,
+  } = listQuery;
+
   useEffect(() => {
-    if (
-      !isSearching &&
-      listQuery.hasNextPage &&
-      !listQuery.isFetchingNextPage &&
-      !listQuery.isError
-    ) {
-      void listQuery.fetchNextPage();
+    if (!isSearching && hasNextListPage && !isFetchingNextListPage && !isListError) {
+      void fetchNextListPage();
     }
-  }, [
-    isSearching,
-    listQuery.fetchNextPage,
-    listQuery.hasNextPage,
-    listQuery.isError,
-    listQuery.isFetchingNextPage,
-  ]);
+  }, [fetchNextListPage, hasNextListPage, isFetchingNextListPage, isListError, isSearching]);
 
   const searchQuery = useInfiniteQuery({
     queryKey: [
@@ -133,21 +129,23 @@ export function useFilteredCards({
     enabled: isSearching,
   });
 
+  const {
+    fetchNextPage: fetchNextSearchPage,
+    hasNextPage: hasNextSearchPage,
+    isError: isSearchError,
+    isFetchingNextPage: isFetchingNextSearchPage,
+  } = searchQuery;
+
   useEffect(() => {
-    if (
-      isSearching &&
-      searchQuery.hasNextPage &&
-      !searchQuery.isFetchingNextPage &&
-      !searchQuery.isError
-    ) {
-      void searchQuery.fetchNextPage();
+    if (isSearching && hasNextSearchPage && !isFetchingNextSearchPage && !isSearchError) {
+      void fetchNextSearchPage();
     }
   }, [
+    fetchNextSearchPage,
+    hasNextSearchPage,
+    isFetchingNextSearchPage,
+    isSearchError,
     isSearching,
-    searchQuery.fetchNextPage,
-    searchQuery.hasNextPage,
-    searchQuery.isError,
-    searchQuery.isFetchingNextPage,
   ]);
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);

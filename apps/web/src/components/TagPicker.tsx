@@ -57,7 +57,7 @@ export function TagPicker({
   const [highlightDraft, setHighlightDraft] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
 
-  const vocabulary = tagsQuery.data ?? [];
+  const vocabulary = useMemo(() => tagsQuery.data ?? [], [tagsQuery.data]);
   const normalizedValue = useMemo(() => normalizeTagList(value), [value]);
   const options = useMemo(
     () => buildTagPickerOptions(vocabulary, normalizedValue, draft),
