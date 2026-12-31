@@ -14,12 +14,13 @@ For every coding session:
 3. **Work on exactly one step at a time.** Do not batch multiple steps into a single commit or jump ahead to future milestones.
 4. **Build & write tests for the step** following the step's Deliverables and Acceptance Criteria.
 5. **Run the Validation Gate:**
-   - Execute **every** command listed in the step's **Validation Gate**, plus the baseline checks (`pnpm lint`, `pnpm -r typecheck`, `pnpm hygiene:check` once created, and existing regression tests).
+   - Execute **every** command listed in the step's **Validation Gate**, plus the baseline checks (`pnpm lint`, `pnpm -r typecheck`, `pnpm hygiene:check`, and existing regression tests).
    - **NEVER** mark a step `- [x]` unless every validation command passes with exit code `0`.
    - **NEVER** weaken, skip, or delete an existing test to make a step pass. If a prior test breaks, fix the regression before proceeding.
 6. **Check off & commit directly to `main`:**
    - Change `- [ ]` to `- [x]` in **both** the Milestone Summary table and the step heading in `docs/IMPLEMENTATION_PLAN.md`.
    - Run `git diff --staged` sanity check for accidental secrets or personal details before committing.
+   - Running `pnpm install` automatically configures the Husky `.husky/pre-commit` Git hook (via the `prepare` script). On every commit, the hook runs `pnpm hygiene:check` and `pnpm exec lint-staged` (`eslint` on staged JavaScript/TypeScript files and `prettier --check` on staged Prettier-supported files). **NEVER** bypass pre-commit hooks with `git commit --no-verify` (or `-n`) or disable them with `HUSKY=0`.
    - Commit all changes (including `docs/IMPLEMENTATION_PLAN.md`) directly to `main` with commit message format:
      ```text
      step(M<milestone>.<step>): <concise imperative summary>
@@ -36,7 +37,7 @@ Never violate these rules while implementing any step:
   - **NEVER** commit `.env` files, `.firebaserc` containing real production project IDs, API keys, service account JSON, WorkOS client/API secrets, webhook secrets, private keys, personal or family member names, real email addresses, home city/location, hardcoded personal timezones, personal calendar/renewal dates, or real household tasks/notes.
   - All deployment-specific values (Firebase project ID, WorkOS issuer/JWKS/client ID, `HOUSEHOLD_TIMEZONE`, backup bucket, `WEBHOOK_ENCRYPTION_KEY`) MUST come from environment variables or Google Secret Manager—never hardcoded in source, config, or docs.
   - Use strictly fictional fixture data in tests, docs, and seed scripts (e.g., `Alex Rivera`, `Sam Rivera`, `alex@example.test`, `sam@example.test`, `example.test` domains, generic `America/New_York` or `UTC` for DST unit tests).
-  - Run `pnpm hygiene:check` before every commit (and never bypass or weaken it).
+  - Run `pnpm hygiene:check` before every commit (enforced automatically by `.husky/pre-commit` after `pnpm install`; never bypass with `--no-verify` or weaken it).
 - **API-Only Data Access:**
   - `firebase/firestore.rules` MUST remain `allow read, write: if false;` for all client SDK paths.
   - `firebase/storage.rules` MUST remain `allow read, write: if false;` for direct client SDK paths (uploads/downloads happen strictly via API-minted short-lived signed URLs).
