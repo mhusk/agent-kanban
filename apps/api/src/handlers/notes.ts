@@ -8,17 +8,22 @@ import {
   ListHouseholdNotesQuerySchema,
   buildNoteSearchExcerpt,
   buildNoteSearchTokens,
-  matchesSearchQuery,
   normalizeTag,
   tokenizeQuery,
   type CompactHouseholdNote,
   type HouseholdNote,
   type PublicHouseholdNote,
 } from '@agent-kanban/shared';
+import type { CollectionReference, Firestore, Query } from 'firebase-admin/firestore';
 import { scanByUpdatedAt } from '../lib/boundedScan.js';
 import { AppError, parseWithSchema } from '../lib/errors.js';
 import { getDb } from '../lib/firebase.js';
-import { assertNoteVisible } from '../lib/visibility.js';
+import {
+  LIST_SCAN_NOTE_FIELDS,
+  NOTE_PUBLIC_STORED_FIELDS,
+  SEARCH_SCAN_NOTE_FIELDS,
+  assertNoteVisible,
+} from '../lib/visibility.js';
 import { runIdempotentTransaction } from '../services/idempotency.js';
 import {
   parseStoredHouseholdNote,
@@ -30,11 +35,13 @@ import type { AuthContext } from '../types/express.js';
 import {
   decodeScanCursor,
   dedupeStrings,
+  finalizeBoundedScanPage,
   jsonUtf8Bytes,
   maxItemBytes,
   nextMonotonicIso,
-  pageBoundedScan,
+  paginateWindowByBytes,
   parseDateFilterMs,
+  resolveBoundedScanWindow,
   responseEnvelopeOverhead,
   WORST_CASE_PAGE_CURSOR,
   type HandlerDeps,
@@ -59,12 +66,196 @@ const NOTE_MUTABLE_FIELDS = [
   'archived',
 ] as const;
 
-function compareNotesDesc(a: HouseholdNote, b: HouseholdNote): number {
+function compareNotesDesc(
+  a: Pick<HouseholdNote, 'id' | 'updatedAt'>,
+  b: Pick<HouseholdNote, 'id' | 'updatedAt'>,
+): number {
   const updatedDiff = Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
-  if (updatedDiff !== 0) {
+  if (updatedDiff !== 0 && !Number.isNaN(updatedDiff)) {
     return updatedDiff;
   }
   return a.id.localeCompare(b.id);
+}
+
+interface NoteScanEntry {
+  id: string;
+  updatedAt: string;
+  linkedNoteIds: string[];
+  linkedCardIds: string[];
+  rawData: Record<string, unknown>;
+}
+
+function toNoteScanEntry(id: string, rawData: Record<string, unknown>): NoteScanEntry {
+  return {
+    id,
+    updatedAt: typeof rawData.updatedAt === 'string' ? rawData.updatedAt : '',
+    linkedNoteIds: Array.isArray(rawData.linkedNoteIds)
+      ? rawData.linkedNoteIds.filter((linkedId): linkedId is string => typeof linkedId === 'string')
+      : [],
+    linkedCardIds: Array.isArray(rawData.linkedCardIds)
+      ? rawData.linkedCardIds.filter((linkedId): linkedId is string => typeof linkedId === 'string')
+      : [],
+    rawData,
+  };
+}
+
+function rawNoteMatchesListFilters(
+  rawData: Record<string, unknown>,
+  ownerUserId: string,
+  filters: {
+    tagFilter?: string;
+    assignedToFilter?: string;
+    awareOfFilter?: string;
+    updatedSinceMs?: number;
+  },
+): boolean {
+  const visibleTo = rawData.visibleToUserIds;
+  if (!Array.isArray(visibleTo) || !visibleTo.includes(ownerUserId)) {
+    return false;
+  }
+  if (filters.tagFilter !== undefined) {
+    const tags = rawData.tags;
+    if (
+      !Array.isArray(tags) ||
+      !tags.some((tag) => typeof tag === 'string' && normalizeTag(tag) === filters.tagFilter)
+    ) {
+      return false;
+    }
+  }
+  if (filters.assignedToFilter !== undefined) {
+    const assigned = rawData.assignedUserIds;
+    if (!Array.isArray(assigned) || !assigned.includes(filters.assignedToFilter)) {
+      return false;
+    }
+  }
+  if (filters.awareOfFilter !== undefined) {
+    const aware = rawData.awareUserIds;
+    if (!Array.isArray(aware) || !aware.includes(filters.awareOfFilter)) {
+      return false;
+    }
+  }
+  if (filters.updatedSinceMs !== undefined) {
+    const updatedAt = rawData.updatedAt;
+    if (typeof updatedAt !== 'string' || Date.parse(updatedAt) < filters.updatedSinceMs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function rawNoteMatchesSearch(
+  rawData: Record<string, unknown>,
+  ownerUserId: string,
+  queryTokens: readonly string[],
+): boolean {
+  const visibleTo = rawData.visibleToUserIds;
+  if (!Array.isArray(visibleTo) || !visibleTo.includes(ownerUserId)) {
+    return false;
+  }
+  const rawTokens = rawData.searchTokens;
+  if (!Array.isArray(rawTokens) || rawTokens.length === 0) {
+    return false;
+  }
+  if (queryTokens.length <= 3) {
+    return queryTokens.every((token) => rawTokens.includes(token));
+  }
+  const tokenSet = new Set<string>();
+  for (const token of rawTokens) {
+    if (typeof token === 'string') {
+      tokenSet.add(token);
+    }
+  }
+  return queryTokens.every((token) => tokenSet.has(token));
+}
+
+async function fetchCandidateNotesAndLinkVisibility(
+  db: Firestore,
+  notesCol: CollectionReference,
+  ownerUserId: string,
+  candidates: readonly NoteScanEntry[],
+): Promise<{
+  notes: HouseholdNote[];
+  visibleNoteIds: Set<string>;
+  visibleCardIds: Set<string>;
+}> {
+  const queriedNoteIds = new Set<string>();
+  const queriedCardIds = new Set<string>();
+  for (const entry of candidates) {
+    for (const noteId of entry.linkedNoteIds) {
+      queriedNoteIds.add(noteId);
+    }
+    for (const cardId of entry.linkedCardIds) {
+      queriedCardIds.add(cardId);
+    }
+  }
+
+  const chunks: NoteScanEntry[][] = [];
+  for (let offset = 0; offset < candidates.length; offset += 100) {
+    chunks.push(candidates.slice(offset, offset + 100));
+  }
+
+  const [chunkSnaps, visibleNoteIds, visibleCardIds] = await Promise.all([
+    Promise.all(
+      chunks.map((slice) => {
+        const refs = slice.map((entry) => notesCol.doc(entry.id));
+        return db.getAll(...refs, { fieldMask: [...NOTE_PUBLIC_STORED_FIELDS] });
+      }),
+    ),
+    visibleEntityIds(db, ownerUserId, 'notes', [...queriedNoteIds]),
+    visibleEntityIds(db, ownerUserId, 'cards', [...queriedCardIds]),
+  ]);
+
+  const notes: HouseholdNote[] = [];
+  const missingNoteIds: string[] = [];
+  const seenMissingNoteIds = new Set<string>();
+  const missingCardIds: string[] = [];
+  const seenMissingCardIds = new Set<string>();
+
+  for (const snaps of chunkSnaps) {
+    for (const snap of snaps) {
+      if (!snap.exists) {
+        continue;
+      }
+      const note = parseStoredHouseholdNote(snap.id, snap.data() ?? {});
+      if (!note.visibleToUserIds.includes(ownerUserId)) {
+        continue;
+      }
+      notes.push(note);
+      for (const noteId of note.linkedNoteIds) {
+        if (!queriedNoteIds.has(noteId) && !seenMissingNoteIds.has(noteId)) {
+          seenMissingNoteIds.add(noteId);
+          missingNoteIds.push(noteId);
+        }
+      }
+      for (const cardId of note.linkedCardIds) {
+        if (!queriedCardIds.has(cardId) && !seenMissingCardIds.has(cardId)) {
+          seenMissingCardIds.add(cardId);
+          missingCardIds.push(cardId);
+        }
+      }
+    }
+  }
+
+  // Handle the rare concurrent edit where a candidate gained a linked note or card between phase 1 and 2.
+  if (missingNoteIds.length > 0 || missingCardIds.length > 0) {
+    const [extraNotes, extraCards] = await Promise.all([
+      missingNoteIds.length > 0
+        ? visibleEntityIds(db, ownerUserId, 'notes', missingNoteIds)
+        : Promise.resolve(new Set<string>()),
+      missingCardIds.length > 0
+        ? visibleEntityIds(db, ownerUserId, 'cards', missingCardIds)
+        : Promise.resolve(new Set<string>()),
+    ]);
+    for (const noteId of extraNotes) {
+      visibleNoteIds.add(noteId);
+    }
+    for (const cardId of extraCards) {
+      visibleCardIds.add(cardId);
+    }
+  }
+
+  notes.sort(compareNotesDesc);
+  return { notes, visibleNoteIds, visibleCardIds };
 }
 
 export function toPublicNote(
@@ -302,72 +493,153 @@ export async function listNotesHandler(
   const updatedSinceMs =
     query.updatedSince !== undefined ? parseDateFilterMs(query.updatedSince, 'start') : undefined;
 
+  const view = query.view ?? deps.defaultView ?? 'full';
+  const compact = view === 'compact';
+  const effectiveLimit = query.limit ?? deps.defaultLimit;
+  const shouldPaginate =
+    effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
   const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
-  const scan = await scanByUpdatedAt(db.collection('notes'), {
+  const notesCol = db.collection('notes');
+  const canUseTwoPhase =
+    typeof (db as Partial<Firestore>).getAll === 'function' &&
+    typeof (notesCol as unknown as Partial<Query>).select === 'function';
+  const useTwoPhase = shouldPaginate && canUseTwoPhase;
+
+  const scan = await scanByUpdatedAt(notesCol, {
     ownerUserId: auth.ownerUserId,
     archived: query.archived,
     maxDocs: deps.maxDocsScanned,
     resumeId: decodedCursor?.resumeId,
+    selectFields: useTwoPhase ? LIST_SCAN_NOTE_FIELDS : NOTE_PUBLIC_STORED_FIELDS,
   });
-  const notes = scan.docs
-    .map((doc) => parseStoredHouseholdNote(doc.id, doc.data()))
-    .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId))
-    .filter((note) => {
-      if (tagFilter !== undefined && !note.tags.some((tag) => normalizeTag(tag) === tagFilter)) {
-        return false;
-      }
-      if (assignedToFilter !== undefined && !note.assignedUserIds.includes(assignedToFilter)) {
-        return false;
-      }
-      if (awareOfFilter !== undefined && !note.awareUserIds.includes(awareOfFilter)) {
-        return false;
-      }
-      if (updatedSinceMs !== undefined && Date.parse(note.updatedAt) < updatedSinceMs) {
-        return false;
-      }
-      return true;
-    });
-  notes.sort(compareNotesDesc);
 
-  const view = query.view ?? deps.defaultView ?? 'full';
-  const compact = view === 'compact';
-  const visible = await visibilitySets(db, auth.ownerUserId, notes);
-  const projected: Array<PublicHouseholdNote | CompactHouseholdNote> = compact
-    ? notes.map((note) => toCompactNote(note, visible.notes, visible.cards))
-    : notes.map((note) => toPublicNote(note, visible.notes, visible.cards));
-  const effectiveLimit = query.limit ?? deps.defaultLimit;
-  const shouldPaginate =
-    effectiveLimit !== undefined || query.cursor !== undefined || deps.maxPageBytes !== undefined;
+  const listFilters = { tagFilter, assignedToFilter, awareOfFilter, updatedSinceMs };
+  const matchedEntries: NoteScanEntry[] = [];
+  for (const doc of scan.docs) {
+    const rawData = doc.data();
+    if (!rawNoteMatchesListFilters(rawData, auth.ownerUserId, listFilters)) {
+      continue;
+    }
+    matchedEntries.push(toNoteScanEntry(doc.id, rawData));
+  }
+  matchedEntries.sort(compareNotesDesc);
 
-  if (scan.exhausted && !shouldPaginate) {
+  if (!shouldPaginate) {
+    const parsedNotes = matchedEntries
+      .map((entry) => parseStoredHouseholdNote(entry.id, entry.rawData))
+      .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId));
+    parsedNotes.sort(compareNotesDesc);
+    const visible =
+      parsedNotes.length > 0
+        ? await visibilitySets(db, auth.ownerUserId, parsedNotes)
+        : { notes: new Set<string>(), cards: new Set<string>() };
+    const projected: Array<PublicHouseholdNote | CompactHouseholdNote> = compact
+      ? parsedNotes.map((note) => toCompactNote(note, visible.notes, visible.cards))
+      : parsedNotes.map((note) => toPublicNote(note, visible.notes, visible.cards));
+
+    if (scan.exhausted) {
+      return {
+        notes: projected,
+        compact,
+        returned: projected.length,
+        limit: null,
+        nextCursor: null,
+        hasMore: false,
+        totalCount: projected.length,
+      };
+    }
+
+    const finalized = finalizeBoundedScanPage(
+      {
+        items: projected,
+        nextCursor: null,
+        hasMore: false,
+        totalCount: projected.length,
+        cappedBy: null,
+      },
+      {
+        decoded: decodedCursor,
+        windowResumeId: decodedCursor?.resumeId,
+        exhausted: scan.exhausted,
+        resumeAfterId: scan.resumeAfterId,
+      },
+    );
     return {
-      notes: projected,
+      notes: finalized.items,
       compact,
-      returned: projected.length,
+      returned: finalized.items.length,
       limit: null,
-      nextCursor: null,
-      hasMore: false,
-      totalCount: projected.length,
+      nextCursor: finalized.nextCursor,
+      hasMore: finalized.hasMore,
+      totalCount: finalized.totalCount,
     };
   }
 
-  const page = pageBoundedScan(projected, {
-    limit: effectiveLimit,
+  const window = resolveBoundedScanWindow(matchedEntries, {
     cursor: query.cursor,
-    maxBytes: deps.maxPageBytes,
-    baseOverheadBytes: 240,
+    windowResumeId: decodedCursor?.resumeId,
+    limit: effectiveLimit,
+  });
+
+  let hydratedNotes: HouseholdNote[];
+  let visibleNoteIds: Set<string>;
+  let visibleCardIds: Set<string>;
+  if (window.candidates.length === 0) {
+    hydratedNotes = [];
+    visibleNoteIds = new Set<string>();
+    visibleCardIds = new Set<string>();
+  } else if (useTwoPhase) {
+    const hydrated = await fetchCandidateNotesAndLinkVisibility(
+      db,
+      notesCol,
+      auth.ownerUserId,
+      window.candidates,
+    );
+    hydratedNotes = hydrated.notes;
+    visibleNoteIds = hydrated.visibleNoteIds;
+    visibleCardIds = hydrated.visibleCardIds;
+  } else {
+    hydratedNotes = window.candidates
+      .map((entry) => parseStoredHouseholdNote(entry.id, entry.rawData))
+      .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId));
+    hydratedNotes.sort(compareNotesDesc);
+    const visible =
+      hydratedNotes.length > 0
+        ? await visibilitySets(db, auth.ownerUserId, hydratedNotes)
+        : { notes: new Set<string>(), cards: new Set<string>() };
+    visibleNoteIds = visible.notes;
+    visibleCardIds = visible.cards;
+  }
+
+  const droppedCount = window.candidates.length - hydratedNotes.length;
+  const page = paginateWindowByBytes<HouseholdNote, PublicHouseholdNote | CompactHouseholdNote>(
+    hydratedNotes,
+    {
+      startIndex: window.startIndex,
+      totalCount: matchedEntries.length - droppedCount,
+      limit: effectiveLimit,
+      maxBytes: deps.maxPageBytes,
+      baseOverheadBytes: 240,
+      mapItem: (note) =>
+        compact
+          ? toCompactNote(note, visibleNoteIds, visibleCardIds)
+          : toPublicNote(note, visibleNoteIds, visibleCardIds),
+    },
+  );
+  const finalized = finalizeBoundedScanPage(page, {
+    decoded: window.decoded,
     windowResumeId: decodedCursor?.resumeId,
     exhausted: scan.exhausted,
     resumeAfterId: scan.resumeAfterId,
   });
   return {
-    notes: page.items,
+    notes: finalized.items,
     compact,
-    returned: page.items.length,
+    returned: finalized.items.length,
     limit: effectiveLimit ?? null,
-    nextCursor: page.nextCursor,
-    hasMore: page.hasMore,
-    totalCount: page.totalCount,
+    nextCursor: finalized.nextCursor,
+    hasMore: finalized.hasMore,
+    totalCount: finalized.totalCount,
   };
 }
 
@@ -390,7 +662,8 @@ export async function searchNotesHandler(
     'Invalid search query',
   );
   const db = deps.db ?? getDb();
-  if (tokenizeQuery(query.q).length === 0) {
+  const queryTokens = tokenizeQuery(query.q);
+  if (queryTokens.length === 0) {
     return {
       notes: [],
       compact: true,
@@ -403,41 +676,95 @@ export async function searchNotesHandler(
   }
 
   const decodedCursor = query.cursor !== undefined ? decodeScanCursor(query.cursor) : undefined;
-  const scan = await scanByUpdatedAt(db.collection('notes'), {
+  const notesCol = db.collection('notes');
+  const canUseTwoPhase =
+    typeof (db as Partial<Firestore>).getAll === 'function' &&
+    typeof (notesCol as unknown as Partial<Query>).select === 'function';
+
+  const scan = await scanByUpdatedAt(notesCol, {
     ownerUserId: auth.ownerUserId,
     archived: query.archived,
     maxDocs: deps.maxDocsScanned,
     resumeId: decodedCursor?.resumeId,
+    ...(canUseTwoPhase ? { selectFields: SEARCH_SCAN_NOTE_FIELDS } : {}),
   });
-  const notes = scan.docs
-    .map((doc) => parseStoredHouseholdNote(doc.id, doc.data()))
-    .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId))
-    .filter((note) => matchesSearchQuery(note.searchTokens, query.q));
-  notes.sort(compareNotesDesc);
 
-  const visible = await visibilitySets(db, auth.ownerUserId, notes);
-  const projected = notes.map((note) => toCompactNote(note, visible.notes, visible.cards, query.q));
+  const matchedEntries: NoteScanEntry[] = [];
+  for (const doc of scan.docs) {
+    const rawData = doc.data();
+    if (!rawNoteMatchesSearch(rawData, auth.ownerUserId, queryTokens)) {
+      continue;
+    }
+    matchedEntries.push(toNoteScanEntry(doc.id, rawData));
+  }
+  matchedEntries.sort(compareNotesDesc);
+
   const effectiveLimit = query.limit ?? deps.defaultLimit ?? 25;
   const maxPageBytes = deps.maxPageBytes ?? 15_000;
   const itemByteBudget = maxItemBytes(maxPageBytes, NOTE_SEARCH_PAGE_OVERHEAD_BYTES);
-  const hits = projected.map((note) => fitNoteSearchHit(note, itemByteBudget));
-  const page = pageBoundedScan(hits, {
-    limit: effectiveLimit,
+  const window = resolveBoundedScanWindow(matchedEntries, {
     cursor: query.cursor,
+    windowResumeId: decodedCursor?.resumeId,
+    limit: effectiveLimit,
+  });
+
+  let hydratedNotes: HouseholdNote[];
+  let visibleNoteIds: Set<string>;
+  let visibleCardIds: Set<string>;
+  if (window.candidates.length === 0) {
+    hydratedNotes = [];
+    visibleNoteIds = new Set<string>();
+    visibleCardIds = new Set<string>();
+  } else if (canUseTwoPhase) {
+    const hydrated = await fetchCandidateNotesAndLinkVisibility(
+      db,
+      notesCol,
+      auth.ownerUserId,
+      window.candidates,
+    );
+    hydratedNotes = hydrated.notes;
+    visibleNoteIds = hydrated.visibleNoteIds;
+    visibleCardIds = hydrated.visibleCardIds;
+  } else {
+    hydratedNotes = window.candidates
+      .map((entry) => parseStoredHouseholdNote(entry.id, entry.rawData))
+      .filter((note) => note.visibleToUserIds.includes(auth.ownerUserId));
+    hydratedNotes.sort(compareNotesDesc);
+    const visible =
+      hydratedNotes.length > 0
+        ? await visibilitySets(db, auth.ownerUserId, hydratedNotes)
+        : { notes: new Set<string>(), cards: new Set<string>() };
+    visibleNoteIds = visible.notes;
+    visibleCardIds = visible.cards;
+  }
+
+  const droppedCount = window.candidates.length - hydratedNotes.length;
+  const page = paginateWindowByBytes<HouseholdNote, NoteSearchHit>(hydratedNotes, {
+    startIndex: window.startIndex,
+    totalCount: matchedEntries.length - droppedCount,
+    limit: effectiveLimit,
     maxBytes: maxPageBytes,
     baseOverheadBytes: NOTE_SEARCH_PAGE_OVERHEAD_BYTES,
+    mapItem: (note) =>
+      fitNoteSearchHit(
+        toCompactNote(note, visibleNoteIds, visibleCardIds, query.q),
+        itemByteBudget,
+      ),
+  });
+  const finalized = finalizeBoundedScanPage(page, {
+    decoded: window.decoded,
     windowResumeId: decodedCursor?.resumeId,
     exhausted: scan.exhausted,
     resumeAfterId: scan.resumeAfterId,
   });
   return {
-    notes: page.items,
+    notes: finalized.items,
     compact: true,
-    returned: page.items.length,
+    returned: finalized.items.length,
     limit: effectiveLimit,
-    nextCursor: page.nextCursor,
-    hasMore: page.hasMore,
-    totalCount: page.totalCount,
+    nextCursor: finalized.nextCursor,
+    hasMore: finalized.hasMore,
+    totalCount: finalized.totalCount,
   };
 }
 
