@@ -17,6 +17,7 @@ import {
   fetchAgentConnections,
   fetchCard,
   fetchCardActivity,
+  fetchCardAttachments,
   fetchCardComments,
   fetchHouseholdUsers,
   isApiError,
@@ -25,6 +26,7 @@ import {
   updateCardPinned,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import { findCachedCard } from '../lib/cachedCard.js';
 import { NEXT_ACTION_REASON_LABELS, formatScheduleInstant } from '../lib/scheduleUi.js';
 
 export function CardDetailPage({ user }: { user: User }) {
@@ -33,10 +35,11 @@ export function CardDetailPage({ user }: { user: User }) {
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
 
-  const cardQuery = useQuery({
+  const cardQuery = useQuery<Card>({
     queryKey: ['card', cardId],
     queryFn: ({ signal }) => fetchCard(getAccessToken, cardId, signal),
     enabled: cardId.length > 0,
+    placeholderData: () => findCachedCard(queryClient, cardId),
   });
 
   const usersQuery = useQuery({
@@ -54,13 +57,19 @@ export function CardDetailPage({ user }: { user: User }) {
   const commentsQuery = useQuery({
     queryKey: ['card-comments', cardId],
     queryFn: ({ signal }) => fetchCardComments(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0 && cardQuery.isSuccess,
+    enabled: cardId.length > 0,
   });
 
   const activityQuery = useQuery({
     queryKey: ['card-activity', cardId],
     queryFn: ({ signal }) => fetchCardActivity(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0 && cardQuery.isSuccess,
+    enabled: cardId.length > 0,
+  });
+
+  useQuery({
+    queryKey: ['card-attachments', cardId],
+    queryFn: ({ signal }) => fetchCardAttachments(getAccessToken, cardId, signal),
+    enabled: cardId.length > 0,
   });
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);

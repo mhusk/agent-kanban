@@ -501,11 +501,16 @@ export function createCardsRouter(configOverride?: AppConfig): Router {
     requireAuth,
     asyncRoute(async (req, res) => {
       const auth = requireReqAuth(req);
-      const result = await listCardAttachmentsHandler(
-        auth,
-        req.params.id,
-        configOverride ? { config: configOverride } : undefined,
-      );
+      const includeDownloadUrls = req.query.includeDownloadUrls === 'true';
+      const result = await listCardAttachmentsHandler(auth, req.params.id, {
+        ...(configOverride ? { config: configOverride } : {}),
+        ...(includeDownloadUrls
+          ? {
+              includeDownloadUrls: true,
+              emulatorBaseUrl: resolveEmulatorApiBaseUrl(req),
+            }
+          : {}),
+      });
       res.status(200).json(result);
     }),
   );

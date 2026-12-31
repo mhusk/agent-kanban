@@ -26,6 +26,12 @@ export const AttachmentSchema = z.object({
 });
 export type Attachment = z.infer<typeof AttachmentSchema>;
 
+export const AttachmentWithDownloadUrlSchema = AttachmentSchema.extend({
+  downloadUrl: z.string().min(1).optional(),
+  downloadUrlExpiresAt: IsoDateTimeSchema.optional(),
+});
+export type AttachmentWithDownloadUrl = z.infer<typeof AttachmentWithDownloadUrlSchema>;
+
 export const UploadUrlRequestSchema = z.object({
   fileName: z.string().trim().min(1).max(255),
   contentType: AllowedAttachmentMimeTypeSchema,
