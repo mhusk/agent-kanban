@@ -4,10 +4,10 @@ on:
   push:
     branches:
       - main
-    # Markdown-only pushes do not start this workflow, so neither
-    # "Verify before deploy" nor "Deploy to Firebase" runs. ci.yml has no
-    # path filter and still checks docs pull requests and pushes.
-    # workflow_dispatch is not filtered and still deploys.
+    # Direct Markdown-only pushes to main skip both deploy.yml (via
+    # paths-ignore) and ci.yml (which runs on pull_request only). Documentation
+    # pull requests still run ci.yml, and workflow_dispatch is not filtered and
+    # still deploys.
     paths-ignore:
       - '**.md'
   workflow_dispatch:
@@ -22,71 +22,48 @@ concurrency:
 jobs:
   verify:
     name: Verify before deploy
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Setup Java 21 (for Firebase Emulators)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # ubuntu-latest already has Chromium's shared libraries. `--with-deps`
-      # still apt-installs ~35 MB of fonts and library upgrades. On a slow
-      # regional Ubuntu mirror that download took ~19 minutes and this job
-      # was cancelled at its 20-minute timeout before `pnpm ci:verify`.
-      # A missing library fails E2E, which still blocks deploy.
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install chromium
-
-      # firebase-tools@16 requires Java 25. 15.40.0 is the last 15.x and still runs emulators on Temurin 21.
-      - name: Install Firebase CLI
-        run: npm install -g firebase-tools@15.40.0
-
-      - name: Run full verification suite
-        run: pnpm ci:verify
+    uses: ./.github/workflows/verify-reusable.yml
 
   deploy:
     name: Deploy to Firebase
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Check deployment secrets
         id: secrets
         env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
         run: |
-          if [ -n "$FIREBASE_SERVICE_ACCOUNT" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
+          set -euo pipefail
+          auth_mode="none"
+          if [ -n "$GCP_WORKLOAD_IDENTITY_PROVIDER" ] && [ -n "$GCP_SERVICE_ACCOUNT" ]; then
+            auth_mode="wif"
+          elif [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            auth_mode="sa_key"
+          fi
+
+          if [ "$auth_mode" != "none" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "auth_mode=$auth_mode" >> "$GITHUB_OUTPUT"
+            echo "Deploy auth mode: $auth_mode"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Firebase deployment because FIREBASE_SERVICE_ACCOUNT or FIREBASE_PROJECT_ID secret is not configured yet (complete Step M0.8 to enable production deploys)."
+            echo "auth_mode=none" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Firebase deployment because FIREBASE_PROJECT_ID or GCP/Firebase deploy credentials (GCP_WORKLOAD_IDENTITY_PROVIDER + GCP_SERVICE_ACCOUNT, or FIREBASE_SERVICE_ACCOUNT) are not configured yet."
           fi
 
       - name: Checkout repository
         if: steps.secrets.outputs.configured == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -174,13 +151,13 @@ jobs:
 
       - name: Setup pnpm
         if: steps.secrets.outputs.configured == 'true' && (steps.targets.outputs.functions == 'true' || steps.targets.outputs.hosting == 'true')
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 11
 
       - name: Setup Node.js 22
         if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: ${{ (steps.targets.outputs.functions == 'true' || steps.targets.outputs.hosting == 'true') && 'pnpm' || '' }}
@@ -261,17 +238,29 @@ jobs:
             fs.writeFileSync("apps/api/.env", envContent, { mode: 0o600 });
           '
 
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        id: gcp_auth_wif
+        if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true' && steps.secrets.outputs.auth_mode == 'wif'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT }}
+
       - name: Deploy selected Firebase targets
         if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true'
         env:
+          AUTH_MODE: ${{ steps.secrets.outputs.auth_mode }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           DEPLOY_ONLY: ${{ steps.targets.outputs.only }}
         run: |
-          CREDS_FILE="$RUNNER_TEMP/firebase-service-account.json"
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CREDS_FILE"
-          chmod 600 "$CREDS_FILE"
-          export GOOGLE_APPLICATION_CREDENTIALS="$CREDS_FILE"
+          set -euo pipefail
+          if [ "$AUTH_MODE" = "sa_key" ]; then
+            CREDS_FILE="$RUNNER_TEMP/firebase-service-account.json"
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CREDS_FILE"
+            chmod 600 "$CREDS_FILE"
+            export GOOGLE_APPLICATION_CREDENTIALS="$CREDS_FILE"
+          fi
           firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
             --only "$DEPLOY_ONLY" \

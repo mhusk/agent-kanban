@@ -35,6 +35,8 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "archived", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "overdueNotifiedAt", "order": "ASCENDING" },
         { "fieldPath": "due", "order": "ASCENDING" }
       ]
     },
@@ -60,6 +62,8 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "archived", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "checkBackNotifiedAt", "order": "ASCENDING" },
         { "fieldPath": "checkBackAt", "order": "ASCENDING" }
       ]
     },
