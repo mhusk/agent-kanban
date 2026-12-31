@@ -38,14 +38,14 @@ jobs:
       - name: Check deployment secrets
         id: secrets
         env:
-          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT }}
+          GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_DEPLOY_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT || vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
         run: |
           set -euo pipefail
           auth_mode="none"
-          if [ -n "$GCP_WORKLOAD_IDENTITY_PROVIDER" ] && [ -n "$GCP_SERVICE_ACCOUNT" ]; then
+          if [ -n "$GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER" ] && [ -n "$GCP_DEPLOY_SERVICE_ACCOUNT" ]; then
             auth_mode="wif"
           elif [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then
             auth_mode="sa_key"
@@ -58,7 +58,7 @@ jobs:
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "auth_mode=none" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Firebase deployment because FIREBASE_PROJECT_ID or GCP/Firebase deploy credentials (GCP_WORKLOAD_IDENTITY_PROVIDER + GCP_SERVICE_ACCOUNT, or FIREBASE_SERVICE_ACCOUNT) are not configured yet."
+            echo "::notice::Skipping Firebase deployment because FIREBASE_PROJECT_ID or GCP/Firebase deploy credentials (GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER + GCP_DEPLOY_SERVICE_ACCOUNT, or FIREBASE_SERVICE_ACCOUNT) are not configured yet."
           fi
 
       - name: Checkout repository
@@ -241,10 +241,10 @@ jobs:
       - name: Authenticate to Google Cloud (Workload Identity Federation)
         id: gcp_auth_wif
         if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true' && steps.secrets.outputs.auth_mode == 'wif'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ secrets.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT || vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
 
       - name: Deploy selected Firebase targets
         if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true'
