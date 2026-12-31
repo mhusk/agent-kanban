@@ -29,19 +29,36 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Check deployment secrets
         id: secrets
         env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
         run: |
-          if [ -n "$FIREBASE_SERVICE_ACCOUNT" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
+          set -euo pipefail
+          auth_mode="none"
+          if [ -n "$GCP_WORKLOAD_IDENTITY_PROVIDER" ] && [ -n "$GCP_SERVICE_ACCOUNT" ]; then
+            auth_mode="wif"
+          elif [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            auth_mode="sa_key"
+          fi
+
+          if [ "$auth_mode" != "none" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "auth_mode=$auth_mode" >> "$GITHUB_OUTPUT"
+            echo "Deploy auth mode: $auth_mode"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Firebase deployment because FIREBASE_SERVICE_ACCOUNT or FIREBASE_PROJECT_ID secret is not configured yet (complete Step M0.8 to enable production deploys)."
+            echo "auth_mode=none" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Firebase deployment because FIREBASE_PROJECT_ID or GCP/Firebase deploy credentials (GCP_WORKLOAD_IDENTITY_PROVIDER + GCP_SERVICE_ACCOUNT, or FIREBASE_SERVICE_ACCOUNT) are not configured yet."
           fi
 
       - name: Checkout repository
@@ -221,17 +238,29 @@ jobs:
             fs.writeFileSync("apps/api/.env", envContent, { mode: 0o600 });
           '
 
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        id: gcp_auth_wif
+        if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true' && steps.secrets.outputs.auth_mode == 'wif'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER || vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT }}
+
       - name: Deploy selected Firebase targets
         if: steps.secrets.outputs.configured == 'true' && steps.targets.outputs.has_targets == 'true'
         env:
+          AUTH_MODE: ${{ steps.secrets.outputs.auth_mode }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           DEPLOY_ONLY: ${{ steps.targets.outputs.only }}
         run: |
-          CREDS_FILE="$RUNNER_TEMP/firebase-service-account.json"
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CREDS_FILE"
-          chmod 600 "$CREDS_FILE"
-          export GOOGLE_APPLICATION_CREDENTIALS="$CREDS_FILE"
+          set -euo pipefail
+          if [ "$AUTH_MODE" = "sa_key" ]; then
+            CREDS_FILE="$RUNNER_TEMP/firebase-service-account.json"
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$CREDS_FILE"
+            chmod 600 "$CREDS_FILE"
+            export GOOGLE_APPLICATION_CREDENTIALS="$CREDS_FILE"
+          fi
           firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
             --only "$DEPLOY_ONLY" \
