@@ -33,6 +33,9 @@ This guide captures the manual provisioning steps and real-world gotchas for dep
    - `Secret Manager API`
    - `Cloud Scheduler API`
    - `Cloud Pub/Sub API`
+   - `Identity and Access Management (IAM) API` (`iam.googleapis.com`)
+   - `IAM Service Account Credentials API` (`iamcredentials.googleapis.com`)
+   - `Security Token Service API` (`sts.googleapis.com`)
 5. Create a deploy service account (e.g., `github-actions-deploy`) with these IAM roles:
    - `Firebase Admin` (`roles/firebase.admin`)
    - `Service Account User` (`roles/iam.serviceAccountUser`)
@@ -44,7 +47,48 @@ This guide captures the manual provisioning steps and real-world gotchas for dep
    - `Secret Manager Admin` (`roles/secretmanager.admin`) *(allows CI `firebase deploy` to grant functions access to `WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, and `SHIP24_WEBHOOK_SECRET`)*
    - `Cloud Scheduler Admin` (`roles/cloudscheduler.admin`) *(required to create/update scheduled v2 functions: `scanDueCards` and `dailyMaintenance`)*
    - `Security Reviewer` (`roles/iam.securityReviewer`) *(recommended — allows CI `firebase deploy` to verify project IAM bindings without granting IAM write access)*
-6. Generate a JSON key, store it **outside** the repository while configuring GitHub Secrets and bootstrapping users, and delete the local file once finished.
+6. Configure **Workload Identity Federation (OIDC, recommended)** so `.github/workflows/deploy.yml` authenticates to GCP with short-lived tokens instead of a static JSON key. Scope the OIDC provider attribute condition to `mhusk/agent-kanban` and the `production` environment claim, and bind `roles/iam.workloadIdentityUser` to the `production` environment subject:
+   ```bash
+   export GCP_PROJECT_ID="<FIREBASE_PROJECT_ID>"
+   export GITHUB_REPO="mhusk/agent-kanban"
+   export SA_NAME="github-actions-deploy"
+   export SA_EMAIL="${SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
+
+   gcloud services enable \
+     iam.googleapis.com \
+     iamcredentials.googleapis.com \
+     sts.googleapis.com \
+     --project="$GCP_PROJECT_ID"
+
+   export GCP_PROJECT_NUMBER="$(gcloud projects describe "$GCP_PROJECT_ID" --format='value(projectNumber)')"
+
+   # Create the Workload Identity Pool (skip if already created, e.g., for stitch-context-sync)
+   gcloud iam workload-identity-pools create "github-actions" \
+     --project="$GCP_PROJECT_ID" \
+     --location="global" \
+     --display-name="GitHub Actions"
+
+   # Create a production-scoped GitHub OIDC provider (separate from any non-environment provider)
+   gcloud iam workload-identity-pools providers create-oidc "github-deploy-oidc" \
+     --project="$GCP_PROJECT_ID" \
+     --location="global" \
+     --workload-identity-pool="github-actions" \
+     --display-name="GitHub Actions Production Deploy OIDC" \
+     --issuer-uri="https://token.actions.githubusercontent.com" \
+     --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.environment=assertion.environment" \
+     --attribute-condition="assertion.repository=='${GITHUB_REPO}' && assertion.environment=='production'"
+
+   # Allow only jobs running in the GitHub `production` environment of this repo to impersonate the deploy SA
+   gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" \
+     --project="$GCP_PROJECT_ID" \
+     --role="roles/iam.workloadIdentityUser" \
+     --member="principal://iam.googleapis.com/projects/${GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-actions/subject/repo:${GITHUB_REPO}:environment:production"
+
+   # Print values to store as `production` environment secrets in GitHub
+   echo "GCP_SERVICE_ACCOUNT=${SA_EMAIL}"
+   echo "GCP_WORKLOAD_IDENTITY_PROVIDER=projects/${GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-actions/providers/github-deploy-oidc"
+   ```
+   *(Migration fallback: `.github/workflows/deploy.yml` continues to accept a legacy `FIREBASE_SERVICE_ACCOUNT` JSON key when `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` are unset. Once a live OIDC deploy succeeds, delete the static key in both GitHub and GCP IAM as described in [Section 6](#6-deploy--verify). For local one-off scripts like `scripts/bootstrap-user.ts`, prefer `gcloud auth application-default login` or delete any temporary local key file immediately after use.)*
 7. Grant the Cloud Functions v2 runtime identity (your project's default Compute Engine service account) these roles in IAM:
    - `Service Account Token Creator` (`roles/iam.serviceAccountTokenCreator`) — required for `getSignedUrl()` to sign GCS upload/download URLs on attachment endpoints.
    - `Secret Manager Secret Accessor` (`roles/secretmanager.secretAccessor`) on `WEBHOOK_ENCRYPTION_KEY`, `VAPID_PRIVATE_KEY`, `SHIP24_API_KEY`, and `SHIP24_WEBHOOK_SECRET`. `POST /webhooks/ship24` is served by `api` (via the Firebase Hosting rewrite); Ship24 authenticates with the webhook secret.
@@ -168,12 +212,16 @@ WorkOS Connect tokens are accepted **only** on `/mcp` and immediately stamped `a
    - Create secret `WEBHOOK_ENCRYPTION_KEY` in GCP Secret Manager with that value.
    - *(Optional — required for Home Screen web push)* Generate a VAPID key pair (`npx web-push generate-vapid-keys`) and create secret `VAPID_PRIVATE_KEY` in GCP Secret Manager with the private key.
    - Create secrets `SHIP24_API_KEY` and `SHIP24_WEBHOOK_SECRET` before deploying shipment sync. After deploy, set the Ship24 webhook URL to `https://<FIREBASE_PROJECT_ID>.web.app/webhooks/ship24`.
-2. **GitHub Actions Secrets** (**Settings → Secrets and variables → Actions**):
+2. **GitHub `production` Environment & Branch Rules** (**Settings → Environments → New environment → `production`**):
+   - Under **Deployment branches and tags**, choose **Selected branches and tags** and add a rule allowing only **`main`**. This blocks pull requests and non-production branches from reading production secrets or minting OIDC tokens with `environment: production`.
+   - Store all production deploy secrets below as **Environment secrets** inside `production` rather than repository-level secrets. On this public repository, keep `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` as **Secrets** (not Variables) so your GCP project number and service account email stay masked in Actions logs.
 
 | Secret Name | Purpose |
 | :--- | :--- |
 | `FIREBASE_PROJECT_ID` | Target Firebase/GCP project ID |
-| `FIREBASE_SERVICE_ACCOUNT` | Full JSON contents of the deploy service account key |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` *(recommended, WIF)* | Full Workload Identity Provider resource name (`projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-actions/providers/github-deploy-oidc`) |
+| `GCP_SERVICE_ACCOUNT` *(recommended, WIF)* | Deploy service account email (`github-actions-deploy@<FIREBASE_PROJECT_ID>.iam.gserviceaccount.com`) |
+| `FIREBASE_SERVICE_ACCOUNT` *(legacy fallback — remove after OIDC verification)* | Full JSON contents of the deploy service account key; used only when WIF secrets are unset |
 | `VITE_WORKOS_CLIENT_ID` | `agent-kanban` WorkOS application Client ID (also passed as `WORKOS_CLIENT_ID` to the API) |
 | `VITE_WORKOS_API_HOSTNAME` *(optional, recommended)* | WorkOS custom auth domain (e.g., `auth.example.com`); first-party HttpOnly cookie so sign-in persists across reloads |
 | `WORKOS_JWKS_URL` | `https://api.workos.com/sso/jwks/<DEFAULT_APP_CLIENT_ID>` |
@@ -188,8 +236,8 @@ WorkOS Connect tokens are accepted **only** on `/mcp` and immediately stamped `a
 | `PUBLIC_APP_ORIGIN` *(optional — required for Home Screen push)* | Absolute HTTPS origin with no trailing slash matching the installed Home Screen app URL (e.g., `https://<FIREBASE_PROJECT_ID>.web.app`) |
 
 **Session persistence (choose one, otherwise sign-in is lost on every reload in production):**
-- *Recommended:* custom WorkOS auth domain + `VITE_WORKOS_API_HOSTNAME` secret (needs a domain you own for both the app and `auth.` subdomain).
-- *Simpler:* set the GitHub Actions **repository variable** (Settings → Secrets and variables → Actions → Variables) `VITE_WORKOS_PERSIST_SESSION=localstorage`. The refresh token is stored in `localStorage`, readable by any XSS bug. Acceptable for a small private household deployment; the hostname option takes precedence if both are set.
+- *Recommended:* custom WorkOS auth domain + `VITE_WORKOS_API_HOSTNAME` secret in the `production` environment (needs a domain you own for both the app and `auth.` subdomain).
+- *Simpler:* set the **`production` environment variable** (Settings → Environments → `production` → Environment variables) `VITE_WORKOS_PERSIST_SESSION=localstorage`. The refresh token is stored in `localStorage`, readable by any XSS bug. Acceptable for a small private household deployment; the hostname option takes precedence if both are set.
 
 ---
 
@@ -215,9 +263,24 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 
 ## 6. Deploy & Verify
 
-1. Trigger **Actions → Deploy → Run workflow** on `main` and confirm both `Verify before deploy` and `Deploy to Firebase` pass.
+1. Trigger **Actions → Deploy → Run workflow** on `main` and confirm both `Verify before deploy` and `Deploy to Firebase` pass:
+   - Confirm `Deploy to Firebase` runs inside the **`production`** GitHub environment (recorded under **Deployments**).
+   - Confirm `Check deployment secrets` reports `Deploy auth mode: wif` and `Authenticate to Google Cloud (Workload Identity Federation)` succeeds.
 2. Open `https://<FIREBASE_PROJECT_ID>.web.app`, sign in with an allowlisted household email, and confirm your profile loads from `/api/me`.
 3. *(Recommended)* Verify an unallowlisted email receives `403` and sees the **"Household access required"** screen.
+4. **Retire the static service account key** once a live OIDC deploy on `main` has succeeded:
+   - Delete `FIREBASE_SERVICE_ACCOUNT` from GitHub (**Settings → Environments → `production`**, and from repository-level **Settings → Secrets and variables → Actions** if previously stored there).
+   - Remove any migrated repository-level production secrets that now live exclusively in the `production` environment.
+   - List and delete the user-managed static JSON key in GCP IAM:
+     ```bash
+     gcloud iam service-accounts keys list \
+       --iam-account="github-actions-deploy@<FIREBASE_PROJECT_ID>.iam.gserviceaccount.com" \
+       --managed-by=user
+
+     gcloud iam service-accounts keys delete "<KEY_ID>" \
+       --iam-account="github-actions-deploy@<FIREBASE_PROJECT_ID>.iam.gserviceaccount.com"
+     ```
+   - Re-run **Actions → Deploy → Run workflow** on `main` to confirm production deploys succeed keyless without `FIREBASE_SERVICE_ACCOUNT`.
 
 ### Home Screen Push Verification (iPhone)
 
