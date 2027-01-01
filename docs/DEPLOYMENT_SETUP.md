@@ -214,6 +214,14 @@ WorkOS Connect tokens are accepted **only** on `/mcp` and immediately stamped `a
    - Create secrets `SHIP24_API_KEY` and `SHIP24_WEBHOOK_SECRET` before deploying shipment sync. After deploy, set the Ship24 webhook URL to `https://<FIREBASE_PROJECT_ID>.web.app/webhooks/ship24`.
 2. **GitHub `production` Environment & Branch Rules** (**Settings → Environments → New environment → `production`**):
    - Under **Deployment branches and tags**, choose **Selected branches and tags** and add a rule allowing only **`main`**. This blocks pull requests and non-production branches from reading production secrets or minting OIDC tokens with `environment: production`.
+   - **Verify the live environment policy** via the GitHub Environments API after saving (confirm `deployment_branch_policy.custom_branch_policies` is `true`—not `null`—and that `main` is the only branch policy):
+     ```bash
+     gh api repos/mhusk/agent-kanban/environments/production \
+       --jq '{deployment_branch_policy, protection_rules}'
+     gh api repos/mhusk/agent-kanban/environments/production/deployment-branch-policies \
+       --jq '.branch_policies | map({name, type})'
+     ```
+   - *(Optional defense in depth — GCP OIDC ref tightening)* If you want GCP itself to reject OIDC tokens from any non-`main` ref even if GitHub environment settings drift, tighten the `github-deploy-oidc` provider's `--attribute-condition` to also require `assertion.ref == 'refs/heads/main'` (see [Section 6](#6-deploy--verify)).
    - Store all production deploy secrets below as **Environment secrets** inside `production` rather than repository-level secrets. On this public repository, keep `GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER` and `GCP_DEPLOY_SERVICE_ACCOUNT` as **Secrets** (not Variables) so your GCP project number and service account email stay masked in Actions logs; they are named separately from `stitch-context-sync.yml`'s repo-level `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` so deploys never inherit the read-only telemetry service account.
 
 | Secret Name | Purpose |
@@ -264,13 +272,30 @@ pnpm exec tsx scripts/bootstrap-user.ts \
 
 ## 6. Deploy & Verify
 
-1. Trigger **Actions → Deploy → Run workflow** on `main` and confirm both `Verify before deploy` and `Deploy to Firebase` pass:
+1. **Verify the live GitHub `production` environment branch policy** before running production deploys so non-`main` branches cannot enter `environment: production` or read production secrets:
+   ```bash
+   gh api repos/mhusk/agent-kanban/environments/production \
+     --jq '{deployment_branch_policy, protection_rules}'
+   gh api repos/mhusk/agent-kanban/environments/production/deployment-branch-policies \
+     --jq '.branch_policies | map({name, type})'
+   ```
+   Confirm `deployment_branch_policy` is non-null (`{"protected_branches": false, "custom_branch_policies": true}`) and the branch policy list contains only `{"name": "main", "type": "branch"}`.
+   - *(Optional — GCP OIDC provider `ref` tightening)* To enforce `refs/heads/main` at the GCP Workload Identity Provider layer as well, update `github-deploy-oidc` to require `assertion.ref == 'refs/heads/main'`:
+     ```bash
+     gcloud iam workload-identity-pools providers update-oidc "github-deploy-oidc" \
+       --project="<FIREBASE_PROJECT_ID>" \
+       --location="global" \
+       --workload-identity-pool="github-actions" \
+       --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.environment=assertion.environment,attribute.ref=assertion.ref" \
+       --attribute-condition="assertion.repository=='mhusk/agent-kanban' && assertion.environment=='production' && assertion.ref=='refs/heads/main'"
+     ```
+2. Trigger **Actions → Deploy → Run workflow** on `main` and confirm `Enforce main branch guard`, `Verify before deploy`, and `Deploy to Firebase` all pass:
    - Confirm `Deploy to Firebase` runs inside the **`production`** GitHub environment (recorded under **Deployments**).
    - Confirm `Check deployment secrets` reports `Deploy auth mode: wif` and `Authenticate to Google Cloud (Workload Identity Federation)` succeeds.
    - Whenever `functions` or `hosting` targets deploy, `Deploy to Firebase` automatically runs `scripts/smoke-prod.ts` against `PUBLIC_APP_ORIGIN` (or `https://<FIREBASE_PROJECT_ID>.web.app`) to verify `/api/health`, `/.well-known/oauth-protected-resource`, and—when `SMOKE_API_KEY` is configured—`/api/workspace/snapshot`.
-2. Open `https://<FIREBASE_PROJECT_ID>.web.app`, sign in with an allowlisted household email, and confirm your profile loads from `/api/me`.
-3. *(Recommended)* Verify an unallowlisted email receives `403` and sees the **"Household access required"** screen.
-4. **Retire the static service account key** once a live OIDC deploy on `main` has succeeded:
+3. Open `https://<FIREBASE_PROJECT_ID>.web.app`, sign in with an allowlisted household email, and confirm your profile loads from `/api/me`.
+4. *(Recommended)* Verify an unallowlisted email receives `403` and sees the **"Household access required"** screen.
+5. **Retire the static service account key** once a live OIDC deploy on `main` has succeeded:
    - Delete `FIREBASE_SERVICE_ACCOUNT` from GitHub (**Settings → Environments → `production`**, and from repository-level **Settings → Secrets and variables → Actions** if previously stored there).
    - Remove any migrated repository-level production secrets that now live exclusively in the `production` environment.
    - List and delete the user-managed static JSON key in GCP IAM:

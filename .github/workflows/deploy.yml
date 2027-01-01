@@ -20,13 +20,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    name: Enforce main branch guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify ref is refs/heads/main
+        env:
+          GITHUB_REF_VALUE: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_VALUE" != "refs/heads/main" ]; then
+            echo "::error::Production deployments require refs/heads/main (got: ${GITHUB_REF_VALUE:-<empty>})."
+            exit 1
+          fi
+          echo "Verified deployment ref: $GITHUB_REF_VALUE"
+
   verify:
     name: Verify before deploy
+    needs: guard
     uses: ./.github/workflows/verify-reusable.yml
 
   deploy:
     name: Deploy to Firebase
-    needs: verify
+    needs: [guard, verify]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
