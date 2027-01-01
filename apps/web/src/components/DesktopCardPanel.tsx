@@ -182,15 +182,15 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
   const attachmentsQuery = useQuery({
     queryKey: ['card-attachments', cardId],
     queryFn: ({ signal }) => fetchCardAttachments(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0 && cardQuery.isSuccess,
+    enabled: cardId.length > 0,
   });
 
-  const linkedNoteIds = cardQuery.data?.linkedNoteIds ?? [];
+  const linkedNoteIds = cardQuery.error ? [] : (cardQuery.data?.linkedNoteIds ?? []);
   const noteQueries = useQueries({
     queries: linkedNoteIds.map((noteId) => ({
       queryKey: ['note', noteId],
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchNote(getAccessToken, noteId, signal),
-      enabled: cardQuery.isSuccess,
+      enabled: noteId.length > 0,
       retry: (failureCount: number, error: unknown) =>
         !(isApiError(error) && error.status === 404) && failureCount < 2,
     })),
@@ -206,7 +206,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
 
   const savePatch = (patch: Omit<UpdateCardInput, 'ifUpdatedAt' | 'note'>) => {
     const run = saveChain.current.then(async () => {
-      const current = queryClient.getQueryData<Card>(['card', cardId]);
+      const current = queryClient.getQueryData<Card>(['card', cardId]) ?? card;
       if (!current) {
         throw new Error('Card not loaded');
       }
@@ -232,7 +232,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
 
   const runCardTask = (task: (current: Card) => Promise<Card | void>) => {
     const run = saveChain.current.then(async () => {
-      const current = queryClient.getQueryData<Card>(['card', cardId]);
+      const current = queryClient.getQueryData<Card>(['card', cardId]) ?? card;
       if (!current) {
         throw new Error('Card not loaded');
       }
@@ -339,7 +339,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
 
   const completeMutation = useMutation({
     mutationFn: () => {
-      const current = queryClient.getQueryData<Card>(['card', cardId]);
+      const current = queryClient.getQueryData<Card>(['card', cardId]) ?? card;
       return completeCard(getAccessToken, cardId, { ifUpdatedAt: current?.updatedAt });
     },
     onSuccess: async (result) => {

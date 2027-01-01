@@ -9,6 +9,7 @@ import {
   fetchHouseholdUsers,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
+import { findCachedCard } from '../lib/cachedCard.js';
 import { invalidateCardsAndTags } from './useFilteredCards.js';
 
 export interface UseCardDetailDataOptions {
@@ -27,10 +28,11 @@ export function useCardDetailData({
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
 
-  const cardQuery = useQuery({
+  const cardQuery = useQuery<Card>({
     queryKey: ['card', cardId],
     queryFn: ({ signal }) => fetchCard(getAccessToken, cardId, signal),
     enabled: cardId.length > 0,
+    placeholderData: () => findCachedCard(queryClient, cardId),
   });
 
   const usersQuery = useQuery({
@@ -48,7 +50,7 @@ export function useCardDetailData({
   const commentsQuery = useQuery({
     queryKey: ['card-comments', cardId],
     queryFn: ({ signal }) => fetchCardComments(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0 && cardQuery.isSuccess,
+    enabled: cardId.length > 0,
   });
 
   const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
@@ -78,7 +80,7 @@ export function useCardDetailData({
 
   const statusMutation = useMutation({
     mutationFn: (nextStatus: CardStatus) => {
-      const current = queryClient.getQueryData<Card>(['card', cardId]);
+      const current = queryClient.getQueryData<Card>(['card', cardId]) ?? card;
       return changeCardStatus(getAccessToken, cardId, nextStatus, {
         ifUpdatedAt: current?.updatedAt,
       });

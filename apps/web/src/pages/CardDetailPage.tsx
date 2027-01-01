@@ -14,6 +14,7 @@ import {
   archiveCard,
   completeCard,
   fetchCardActivity,
+  fetchCardAttachments,
   isApiError,
   rescoreCard,
   updateCardNextAction,
@@ -64,7 +65,13 @@ export function CardDetailPage({ user }: { user: User }) {
   const activityQuery = useQuery({
     queryKey: ['card-activity', cardId],
     queryFn: ({ signal }) => fetchCardActivity(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0 && cardQuery.isSuccess,
+    enabled: cardId.length > 0,
+  });
+
+  useQuery({
+    queryKey: ['card-attachments', cardId],
+    queryFn: ({ signal }) => fetchCardAttachments(getAccessToken, cardId, signal),
+    enabled: cardId.length > 0,
   });
 
   const completeMutation = useMutation({

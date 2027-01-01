@@ -10,6 +10,7 @@ import {
   UploadUrlRequestSchema,
   type AllowedAttachmentMimeType,
   type Attachment,
+  type AttachmentWithDownloadUrl,
 } from '@agent-kanban/shared';
 
 type Bucket = ReturnType<Storage['bucket']>;
@@ -378,11 +379,15 @@ export async function confirmAttachmentUploadHandler(
   return { attachment };
 }
 
+export interface ListCardAttachmentsDeps extends AttachmentHandlerDeps {
+  includeDownloadUrls?: boolean;
+}
+
 export async function listCardAttachmentsHandler(
   auth: AuthContext,
   rawCardId: unknown,
-  deps: AttachmentHandlerDeps = {},
-): Promise<{ attachments: Attachment[] }> {
+  deps: ListCardAttachmentsDeps = {},
+): Promise<{ attachments: AttachmentWithDownloadUrl[] }> {
   const cardId = parseWithSchema(EntityIdSchema, rawCardId, 'Invalid card ID');
   const db = deps.db ?? getDb();
 
@@ -391,7 +396,45 @@ export async function listCardAttachmentsHandler(
   const snap = await cardRef.collection('attachments').orderBy('createdAt', 'asc').get();
   const attachments = snap.docs.map((doc) => parseStoredAttachment(doc.id, doc.data()));
 
-  return { attachments };
+  if (!deps.includeDownloadUrls || attachments.length === 0) {
+    return { attachments };
+  }
+
+  const hasImageAttachment = attachments.some((att) => att.contentType.startsWith('image/'));
+  if (!hasImageAttachment) {
+    return { attachments };
+  }
+
+  const config = deps.config ?? getConfig();
+  const bucket = deps.bucket ?? getDefaultBucket();
+  const now = (deps.now ?? (() => new Date()))();
+  const expiresAtMs = now.getTime() + DOWNLOAD_URL_TTL_MS;
+  const downloadUrlExpiresAt = new Date(expiresAtMs).toISOString();
+
+  const enriched = await Promise.all(
+    attachments.map(async (attachment): Promise<AttachmentWithDownloadUrl> => {
+      if (!attachment.contentType.startsWith('image/')) {
+        return attachment;
+      }
+      const downloadUrl = await mintSignedTransferUrl({
+        action: 'read',
+        bucket,
+        storagePath: attachment.storagePath,
+        contentType: attachment.contentType,
+        fileName: attachment.fileName,
+        expiresAtMs,
+        config,
+        emulatorBaseUrl: deps.emulatorBaseUrl,
+      });
+      return {
+        ...attachment,
+        downloadUrl,
+        downloadUrlExpiresAt,
+      };
+    }),
+  );
+
+  return { attachments: enriched };
 }
 
 export async function getAttachmentDownloadUrlHandler(
