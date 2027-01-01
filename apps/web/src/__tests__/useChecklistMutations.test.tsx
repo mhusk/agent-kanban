@@ -67,12 +67,23 @@ function makeCard(overrides: Partial<Card> = {}): Card {
   });
 }
 
-async function flushMicrotasks(): Promise<void> {
+async function flush(): Promise<void> {
   await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+async function waitFor(
+  predicate: () => boolean,
+  message = 'Timed out waiting for condition',
+): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (predicate()) {
+      return;
+    }
+    await flush();
+  }
+  throw new Error(message);
 }
 
 describe('useChecklistMutations', () => {
@@ -145,7 +156,12 @@ describe('useChecklistMutations', () => {
     expect(latest?.pendingItemMarks).toEqual({
       'item-1': { checked: true, declined: false },
     });
-    await flushMicrotasks();
+    await waitFor(
+      () =>
+        queryClient.getQueryData<Card>(['card', 'card-1'])?.checklists[0]?.items[0]?.checked ===
+        true,
+      'Timed out waiting for optimistic toggle update',
+    );
     expect(
       queryClient.getQueryData<Card>(['card', 'card-1'])?.checklists[0]?.items[0]?.checked,
     ).toBe(true);
@@ -163,7 +179,12 @@ describe('useChecklistMutations', () => {
       ],
     });
     resolveToggle({ card: serverCard });
-    await flushMicrotasks();
+    await waitFor(
+      () =>
+        Object.keys(latest?.pendingItemMarks ?? {}).length === 0 &&
+        invalidateCardData.mock.calls.length === 1,
+      'Timed out waiting for toggle success',
+    );
 
     expect(latest?.pendingItemMarks).toEqual({});
     expect(queryClient.getQueryData<Card>(['card', 'card-1'])).toEqual(serverCard);
@@ -183,7 +204,10 @@ describe('useChecklistMutations', () => {
         declined: false,
       });
     });
-    await flushMicrotasks();
+    await waitFor(
+      () => onError.mock.calls.length === 1 && invalidateCardData.mock.calls.length === 1,
+      'Timed out waiting for toggle error',
+    );
 
     expect(latest?.pendingItemMarks).toEqual({});
     expect(
@@ -204,7 +228,10 @@ describe('useChecklistMutations', () => {
         due: '2026-12-10',
       });
     });
-    await flushMicrotasks();
+    await waitFor(
+      () => onError.mock.calls.length === 1 && invalidateCardData.mock.calls.length === 1,
+      'Timed out waiting for due update error',
+    );
 
     expect(
       queryClient.getQueryData<Card>(['card', 'card-1'])?.checklists[0]?.items[0]?.due,
@@ -236,7 +263,10 @@ describe('useChecklistMutations', () => {
     act(() => {
       latest?.addChecklistItemMutation.mutate({ checklistId: 'chk-1', text: 'Reset timer' });
     });
-    await flushMicrotasks();
+    await waitFor(
+      () => invalidateCardData.mock.calls.length === 1,
+      'Timed out waiting for addChecklistItemMutation success',
+    );
 
     expect(latest?.itemDrafts['chk-1']).toBe('');
     expect(queryClient.getQueryData<Card>(['card', 'card-1'])).toEqual(updatedCard);
@@ -263,7 +293,10 @@ describe('useChecklistMutations', () => {
     act(() => {
       latest?.deleteItemMutation.mutate({ checklistId: 'chk-1', itemId: 'item-1' });
     });
-    await flushMicrotasks();
+    await waitFor(
+      () => invalidateCardData.mock.calls.length === 1,
+      'Timed out waiting for deleteItemMutation success',
+    );
 
     expect(queryClient.getQueryData<Card>(['card', 'card-1'])).toEqual(updatedCard);
     expect(callOrder).toEqual(['setQueryData:["card","card-1"]', 'invalidateCardData']);

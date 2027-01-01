@@ -118,12 +118,23 @@ function makeCard(overrides: Partial<Card> = {}): Card {
   });
 }
 
-async function flushMicrotasks(): Promise<void> {
+async function flush(): Promise<void> {
   await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+async function waitFor(
+  predicate: () => boolean,
+  message = 'Timed out waiting for condition',
+): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (predicate()) {
+      return;
+    }
+    await flush();
+  }
+  throw new Error(message);
 }
 
 describe('useCardDetailData', () => {
@@ -190,7 +201,14 @@ describe('useCardDetailData', () => {
         ),
       );
     });
-    await flushMicrotasks();
+    await waitFor(
+      () =>
+        latest !== null &&
+        latest.cardQuery.isSuccess &&
+        latest.usersQuery.isSuccess &&
+        latest.connectionsQuery.isSuccess,
+      'Timed out waiting for card detail queries to load',
+    );
   }
 
   it('loads shared queries and derives mention handles, usersById, and invalidation', async () => {
@@ -242,7 +260,12 @@ describe('useCardDetailData', () => {
     act(() => {
       latest?.statusMutation.mutate('doing');
     });
-    await flushMicrotasks();
+    await waitFor(
+      () =>
+        apiMocks.changeCardStatus.mock.calls.length === 1 &&
+        queryClient.getQueryData<Card>(['card', 'card-1'])?.status === 'doing',
+      'Timed out waiting for optimistic status update',
+    );
 
     expect(queryClient.getQueryData<Card>(['card', 'card-1'])?.status).toBe('doing');
     expect(apiMocks.changeCardStatus).toHaveBeenCalledWith(getAccessToken, 'card-1', 'doing', {
@@ -252,7 +275,10 @@ describe('useCardDetailData', () => {
     const serverCard = makeCard({ status: 'doing', updatedAt: '2026-12-05T15:05:00.000Z' });
     apiMocks.fetchCard.mockResolvedValue(serverCard);
     resolveStatus(serverCard);
-    await flushMicrotasks();
+    await waitFor(
+      () => onStatusSuccess.mock.calls.length === 1,
+      'Timed out waiting for statusMutation success',
+    );
 
     expect(queryClient.getQueryData<Card>(['card', 'card-1'])).toEqual(serverCard);
     expect(onStatusSuccess).toHaveBeenCalledWith(serverCard);
@@ -270,7 +296,10 @@ describe('useCardDetailData', () => {
     act(() => {
       latest?.statusMutation.mutate('blocked');
     });
-    await flushMicrotasks();
+    await waitFor(
+      () => onStatusError.mock.calls.length === 1,
+      'Timed out waiting for statusMutation error',
+    );
 
     expect(queryClient.getQueryData<Card>(['card', 'card-1'])?.status).toBe('todo');
     expect(onStatusError).toHaveBeenCalledWith(failure);
