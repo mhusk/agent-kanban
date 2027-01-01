@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@agent-kanban/shared';
+import { useModalDialog } from '../hooks/useModalDialog.js';
 import {
   filterBoardOptions,
   type BoardFilterCounts,
@@ -29,8 +30,17 @@ export function BoardFilterPopover({
   onToggleTag: (tag: string) => void;
   onClear: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { dialogProps } = useModalDialog({
+    open,
+    onClose,
+    deferOpen: true,
+    closeOnNextFrame: true,
+    preventChromeEscape: true,
+    onAfterOpen: () => {
+      inputRef.current?.focus();
+    },
+  });
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
   const [arrowed, setArrowed] = useState(false);
@@ -60,41 +70,6 @@ export function BoardFilterPopover({
     }
   }, [open]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-    if (!open) {
-      if (!dialog.open) {
-        return;
-      }
-      const frame = window.requestAnimationFrame(() => {
-        if (dialog.open) {
-          dialog.close();
-        }
-      });
-      return () => window.cancelAnimationFrame(frame);
-    }
-    const stopEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-      event.preventDefault();
-    };
-    dialog.addEventListener('keydown', stopEscape, true);
-    const timer = window.setTimeout(() => {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-      inputRef.current?.focus();
-    }, 0);
-    return () => {
-      dialog.removeEventListener('keydown', stopEscape, true);
-      window.clearTimeout(timer);
-    };
-  }, [open]);
-
   const toggleChoice = (index: number) => {
     const choice = choices[index];
     if (!choice) {
@@ -113,21 +88,8 @@ export function BoardFilterPopover({
 
   return (
     <dialog
-      ref={dialogRef}
+      {...dialogProps}
       aria-label="Filter board"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }}
-      onClose={onClose}
       className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
     >
       <form
