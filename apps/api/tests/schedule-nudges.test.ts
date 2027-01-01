@@ -650,13 +650,14 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
         },
       },
     });
+    const futureDefer = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
     const snoozed = await apiRequest<{ card: Card }>('/api/cards', {
       method: 'POST',
       token: alexToken,
       body: {
         title: 'Snoozed card',
         status: 'blocked',
-        nextActionAt: '2027-01-01T15:00:00.000Z',
+        nextActionAt: futureDefer,
         nextActionReason: 'deferred',
       },
     });
