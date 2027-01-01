@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   computeCardAttention,
@@ -11,37 +11,29 @@ import {
 } from '@agent-kanban/shared';
 import { X } from 'lucide-react';
 import { useParams } from 'react-router-dom';
+import { useCardDetailData } from '../hooks/useCardDetailData.js';
+import { useChecklistMutations } from '../hooks/useChecklistMutations.js';
 import { useRegisterDetailCard } from '../hooks/useListKeyboardNav.js';
-import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
 import {
   addCardLink,
-  addChecklistItem,
   archiveCard,
-  changeCardStatus,
   completeCard,
   confirmAttachmentUpload,
   createCardComment,
   createChecklist,
   deleteCardLink,
-  deleteChecklistItem,
-  fetchAgentConnections,
-  fetchCard,
   fetchCardActivity,
   fetchCardAttachments,
-  fetchCardComments,
-  fetchHouseholdUsers,
   fetchNote,
   isApiError,
   requestAttachmentUploadUrl,
   rescoreCard,
   updateCard,
-  updateChecklistItem,
   updateNote,
   uploadFileToSignedUrl,
 } from '../lib/api.js';
 import { notesVisibleToViewer } from '../lib/linkedNotes.js';
 import { useAppAuth } from '../lib/auth.js';
-import { patchChecklistItem } from '../lib/checklistItemPatch.js';
 import { fieldSavePlatform, formatFieldSaveHint } from '../lib/fieldSaveShortcut.js';
 import { formatActivitySummary, formatActorLabel, formatDueMeta } from '../lib/format.js';
 import { describeRecurrence } from '../lib/recurrenceUi.js';
@@ -49,7 +41,6 @@ import { cardLinkUrl, renamedCardLinks } from '../lib/cardLink.js';
 import { compressAttachmentFile } from '../lib/imageCompression.js';
 import { isEditableTarget } from '../lib/shortcuts.js';
 import { formatNextActionLabel, formatSnoozeChips } from '../lib/scheduleUi.js';
-import type { ChecklistItemMarkState } from './ChecklistItemMarks.js';
 import { ClickToEditTitle } from './ClickToEditText.js';
 import { DescriptionEditor } from './DescriptionEditor.js';
 import { MentionTextarea } from './MentionTextarea.js';
@@ -159,37 +150,33 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
   const [addon, setAddon] = useState<CardAddon | null>(null);
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
-  const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
-  const [pendingItemMarks, setPendingItemMarks] = useState<Record<string, ChecklistItemMarkState>>(
-    {},
-  );
   const postLock = useRef(false);
   const saveChain = useRef(Promise.resolve());
   const platform = fieldSavePlatform();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  const cardQuery = useQuery({
-    queryKey: ['card', cardId],
-    queryFn: ({ signal }) => fetchCard(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0,
-  });
+  const clearActionError = () => setActionError(null);
+  const reportError = (err: unknown) => {
+    setNotice(null);
+    setActionError(errorMessage(err));
+  };
 
-  const usersQuery = useQuery({
-    queryKey: ['users'],
-    queryFn: ({ signal }) => fetchHouseholdUsers(getAccessToken, signal),
-    staleTime: 60_000,
-  });
-
-  const connectionsQuery = useQuery({
-    queryKey: ['agent-connections', user.id],
-    queryFn: ({ signal }) => fetchAgentConnections(getAccessToken, signal),
-    staleTime: 60_000,
-  });
-
-  const commentsQuery = useQuery({
-    queryKey: ['card-comments', cardId],
-    queryFn: ({ signal }) => fetchCardComments(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0 && cardQuery.isSuccess,
+  const {
+    cardQuery,
+    commentsQuery,
+    card,
+    users,
+    mentionUsers,
+    mentionConnections,
+    knownHandles,
+    usersById,
+    invalidateCardData,
+    statusMutation,
+  } = useCardDetailData({
+    cardId,
+    user,
+    onStatusSuccess: clearActionError,
+    onStatusError: reportError,
   });
 
   const attachmentsQuery = useQuery({
@@ -209,37 +196,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
     })),
   });
 
-  const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
-  const mentionUsers = useMemo(() => (users.length > 0 ? users : [user]), [users, user]);
-  const mentionConnections = useMemo(() => connectionsQuery.data ?? [], [connectionsQuery.data]);
-  const knownHandles = useMemo(() => {
-    const handles = mentionUsers.map((member) => member.handle.toLowerCase());
-    for (const connection of mentionConnections) {
-      if (!connection.revoked && connection.handle) {
-        handles.push(connection.handle.toLowerCase());
-      }
-    }
-    return new Set(handles);
-  }, [mentionUsers, mentionConnections]);
-  const usersById = useMemo(() => new Map(users.map((member) => [member.id, member])), [users]);
-  const card = cardQuery.data ?? null;
-
   useRegisterDetailCard(card);
-
-  const invalidateCardData = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['card', cardId] }),
-      queryClient.invalidateQueries({ queryKey: ['card-comments', cardId] }),
-      queryClient.invalidateQueries({ queryKey: ['card-attachments', cardId] }),
-      queryClient.invalidateQueries({ queryKey: ['card-activity', cardId] }),
-      invalidateCardsAndTags(queryClient),
-    ]);
-  };
-
-  const reportError = (err: unknown) => {
-    setNotice(null);
-    setActionError(errorMessage(err));
-  };
 
   const activityQuery = useQuery({
     queryKey: ['card-activity', cardId],
@@ -380,36 +337,6 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
       return updated;
     });
 
-  const statusMutation = useMutation({
-    mutationFn: (nextStatus: CardStatus) => {
-      const current = queryClient.getQueryData<Card>(['card', cardId]);
-      return changeCardStatus(getAccessToken, cardId, nextStatus, {
-        ifUpdatedAt: current?.updatedAt,
-      });
-    },
-    onMutate: async (nextStatus) => {
-      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
-      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
-      if (previousCard) {
-        queryClient.setQueryData<Card>(['card', cardId], { ...previousCard, status: nextStatus });
-      }
-      return { previousCard };
-    },
-    onSuccess: (updatedCard) => {
-      queryClient.setQueryData(['card', cardId], updatedCard);
-      setActionError(null);
-    },
-    onError: (err, _vars, context) => {
-      if (context?.previousCard) {
-        queryClient.setQueryData(['card', cardId], context.previousCard);
-      }
-      reportError(err);
-    },
-    onSettled: () => {
-      void invalidateCardData();
-    },
-  });
-
   const completeMutation = useMutation({
     mutationFn: () => {
       const current = queryClient.getQueryData<Card>(['card', cardId]);
@@ -417,117 +344,25 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
     },
     onSuccess: async (result) => {
       queryClient.setQueryData(['card', cardId], result.card);
-      setActionError(null);
+      clearActionError();
       await invalidateCardData();
     },
     onError: reportError,
   });
 
-  const toggleItemMutation = useMutation({
-    mutationFn: ({
-      checklistId,
-      itemId,
-      checked,
-      declined,
-    }: {
-      checklistId: string;
-      itemId: string;
-      checked: boolean;
-      declined: boolean;
-    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { checked, declined }),
-    onMutate: async ({ checklistId, itemId, checked, declined }) => {
-      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
-      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
-      if (previousCard) {
-        queryClient.setQueryData<Card>(
-          ['card', cardId],
-          patchChecklistItem(previousCard, checklistId, itemId, { checked, declined }),
-        );
-      }
-      return { previousCard };
-    },
-    onError: (err, variables, context) => {
-      if (context?.previousCard) {
-        queryClient.setQueryData(['card', cardId], context.previousCard);
-      }
-      setPendingItemMarks((prev) => {
-        const next = { ...prev };
-        delete next[variables.itemId];
-        return next;
-      });
-      reportError(err);
-    },
-    onSuccess: (result, variables) => {
-      queryClient.setQueryData(['card', cardId], result.card);
-      setPendingItemMarks((prev) => {
-        const next = { ...prev };
-        delete next[variables.itemId];
-        return next;
-      });
-      setActionError(null);
-    },
-    onSettled: () => {
-      void invalidateCardData();
-    },
-  });
-
-  const updateItemDueMutation = useMutation({
-    mutationFn: ({
-      checklistId,
-      itemId,
-      due,
-    }: {
-      checklistId: string;
-      itemId: string;
-      due: string | null;
-    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { due }),
-    onMutate: async ({ checklistId, itemId, due }) => {
-      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
-      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
-      if (previousCard) {
-        queryClient.setQueryData<Card>(
-          ['card', cardId],
-          patchChecklistItem(previousCard, checklistId, itemId, { due }),
-        );
-      }
-      return { previousCard };
-    },
-    onError: (err, _variables, context) => {
-      if (context?.previousCard) {
-        queryClient.setQueryData(['card', cardId], context.previousCard);
-      }
-      reportError(err);
-    },
-    onSuccess: (result) => {
-      queryClient.setQueryData(['card', cardId], result.card);
-      setActionError(null);
-    },
-    onSettled: () => {
-      void invalidateCardData();
-    },
-  });
-
-  const addChecklistItemMutation = useMutation({
-    mutationFn: ({ checklistId, text }: { checklistId: string; text: string }) =>
-      addChecklistItem(getAccessToken, cardId, checklistId, { text }),
-    onSuccess: (result, variables) => {
-      queryClient.setQueryData(['card', cardId], result.card);
-      setItemDrafts((prev) => ({ ...prev, [variables.checklistId]: '' }));
-      setActionError(null);
-      void invalidateCardData();
-    },
+  const {
+    itemDrafts,
+    setItemDrafts,
+    pendingItemMarks,
+    toggleItem,
+    updateItemDueMutation,
+    addChecklistItemMutation,
+    deleteItemMutation,
+  } = useChecklistMutations({
+    cardId,
+    invalidateCardData,
     onError: reportError,
-  });
-
-  const deleteItemMutation = useMutation({
-    mutationFn: ({ checklistId, itemId }: { checklistId: string; itemId: string }) =>
-      deleteChecklistItem(getAccessToken, cardId, checklistId, itemId),
-    onSuccess: async (result) => {
-      queryClient.setQueryData(['card', cardId], result.card);
-      setActionError(null);
-      await invalidateCardData();
-    },
-    onError: reportError,
+    onClearError: clearActionError,
   });
 
   const postCommentMutation = useMutation({
@@ -834,13 +669,7 @@ export function DesktopCardPanel({ user, onClose }: { user: User; onClose: () =>
           checklists={card.checklists}
           itemDrafts={itemDrafts}
           pendingItemMarks={pendingItemMarks}
-          onToggleItem={(input) => {
-            setPendingItemMarks((prev) => ({
-              ...prev,
-              [input.itemId]: { checked: input.checked, declined: input.declined },
-            }));
-            toggleItemMutation.mutate(input);
-          }}
+          onToggleItem={toggleItem}
           onItemDueChange={(input) => updateItemDueMutation.mutate(input)}
           onDeleteItem={(input) => deleteItemMutation.mutate(input)}
           onDraftChange={(checklistId, value) =>
