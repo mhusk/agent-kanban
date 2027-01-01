@@ -8,14 +8,21 @@ import { SignInView } from './components/SignInView.js';
 import { fetchCurrentUser, isApiError } from './lib/api.js';
 import { AppAuthProvider, useAppAuth } from './lib/auth.js';
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: false,
-      refetchOnWindowFocus: false,
+export const DEFAULT_QUERY_STALE_TIME_MS = 30_000;
+
+export function createAppQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        refetchOnWindowFocus: false,
+        staleTime: DEFAULT_QUERY_STALE_TIME_MS,
+      },
     },
-  },
-});
+  });
+}
+
+const queryClient = createAppQueryClient();
 
 function LoadingScreen({ label }: { label: string }) {
   return (

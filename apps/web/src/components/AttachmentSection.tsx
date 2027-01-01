@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Attachment } from '@agent-kanban/shared';
+import type { Attachment, AttachmentWithDownloadUrl } from '@agent-kanban/shared';
 import { Download, FileImage, Pencil, X } from 'lucide-react';
 import {
   confirmAttachmentUpload,
@@ -249,6 +249,22 @@ function AttachmentPreviewModal({
   );
 }
 
+const INLINE_URL_REFRESH_BUFFER_MS = 30_000;
+
+function isInlineDownloadUrlFresh(
+  attachment: AttachmentWithDownloadUrl,
+  nowMs = Date.now(),
+): boolean {
+  if (!attachment.downloadUrl) {
+    return false;
+  }
+  if (!attachment.downloadUrlExpiresAt) {
+    return true;
+  }
+  const expiresAtMs = Date.parse(attachment.downloadUrlExpiresAt);
+  return Number.isFinite(expiresAtMs) && expiresAtMs - nowMs > INLINE_URL_REFRESH_BUFFER_MS;
+}
+
 function AttachmentImageTile({
   cardId,
   attachment,
@@ -259,7 +275,7 @@ function AttachmentImageTile({
   deleting,
 }: {
   cardId: string;
-  attachment: Attachment;
+  attachment: AttachmentWithDownloadUrl;
   onPreview: (attachment: Attachment, downloadUrl: string) => void;
   onRename: (attachmentId: string, fileName: string) => Promise<void>;
   onDelete: (id: string) => void;
@@ -267,16 +283,20 @@ function AttachmentImageTile({
   deleting: boolean;
 }) {
   const { getAccessToken } = useAppAuth();
+  const [failedInlineUrl, setFailedInlineUrl] = useState<string | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
+  const hasFreshInlineUrl =
+    isInlineDownloadUrlFresh(attachment) && failedInlineUrl !== attachment.downloadUrl;
   const urlQuery = useQuery({
     queryKey: ['attachment-download-url', cardId, attachment.id],
     queryFn: ({ signal }) =>
       fetchAttachmentDownloadUrl(getAccessToken, cardId, attachment.id, signal),
+    enabled: !hasFreshInlineUrl,
     staleTime: 10 * 60_000,
   });
 
-  const downloadUrl = urlQuery.data?.downloadUrl;
+  const downloadUrl = hasFreshInlineUrl ? attachment.downloadUrl : urlQuery.data?.downloadUrl;
 
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
@@ -299,7 +319,13 @@ function AttachmentImageTile({
               alt={attachment.fileName}
               loading="lazy"
               decoding="async"
-              onError={() => setPreviewFailed(true)}
+              onError={() => {
+                if (hasFreshInlineUrl && attachment.downloadUrl) {
+                  setFailedInlineUrl(attachment.downloadUrl);
+                } else {
+                  setPreviewFailed(true);
+                }
+              }}
               className="h-full w-full object-cover"
             />
           )}

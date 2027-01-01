@@ -1,7 +1,9 @@
 import {
   AttachmentSchema,
+  AttachmentWithDownloadUrlSchema,
   type AllowedAttachmentMimeType,
   type Attachment,
+  type AttachmentWithDownloadUrl,
 } from '@agent-kanban/shared';
 import { ApiError, apiRequest, type AccessTokenProvider } from './client.js';
 
@@ -9,15 +11,15 @@ export async function fetchCardAttachments(
   getAccessToken: AccessTokenProvider,
   cardId: string,
   signal?: AbortSignal,
-): Promise<Attachment[]> {
+): Promise<AttachmentWithDownloadUrl[]> {
   const data = await apiRequest<{ attachments: unknown }>(
-    `/api/cards/${encodeURIComponent(cardId)}/attachments`,
+    `/api/cards/${encodeURIComponent(cardId)}/attachments?includeDownloadUrls=true`,
     {
       getAccessToken,
       signal,
     },
   );
-  return AttachmentSchema.array().parse(data.attachments);
+  return AttachmentWithDownloadUrlSchema.array().parse(data.attachments);
 }
 
 export async function requestAttachmentUploadUrl(
