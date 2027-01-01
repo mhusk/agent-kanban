@@ -70,6 +70,11 @@ export { updateCardHandler } from './cards/update.js';
 export { archiveCardHandler, changeCardStatusHandler, rescoreCardHandler } from './cards/status.js';
 export { completeCardHandler } from './cards/complete.js';
 export {
+  computeCompletionDiff,
+  planCardCompletion,
+  type PlannedCompletion,
+} from './cards/completionPlan.js';
+export {
   listCardActivityHandler,
   listGlobalActivityHandler,
   type ActivityPage,
