@@ -284,6 +284,14 @@ pnpm exec tsx scripts/bootstrap-user.ts \
      ```
    - Re-run **Actions → Deploy → Run workflow** on `main` to confirm production deploys succeed keyless without `FIREBASE_SERVICE_ACCOUNT`.
 
+### Selective Deploy Targets & Catch-Up After Failed Runs
+
+On pushes to `main`, `.github/workflows/deploy.yml` queries the GitHub Actions API (using the `deploy` job's read-only `actions: read` permission) for the latest completed `success` run of `deploy.yml` on `main`, excluding the current `github.run_id`, and diffs `git diff --name-only "$BASE_SHA" "$HEAD_SHA"` against that run's `head_sha`:
+
+- **Normal incremental push:** After a green deploy, only the Firebase targets whose mapped paths changed since that last successful commit are built and deployed (for example, an `apps/web`-only change deploys only `hosting`).
+- **Automatic catch-up after a failed deploy:** If an earlier push to `main` fails (for example, during an `apps/api` or `firebase/firestore.rules` deploy), the failed run is ignored by the `status=success` lookup. The next push to `main` diffs from the last green deploy commit before the failure through `HEAD`, automatically deploying both the previously missed targets and any newly changed targets so Hosting and backend targets stay aligned.
+- **Safe full-deploy fallback:** On manual `workflow_dispatch` runs, or whenever the GitHub Actions API query fails, no prior successful `deploy.yml` run exists on `main`, or the returned `head_sha` is absent from git history, the workflow falls back to deploying all five Firebase targets (`firestore:rules,firestore:indexes,storage,functions,hosting`).
+
 ### Home Screen Push Verification (iPhone)
 
 1. Confirm `GET /api/push/config` (signed in) returns `{ configured: true, publicKey: "..." }`.

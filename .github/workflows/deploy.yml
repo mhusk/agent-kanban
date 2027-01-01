@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 20
     environment: production
     permissions:
+      actions: read
       contents: read
       id-token: write
 
@@ -72,8 +73,11 @@ jobs:
         if: steps.secrets.outputs.configured == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           deploy_functions=false
@@ -82,17 +86,60 @@ jobs:
           deploy_firestore_indexes=false
           deploy_storage=false
 
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] \
-            || [ -z "$BEFORE_SHA" ] \
-            || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] \
-            || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+          BASE_SHA=""
+          fallback_reason=""
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            fallback_reason="manual workflow_dispatch run"
+          else
+            api_url="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=10"
+            if api_response="$(curl -fsSL \
+              --connect-timeout 10 \
+              --max-time 30 \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$api_url")"; then
+              if ! BASE_SHA="$(printf '%s' "$api_response" | jq -er --arg current_run_id "$CURRENT_RUN_ID" '
+                [
+                  (.workflow_runs // [])[]
+                  | select(
+                      .status == "completed"
+                      and .conclusion == "success"
+                      and ((.id | tostring) != $current_run_id)
+                      and (.head_sha | type == "string" and length > 0)
+                    )
+                ][0].head_sha // ""
+              ')"; then
+                BASE_SHA=""
+                fallback_reason="failed to parse GitHub Actions API response"
+              elif [ -z "$BASE_SHA" ]; then
+                fallback_reason="no prior successful deploy.yml run on main"
+              fi
+            else
+              fallback_reason="GitHub Actions API query failed"
+            fi
+          fi
+
+          if [ -z "$fallback_reason" ] && {
+            [ -z "$BASE_SHA" ] \
+              || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] \
+              || ! [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] \
+              || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null
+          }; then
+            fallback_reason="base commit ${BASE_SHA:-<empty>} is not available in git history"
+          fi
+
+          if [ -n "$fallback_reason" ]; then
+            echo "Falling back to full deploy (${fallback_reason})."
             deploy_functions=true
             deploy_hosting=true
             deploy_firestore_rules=true
             deploy_firestore_indexes=true
             deploy_storage=true
           else
-            changed_files="$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")"
+            echo "Diffing changed files against last successful deploy commit: ${BASE_SHA}..${HEAD_SHA}"
+            changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
             while IFS= read -r file; do
               [ -z "$file" ] && continue
               case "$file" in
