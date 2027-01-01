@@ -23,7 +23,7 @@ import {
 import { writeEventInTransaction } from '../../services/events.js';
 import { prepareCardNoteLinkWrites } from '../../services/noteLinks.js';
 import type { AuthContext } from '../../types/express.js';
-import { resolveUserIdentifiers } from '../users.js';
+import { resolveAssignedAndAwareUserIds } from '../users.js';
 import {
   TRACKED_CARD_DIFF_FIELDS,
   dedupeStrings,
@@ -46,14 +46,11 @@ export async function updateCardHandler(
   const input = parseWithSchema(UpdateCardInputSchema, rawInput, 'Invalid card update payload');
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
-  const resolvedAssignedUserIds =
-    input.assignedUserIds !== undefined
-      ? await resolveUserIdentifiers(input.assignedUserIds, db)
-      : undefined;
-  const resolvedAwareUserIds =
-    input.awareUserIds !== undefined
-      ? await resolveUserIdentifiers(input.awareUserIds, db)
-      : undefined;
+  const { assignedUserIds: resolvedAssignedUserIds, awareUserIds: resolvedAwareUserIds } =
+    await resolveAssignedAndAwareUserIds(
+      { assignedUserIds: input.assignedUserIds, awareUserIds: input.awareUserIds },
+      db,
+    );
 
   const updated = await db.runTransaction(async (tx) => {
     const { cardRef, card: existing } = await loadVisibleCardInTransaction(

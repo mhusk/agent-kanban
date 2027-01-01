@@ -64,6 +64,22 @@ export async function resolveUserIdentifierMap(
   return resolved;
 }
 
+function mapResolvedIdentifiers(
+  rawIdentifiers: readonly string[],
+  byRaw: ReadonlyMap<string, string>,
+): string[] {
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+  for (const raw of rawIdentifiers) {
+    const userId = byRaw.get(raw);
+    if (userId && !seen.has(userId)) {
+      seen.add(userId);
+      resolved.push(userId);
+    }
+  }
+  return resolved;
+}
+
 /**
  * Resolves user IDs or handles (with optional leading `@`, case-insensitive) into
  * canonical household user IDs, rejecting unrecognized identifiers with 400 `UNKNOWN_USER`.
@@ -77,15 +93,34 @@ export async function resolveUserIdentifiers(
   }
 
   const byRaw = await resolveUserIdentifierMap(rawIdentifiers, db);
-  const seen = new Set<string>();
-  const resolved: string[] = [];
-  for (const raw of rawIdentifiers) {
-    const userId = byRaw.get(raw);
-    if (userId && !seen.has(userId)) {
-      seen.add(userId);
-      resolved.push(userId);
-    }
-  }
+  return mapResolvedIdentifiers(rawIdentifiers, byRaw);
+}
 
-  return resolved;
+/**
+ * Resolves optional `assignedUserIds` and `awareUserIds` lists in a single `users` read
+ * (or 0 reads when both are omitted or empty), preserving separate deduplicated arrays
+ * and assigned-then-aware `UNKNOWN_USER` error order.
+ */
+export async function resolveAssignedAndAwareUserIds(
+  input: {
+    assignedUserIds?: readonly string[];
+    awareUserIds?: readonly string[];
+  },
+  db: Firestore,
+): Promise<{
+  assignedUserIds: string[] | undefined;
+  awareUserIds: string[] | undefined;
+}> {
+  const combined = [...(input.assignedUserIds ?? []), ...(input.awareUserIds ?? [])];
+  const byRaw = await resolveUserIdentifierMap(combined, db);
+  return {
+    assignedUserIds:
+      input.assignedUserIds !== undefined
+        ? mapResolvedIdentifiers(input.assignedUserIds, byRaw)
+        : undefined,
+    awareUserIds:
+      input.awareUserIds !== undefined
+        ? mapResolvedIdentifiers(input.awareUserIds, byRaw)
+        : undefined,
+  };
 }

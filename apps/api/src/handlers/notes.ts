@@ -46,7 +46,7 @@ import {
   WORST_CASE_PAGE_CURSOR,
   type HandlerDeps,
 } from './cards.js';
-import { resolveUserIdentifiers } from './users.js';
+import { resolveAssignedAndAwareUserIds, resolveUserIdentifierMap } from './users.js';
 
 export interface ListNotesHandlerDeps extends HandlerDeps {
   defaultView?: 'compact' | 'full';
@@ -378,11 +378,13 @@ export async function createNoteHandler(
   );
   const db = options.db ?? getDb();
   const now = (options.now ?? (() => new Date()))();
-  const resolvedAssignedUserIds =
-    input.assignedUserIds !== undefined
-      ? await resolveUserIdentifiers(input.assignedUserIds, db)
-      : [auth.userId];
-  const resolvedAwareUserIds = await resolveUserIdentifiers(input.awareUserIds, db);
+  const { assignedUserIds: resolvedAssigned, awareUserIds: resolvedAware } =
+    await resolveAssignedAndAwareUserIds(
+      { assignedUserIds: input.assignedUserIds, awareUserIds: input.awareUserIds },
+      db,
+    );
+  const resolvedAssignedUserIds = resolvedAssigned ?? [auth.userId];
+  const resolvedAwareUserIds = resolvedAware ?? [];
 
   return runIdempotentTransaction(db, {
     scope: 'notes.create',
@@ -482,14 +484,6 @@ export async function listNotesHandler(
   );
   const db = deps.db ?? getDb();
   const tagFilter = query.tag !== undefined ? normalizeTag(query.tag) : undefined;
-  const assignedToFilter =
-    query.assignedTo !== undefined
-      ? (await resolveUserIdentifiers([query.assignedTo], db))[0]
-      : undefined;
-  const awareOfFilter =
-    query.awareOf !== undefined
-      ? (await resolveUserIdentifiers([query.awareOf], db))[0]
-      : undefined;
   const updatedSinceMs =
     query.updatedSince !== undefined ? parseDateFilterMs(query.updatedSince, 'start') : undefined;
 
@@ -505,13 +499,27 @@ export async function listNotesHandler(
     typeof (notesCol as unknown as Partial<Query>).select === 'function';
   const useTwoPhase = shouldPaginate && canUseTwoPhase;
 
-  const scan = await scanByUpdatedAt(notesCol, {
-    ownerUserId: auth.ownerUserId,
-    archived: query.archived,
-    maxDocs: deps.maxDocsScanned,
-    resumeId: decodedCursor?.resumeId,
-    selectFields: useTwoPhase ? LIST_SCAN_NOTE_FIELDS : NOTE_PUBLIC_STORED_FIELDS,
-  });
+  const userIdentifiersToResolve: string[] = [];
+  if (query.assignedTo !== undefined) {
+    userIdentifiersToResolve.push(query.assignedTo);
+  }
+  if (query.awareOf !== undefined) {
+    userIdentifiersToResolve.push(query.awareOf);
+  }
+
+  const [resolvedUsers, scan] = await Promise.all([
+    resolveUserIdentifierMap(userIdentifiersToResolve, db),
+    scanByUpdatedAt(notesCol, {
+      ownerUserId: auth.ownerUserId,
+      archived: query.archived,
+      maxDocs: deps.maxDocsScanned,
+      resumeId: decodedCursor?.resumeId,
+      selectFields: useTwoPhase ? LIST_SCAN_NOTE_FIELDS : NOTE_PUBLIC_STORED_FIELDS,
+    }),
+  ]);
+  const assignedToFilter =
+    query.assignedTo !== undefined ? resolvedUsers.get(query.assignedTo) : undefined;
+  const awareOfFilter = query.awareOf !== undefined ? resolvedUsers.get(query.awareOf) : undefined;
 
   const listFilters = { tagFilter, assignedToFilter, awareOfFilter, updatedSinceMs };
   const matchedEntries: NoteScanEntry[] = [];
@@ -786,14 +794,11 @@ export async function updateNoteHandler(
 
   const db = deps.db ?? getDb();
   const getNow = deps.now ?? (() => new Date());
-  const resolvedAssignedUserIds =
-    input.assignedUserIds !== undefined
-      ? await resolveUserIdentifiers(input.assignedUserIds, db)
-      : undefined;
-  const resolvedAwareUserIds =
-    input.awareUserIds !== undefined
-      ? await resolveUserIdentifiers(input.awareUserIds, db)
-      : undefined;
+  const { assignedUserIds: resolvedAssignedUserIds, awareUserIds: resolvedAwareUserIds } =
+    await resolveAssignedAndAwareUserIds(
+      { assignedUserIds: input.assignedUserIds, awareUserIds: input.awareUserIds },
+      db,
+    );
   const noteRef = db.collection('notes').doc(noteId);
 
   const updated = await db.runTransaction(async (tx) => {
