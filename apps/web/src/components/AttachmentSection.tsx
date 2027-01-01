@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Attachment } from '@agent-kanban/shared';
 import { Download, FileImage, Pencil, X } from 'lucide-react';
+import { useModalDialog } from '../hooks/useModalDialog.js';
 import {
   confirmAttachmentUpload,
   deleteCardAttachment,
@@ -139,66 +140,18 @@ function AttachmentPreviewModal({
   target: PreviewTarget | null;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { dialogRef, dialogProps } = useModalDialog({
+    open: Boolean(target),
+    onClose,
+    lightDismiss: true,
+  });
   const titleId = useId();
   const isPdf = target?.attachment.contentType === 'application/pdf';
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-    if (target) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [target]);
-
-  // Fallback light-dismiss for browsers without native `closedby="any"` (e.g., Safari)
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) {
-      return;
-    }
-
-    const isOutside = (event: PointerEvent) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const onPointerDown = (event: PointerEvent) => {
-      pressedOutside = isOutside(event);
-    };
-    const onPointerUp = (event: PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
-        dialog.close();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', onPointerDown);
-    dialog.addEventListener('pointerup', onPointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', onPointerDown);
-      dialog.removeEventListener('pointerup', onPointerUp);
-    };
-  }, []);
-
   return (
     <dialog
-      ref={dialogRef}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...dialogProps}
       aria-labelledby={titleId}
-      onClose={onClose}
       className={[
         'm-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl',
         isPdf ? 'w-[min(95vw,56rem)]' : 'w-[min(94vw,48rem)]',

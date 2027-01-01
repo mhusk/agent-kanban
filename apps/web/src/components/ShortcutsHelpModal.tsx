@@ -1,61 +1,12 @@
-import { useEffect, useRef } from 'react';
 import { SHORTCUT_DEFINITIONS, SHORTCUT_GROUPS } from '../lib/shortcuts.js';
+import { ModalDialog } from './ModalDialog.js';
 
 export function ShortcutsHelpModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-    if (!open) {
-      if (!dialog.open) {
-        return;
-      }
-      // Close on the next frame. Closing during Escape's cancel event navigates Chrome to about:blank.
-      const frame = window.requestAnimationFrame(() => {
-        if (dialog.open) {
-          dialog.close();
-        }
-      });
-      return () => window.cancelAnimationFrame(frame);
-    }
-    const stopEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-      event.preventDefault();
-    };
-    dialog.addEventListener('keydown', stopEscape, true);
-    const timer = window.setTimeout(() => {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    }, 0);
-    return () => {
-      dialog.removeEventListener('keydown', stopEscape, true);
-      window.clearTimeout(timer);
-    };
-  }, [open]);
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="shortcuts-help-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) {
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }}
+    <ModalDialog
+      open={open}
       onClose={onClose}
+      aria-labelledby="shortcuts-help-title"
       className="m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
     >
       <div className="p-5">
@@ -99,6 +50,6 @@ export function ShortcutsHelpModal({ open, onClose }: { open: boolean; onClose: 
           ))}
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
