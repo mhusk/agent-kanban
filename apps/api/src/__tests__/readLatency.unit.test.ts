@@ -11,12 +11,16 @@ import {
   listCardsHandler,
   searchCardsHandler,
 } from '../handlers/cards.js';
+import { listNotesHandler, searchNotesHandler } from '../handlers/notes.js';
 import { workspaceSnapshotHandler, type SnapshotCardSummary } from '../handlers/priorities.js';
 import {
   CARD_PUBLIC_STORED_FIELDS,
   COMPACT_LIST_CARD_FIELDS,
   COMPACT_SNAPSHOT_CARD_FIELDS,
+  LIST_SCAN_NOTE_FIELDS,
+  NOTE_PUBLIC_STORED_FIELDS,
   SEARCH_SCAN_CARD_FIELDS,
+  SEARCH_SCAN_NOTE_FIELDS,
   SNAPSHOT_DONE_METADATA_FIELDS,
 } from '../lib/visibility.js';
 import { visibleEntityIds } from '../services/noteLinks.js';
@@ -1026,5 +1030,312 @@ describe('MCP read latency optimizations', () => {
     expect(stats.cardDocReads).toBe(3);
     expect(stats.maxConcurrentGets).toBeGreaterThanOrEqual(3);
     expect(stats.commentQueries).toEqual(['open-1']);
+  });
+
+  it('uses single-phase NOTE_PUBLIC_STORED_FIELDS when list_notes is unpaginated and two-phase LIST_SCAN_NOTE_FIELDS when paginated', async () => {
+    const notes: StoredDoc[] = [
+      // Non-matching doc intentionally missing required HouseholdNoteSchema fields; phase 1 must not parse it.
+      {
+        id: 'note-nonmatch',
+        data: {
+          visibleToUserIds: ['user-alex'],
+          archived: false,
+          tags: ['other'],
+          assignedUserIds: ['user-alex'],
+          awareUserIds: [],
+          updatedAt: '2026-06-05T00:00:00.000Z',
+          linkedNoteIds: ['ln-nonmatch'],
+          linkedCardIds: ['lc-nonmatch'],
+        },
+      },
+      makeNoteDoc({
+        id: 'note-1',
+        tags: ['index'],
+        body: 'First index note body',
+        updatedAt: '2026-06-04T00:00:00.000Z',
+        linkedNoteIds: ['ln-visible', 'ln-hidden'],
+        linkedCardIds: ['lc-visible', 'lc-hidden'],
+      }),
+      makeNoteDoc({
+        id: 'note-2',
+        tags: ['index'],
+        body: 'Second index note body',
+        updatedAt: '2026-06-03T00:00:00.000Z',
+        linkedNoteIds: ['ln-page2'],
+        linkedCardIds: ['lc-page2'],
+      }),
+      makeNoteDoc({ id: 'ln-visible', visibleToUserIds: ['user-alex'], tags: ['ref'] }),
+      makeNoteDoc({ id: 'ln-hidden', visibleToUserIds: ['user-sam'], tags: ['ref'] }),
+      makeNoteDoc({ id: 'ln-page2', visibleToUserIds: ['user-alex'], tags: ['ref'] }),
+    ];
+    const cards: StoredDoc[] = [
+      makeCardDoc({ id: 'lc-visible', visibleToUserIds: ['user-alex'] }),
+      makeCardDoc({ id: 'lc-hidden', visibleToUserIds: ['user-sam'] }),
+      makeCardDoc({ id: 'lc-page2', visibleToUserIds: ['user-alex'] }),
+    ];
+
+    // Unpaginated REST list: single-phase NOTE_PUBLIC_STORED_FIELDS, no note hydration getAll.
+    const unpaginated = createSpyFirestore({ cards, notes });
+    const restResult = await listNotesHandler(alex, { tag: 'index' }, { db: unpaginated.db });
+    expect(restResult.notes.map((n) => n.id)).toEqual(['note-1', 'note-2']);
+    expect(restResult.hasMore).toBe(false);
+    expect(unpaginated.stats.selects).toEqual([
+      { collection: 'notes', fields: [...NOTE_PUBLIC_STORED_FIELDS] },
+    ]);
+    expect(NOTE_PUBLIC_STORED_FIELDS).not.toContain('searchTokens');
+    expect(unpaginated.stats.getAllCalls).toEqual([
+      {
+        ids: ['notes/ln-visible', 'notes/ln-hidden', 'notes/ln-page2'],
+        fieldMask: ['visibleToUserIds'],
+      },
+      {
+        ids: ['cards/lc-visible', 'cards/lc-hidden', 'cards/lc-page2'],
+        fieldMask: ['visibleToUserIds'],
+      },
+    ]);
+
+    // Paginated list: two-phase LIST_SCAN_NOTE_FIELDS + candidate-only hydration and link visibility.
+    const paginated = createSpyFirestore({ cards, notes });
+    const mcpResult = await listNotesHandler(
+      alex,
+      { tag: 'index' },
+      { db: paginated.db, defaultView: 'compact', defaultLimit: 1, maxPageBytes: 15_000 },
+    );
+    expect(paginated.stats.selects).toEqual([
+      { collection: 'notes', fields: [...LIST_SCAN_NOTE_FIELDS] },
+    ]);
+    expect(LIST_SCAN_NOTE_FIELDS).not.toContain('body');
+    expect(LIST_SCAN_NOTE_FIELDS).not.toContain('searchTokens');
+    expect(mcpResult.notes).toHaveLength(1);
+    expect(mcpResult.notes[0]).toMatchObject({
+      id: 'note-1',
+      linkedNoteCount: 1,
+      linkedCardCount: 1,
+      excerpt: 'First index note body',
+    });
+    expect(mcpResult.hasMore).toBe(true);
+    expect(mcpResult.totalCount).toBe(2);
+    expect(paginated.stats.getAllCalls).toContainEqual({
+      ids: ['notes/note-1'],
+      fieldMask: [...NOTE_PUBLIC_STORED_FIELDS],
+    });
+    expect(paginated.stats.getAllCalls).toContainEqual({
+      ids: ['notes/ln-visible', 'notes/ln-hidden'],
+      fieldMask: ['visibleToUserIds'],
+    });
+    expect(paginated.stats.getAllCalls).toContainEqual({
+      ids: ['cards/lc-visible', 'cards/lc-hidden'],
+      fieldMask: ['visibleToUserIds'],
+    });
+
+    // Zero matches should skip phase 2 getAll completely.
+    const empty = createSpyFirestore({ cards, notes });
+    const emptyRes = await listNotesHandler(
+      alex,
+      { tag: 'nonexistent-tag' },
+      { db: empty.db, defaultView: 'compact', defaultLimit: 25, maxPageBytes: 15_000 },
+    );
+    expect(emptyRes.notes).toEqual([]);
+    expect(emptyRes.totalCount).toBe(0);
+    expect(empty.stats.getAllCalls).toEqual([]);
+  });
+
+  it('uses two-phase field-masked search_notes scans, skips parsing non-matches, enforces phase-2 visibility, and resolves concurrent link additions', async () => {
+    const notes: StoredDoc[] = [
+      // Non-matching doc intentionally missing required HouseholdNoteSchema fields; phase 1 must not parse it.
+      {
+        id: 'note-nonmatch',
+        data: {
+          visibleToUserIds: ['user-alex'],
+          archived: false,
+          updatedAt: '2026-06-05T00:00:00.000Z',
+          searchTokens: ['unrelated'],
+          linkedNoteIds: ['ln-nonmatch'],
+          linkedCardIds: ['lc-nonmatch'],
+        },
+      },
+      makeNoteDoc({
+        id: 'note-hit-1',
+        body: 'Replace furnace filter quarterly',
+        updatedAt: '2026-06-04T00:00:00.000Z',
+        linkedNoteIds: ['ln-1'],
+        linkedCardIds: ['lc-1'],
+        searchTokens: ['furnace', 'filter'],
+      }),
+      makeNoteDoc({
+        id: 'note-revoked',
+        body: 'Furnace filter invoice',
+        updatedAt: '2026-06-03T00:00:00.000Z',
+        searchTokens: ['furnace', 'filter'],
+      }),
+      makeNoteDoc({
+        id: 'note-hit-2',
+        body: 'Backup furnace filter sizes',
+        updatedAt: '2026-06-02T00:00:00.000Z',
+        linkedNoteIds: ['ln-offpage'],
+        linkedCardIds: ['lc-offpage'],
+        searchTokens: ['furnace', 'filter'],
+      }),
+      makeNoteDoc({ id: 'ln-1', visibleToUserIds: ['user-alex'], searchTokens: ['ref'] }),
+      makeNoteDoc({ id: 'ln-added', visibleToUserIds: ['user-alex'], searchTokens: ['ref'] }),
+      makeNoteDoc({ id: 'ln-offpage', visibleToUserIds: ['user-alex'], searchTokens: ['ref'] }),
+    ];
+    const cards: StoredDoc[] = [
+      makeCardDoc({ id: 'lc-1', visibleToUserIds: ['user-alex'] }),
+      makeCardDoc({ id: 'lc-added', visibleToUserIds: ['user-alex'] }),
+      makeCardDoc({ id: 'lc-hidden-added', visibleToUserIds: ['user-sam'] }),
+      makeCardDoc({ id: 'lc-offpage', visibleToUserIds: ['user-alex'] }),
+    ];
+
+    // Simulate concurrent visibility revocation and link addition between phase 1 and phase 2.
+    const { db, stats } = createSpyFirestore({
+      cards,
+      notes,
+      onGetAll: (ids, store) => {
+        if (ids.includes('notes/note-revoked')) {
+          const revoked = store.notes.find((n) => n.id === 'note-revoked');
+          if (revoked) {
+            revoked.data = { ...revoked.data, visibleToUserIds: ['user-sam'] };
+          }
+        }
+        if (ids.includes('notes/note-hit-1')) {
+          const hit1 = store.notes.find((n) => n.id === 'note-hit-1');
+          if (hit1) {
+            hit1.data = {
+              ...hit1.data,
+              linkedNoteIds: ['ln-1', 'ln-added'],
+              linkedCardIds: ['lc-1', 'lc-added', 'lc-hidden-added'],
+            };
+          }
+        }
+      },
+    });
+
+    const result = await searchNotesHandler(
+      alex,
+      { q: 'furnace filter' },
+      { db, defaultLimit: 2, maxPageBytes: 15_000 },
+    );
+
+    expect(stats.selects).toEqual([{ collection: 'notes', fields: [...SEARCH_SCAN_NOTE_FIELDS] }]);
+    expect(SEARCH_SCAN_NOTE_FIELDS).not.toContain('body');
+    expect(result.notes.map((n) => n.id)).toEqual(['note-hit-1']);
+    expect(result.notes[0]).toMatchObject({
+      id: 'note-hit-1',
+      linkedNoteCount: 2,
+      linkedCardCount: 2,
+    });
+    expect(result.hasMore).toBe(true);
+    expect(result.totalCount).toBe(2);
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['notes/note-hit-1', 'notes/note-revoked'],
+      fieldMask: [...NOTE_PUBLIC_STORED_FIELDS],
+    });
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['notes/ln-1'],
+      fieldMask: ['visibleToUserIds'],
+    });
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['cards/lc-1'],
+      fieldMask: ['visibleToUserIds'],
+    });
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['notes/ln-added'],
+      fieldMask: ['visibleToUserIds'],
+    });
+    expect(stats.getAllCalls).toContainEqual({
+      ids: ['cards/lc-added', 'cards/lc-hidden-added'],
+      fieldMask: ['visibleToUserIds'],
+    });
+
+    // Zero matches should skip phase 2 getAll completely.
+    const empty = createSpyFirestore({ cards, notes });
+    const emptyRes = await searchNotesHandler(
+      alex,
+      { q: 'nonexistenttoken' },
+      { db: empty.db, defaultLimit: 25, maxPageBytes: 15_000 },
+    );
+    expect(emptyRes.notes).toEqual([]);
+    expect(emptyRes.totalCount).toBe(0);
+    expect(empty.stats.getAllCalls).toEqual([]);
+  });
+
+  it('falls back cleanly without select/getAll while still slicing window.candidates before parsing in note handlers', async () => {
+    const notes: StoredDoc[] = [
+      makeNoteDoc({
+        id: 'note-page-1',
+        tags: ['index'],
+        body: 'Furnace filter guide',
+        updatedAt: '2026-06-05T00:00:00.000Z',
+        searchTokens: ['furnace', 'filter'],
+      }),
+      // Off-page match intentionally missing required HouseholdNoteSchema fields; window slicing must skip parsing it.
+      {
+        id: 'note-offpage',
+        data: {
+          visibleToUserIds: ['user-alex'],
+          archived: false,
+          tags: ['index'],
+          assignedUserIds: ['user-alex'],
+          awareUserIds: [],
+          updatedAt: '2026-06-01T00:00:00.000Z',
+          searchTokens: ['furnace', 'filter'],
+          linkedNoteIds: [],
+          linkedCardIds: [],
+        },
+      },
+    ];
+
+    const fallbackDb = {
+      collection(name: string) {
+        const docs = name === 'notes' ? notes : [];
+        const query = {
+          where() {
+            return query;
+          },
+          orderBy() {
+            return query;
+          },
+          limit() {
+            return query;
+          },
+          async get() {
+            return {
+              size: docs.length,
+              docs: docs.map((doc) => ({ id: doc.id, data: () => ({ ...doc.data }) })),
+            };
+          },
+        };
+        return {
+          where: () => query,
+          orderBy: () => query,
+          doc: (id: string) => ({
+            id,
+            async get() {
+              const found = docs.find((d) => d.id === id);
+              return { id, exists: found !== undefined, data: () => found?.data };
+            },
+          }),
+        };
+      },
+    } as unknown as Firestore;
+
+    const listRes = await listNotesHandler(
+      alex,
+      { tag: 'index', limit: 1 },
+      { db: fallbackDb, defaultView: 'compact' },
+    );
+    expect(listRes.notes.map((n) => n.id)).toEqual(['note-page-1']);
+    expect(listRes.hasMore).toBe(true);
+    expect(listRes.totalCount).toBe(2);
+
+    const searchRes = await searchNotesHandler(
+      alex,
+      { q: 'furnace filter', limit: 1 },
+      { db: fallbackDb },
+    );
+    expect(searchRes.notes.map((n) => n.id)).toEqual(['note-page-1']);
+    expect(searchRes.hasMore).toBe(true);
+    expect(searchRes.totalCount).toBe(2);
   });
 });

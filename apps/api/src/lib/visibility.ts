@@ -198,6 +198,50 @@ export const SEARCH_SCAN_CARD_FIELDS = [
   'linkedNoteIds',
 ] as const;
 
+export const NOTE_PUBLIC_STORED_FIELD_MAP: Record<
+  Exclude<keyof HouseholdNote, 'id' | 'searchTokens'>,
+  true
+> = {
+  title: true,
+  body: true,
+  tags: true,
+  linkedNoteIds: true,
+  linkedCardIds: true,
+  assignedUserIds: true,
+  awareUserIds: true,
+  visibleToUserIds: true,
+  archived: true,
+  createdAt: true,
+  updatedAt: true,
+  createdBy: true,
+  updatedBy: true,
+};
+
+/** All stored HouseholdNote fields except `id` (doc key) and `searchTokens` (up to 500 strings). */
+export const NOTE_PUBLIC_STORED_FIELDS = Object.keys(
+  NOTE_PUBLIC_STORED_FIELD_MAP,
+) as readonly (keyof typeof NOTE_PUBLIC_STORED_FIELD_MAP)[];
+
+/** Minimal fields scanned during phase 1 of paginated `list_notes`. */
+export const LIST_SCAN_NOTE_FIELDS = [
+  'visibleToUserIds',
+  'tags',
+  'assignedUserIds',
+  'awareUserIds',
+  'updatedAt',
+  'linkedNoteIds',
+  'linkedCardIds',
+] as const satisfies ReadonlyArray<keyof typeof NOTE_PUBLIC_STORED_FIELD_MAP>;
+
+/** Minimal fields scanned during phase 1 of `search_notes`. */
+export const SEARCH_SCAN_NOTE_FIELDS = [
+  'searchTokens',
+  'visibleToUserIds',
+  'updatedAt',
+  'linkedNoteIds',
+  'linkedCardIds',
+] as const;
+
 /** Applies a Firestore field mask when supported by the query implementation. */
 export function selectQueryFields(query: Query, fields: readonly string[]): Query {
   if (typeof (query as Partial<Query>).select === 'function') {
