@@ -106,7 +106,16 @@ test.describe('M1.6 PWA Quick-Add (FAB + household sharing) & Card Detail Lifecy
     await main.getByRole('button', { name: 'Add', exact: true }).click();
     const yesButton = main.getByRole('button', { name: 'Yes for Pack water bottles' });
     await expect(yesButton).toBeVisible();
-    await yesButton.click();
+    await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === 'PATCH' &&
+          res.url().includes('/checklists/') &&
+          res.url().includes('/items/') &&
+          res.status() === 200,
+      ),
+      yesButton.click(),
+    ]);
     await expect(yesButton).toHaveAttribute('aria-pressed', 'true');
 
     // Add link

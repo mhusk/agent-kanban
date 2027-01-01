@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Card, CardStatus, User } from '@agent-kanban/shared';
+import type { Card, User } from '@agent-kanban/shared';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AttachmentSection } from '../components/AttachmentSection.js';
 import { CardDetailsForm } from '../components/cardDetail/CardDetailsForm.js';
@@ -8,25 +8,19 @@ import { ChecklistsSection } from '../components/cardDetail/ChecklistsSection.js
 import { CommentsSection } from '../components/cardDetail/CommentsSection.js';
 import { LinksSection } from '../components/cardDetail/LinksSection.js';
 import { NextActionSection } from '../components/cardDetail/NextActionSection.js';
-import { invalidateCardsAndTags } from '../hooks/useFilteredCards.js';
+import { useCardDetailData } from '../hooks/useCardDetailData.js';
 import { useRegisterDetailCard } from '../hooks/useListKeyboardNav.js';
 import {
   archiveCard,
-  changeCardStatus,
   completeCard,
-  fetchAgentConnections,
-  fetchCard,
   fetchCardActivity,
   fetchCardAttachments,
-  fetchCardComments,
-  fetchHouseholdUsers,
   isApiError,
   rescoreCard,
   updateCardNextAction,
   updateCardPinned,
 } from '../lib/api.js';
 import { useAppAuth } from '../lib/auth.js';
-import { findCachedCard } from '../lib/cachedCard.js';
 import { NEXT_ACTION_REASON_LABELS, formatScheduleInstant } from '../lib/scheduleUi.js';
 
 export function CardDetailPage({ user }: { user: User }) {
@@ -35,29 +29,37 @@ export function CardDetailPage({ user }: { user: User }) {
   const { getAccessToken } = useAppAuth();
   const queryClient = useQueryClient();
 
-  const cardQuery = useQuery<Card>({
-    queryKey: ['card', cardId],
-    queryFn: ({ signal }) => fetchCard(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0,
-    placeholderData: () => findCachedCard(queryClient, cardId),
-  });
+  const [editMessage, setEditMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [customNextAction, setCustomNextAction] = useState('');
 
-  const usersQuery = useQuery({
-    queryKey: ['users'],
-    queryFn: ({ signal }) => fetchHouseholdUsers(getAccessToken, signal),
-    staleTime: 60_000,
-  });
+  const clearActionError = () => setActionError(null);
+  const handleMutationError = (err: unknown) => {
+    if (isApiError(err)) {
+      setActionError(err.message);
+    } else if (err instanceof Error) {
+      setActionError(err.message);
+    } else {
+      setActionError('Action failed. Please try again.');
+    }
+  };
 
-  const connectionsQuery = useQuery({
-    queryKey: ['agent-connections', user.id],
-    queryFn: ({ signal }) => fetchAgentConnections(getAccessToken, signal),
-    staleTime: 60_000,
-  });
-
-  const commentsQuery = useQuery({
-    queryKey: ['card-comments', cardId],
-    queryFn: ({ signal }) => fetchCardComments(getAccessToken, cardId, signal),
-    enabled: cardId.length > 0,
+  const {
+    cardQuery,
+    commentsQuery,
+    card,
+    users,
+    mentionUsers,
+    mentionConnections,
+    knownHandles,
+    usersById,
+    invalidateCardData,
+    statusMutation,
+  } = useCardDetailData({
+    cardId,
+    user,
+    onStatusSuccess: clearActionError,
+    onStatusError: handleMutationError,
   });
 
   const activityQuery = useQuery({
@@ -70,76 +72,6 @@ export function CardDetailPage({ user }: { user: User }) {
     queryKey: ['card-attachments', cardId],
     queryFn: ({ signal }) => fetchCardAttachments(getAccessToken, cardId, signal),
     enabled: cardId.length > 0,
-  });
-
-  const users = useMemo(() => usersQuery.data ?? [], [usersQuery.data]);
-  const mentionUsers = useMemo(() => (users.length > 0 ? users : [user]), [users, user]);
-  const mentionConnections = useMemo(() => connectionsQuery.data ?? [], [connectionsQuery.data]);
-  const knownHandles = useMemo(() => {
-    const handles = mentionUsers.map((member) => member.handle.toLowerCase());
-    for (const connection of mentionConnections) {
-      if (!connection.revoked && connection.handle) {
-        handles.push(connection.handle.toLowerCase());
-      }
-    }
-    return new Set(handles);
-  }, [mentionUsers, mentionConnections]);
-  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
-  const card = cardQuery.data;
-
-  const [editMessage, setEditMessage] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-
-  const [customNextAction, setCustomNextAction] = useState('');
-
-  const invalidateCardData = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['card', cardId] }),
-      queryClient.invalidateQueries({ queryKey: ['card-comments', cardId] }),
-      queryClient.invalidateQueries({ queryKey: ['card-activity', cardId] }),
-      invalidateCardsAndTags(queryClient),
-    ]);
-  };
-
-  const handleMutationError = (err: unknown) => {
-    if (isApiError(err)) {
-      setActionError(err.message);
-    } else if (err instanceof Error) {
-      setActionError(err.message);
-    } else {
-      setActionError('Action failed. Please try again.');
-    }
-  };
-
-  const statusMutation = useMutation({
-    mutationFn: (nextStatus: CardStatus) =>
-      changeCardStatus(getAccessToken, cardId, nextStatus, {
-        ifUpdatedAt: card?.updatedAt,
-      }),
-    onMutate: async (nextStatus) => {
-      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
-      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
-      if (previousCard) {
-        queryClient.setQueryData<Card>(['card', cardId], {
-          ...previousCard,
-          status: nextStatus,
-        });
-      }
-      return { previousCard };
-    },
-    onSuccess: (updatedCard) => {
-      queryClient.setQueryData(['card', cardId], updatedCard);
-      setActionError(null);
-    },
-    onError: (err, _vars, context) => {
-      if (context?.previousCard) {
-        queryClient.setQueryData(['card', cardId], context.previousCard);
-      }
-      handleMutationError(err);
-    },
-    onSettled: () => {
-      void invalidateCardData();
-    },
   });
 
   const completeMutation = useMutation({
@@ -249,7 +181,7 @@ export function CardDetailPage({ user }: { user: User }) {
     onError: handleMutationError,
   });
 
-  useRegisterDetailCard(card ?? null);
+  useRegisterDetailCard(card);
 
   if (cardQuery.isPending) {
     return (
@@ -293,7 +225,6 @@ export function CardDetailPage({ user }: { user: User }) {
 
   const comments = commentsQuery.data ?? [];
   const activity = activityQuery.data?.activity ?? [];
-  const clearActionError = () => setActionError(null);
 
   return (
     <section className="space-y-5">

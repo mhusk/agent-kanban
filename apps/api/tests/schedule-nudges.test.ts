@@ -656,7 +656,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'Snoozed card',
         status: 'blocked',
-        nextActionAt: '2027-01-01T15:00:00.000Z',
+        nextActionAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
         nextActionReason: 'deferred',
       },
     });

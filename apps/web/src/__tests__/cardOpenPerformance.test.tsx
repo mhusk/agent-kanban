@@ -300,8 +300,11 @@ describe('Card open performance optimizations', () => {
     // Resolve GET /api/cards/card-1
     cardDeferred.resolve(jsonResponse({ card: freshCard }));
     await waitForCondition(
-      () => (view.host.textContent ?? '').includes('Fresh Kitchen Task'),
-      'fresh card rendered',
+      () =>
+        (view.host.textContent ?? '').includes('Fresh Kitchen Task') &&
+        queryClient.getQueryState(['card', 'card-1'])?.status === 'success' &&
+        queryClient.isFetching() === 0,
+      'fresh card rendered and queries settled',
     );
     await flush(30);
 
@@ -449,8 +452,11 @@ describe('Card open performance optimizations', () => {
 
     cardDeferred.resolve(jsonResponse({ card: cachedCard }));
     await waitForCondition(
-      () => (view.host.textContent ?? '').includes('Contractor contacts'),
-      'linked note rendered',
+      () =>
+        (view.host.textContent ?? '').includes('Contractor contacts') &&
+        queryClient.getQueryState(['card', 'card-2'])?.status === 'success' &&
+        queryClient.isFetching() === 0,
+      'card and linked notes settled in cache',
     );
 
     // Reopen within staleTime triggers 0 new fetch calls

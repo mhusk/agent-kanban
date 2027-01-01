@@ -1,19 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Card } from '@agent-kanban/shared';
-import {
-  addChecklistItem,
-  createChecklist,
-  deleteChecklist,
-  deleteChecklistItem,
-  reorderChecklistItems,
-  updateChecklistItem,
-} from '../../lib/api.js';
+import { useChecklistMutations } from '../../hooks/useChecklistMutations.js';
+import { createChecklist, deleteChecklist, reorderChecklistItems } from '../../lib/api.js';
 import { useAppAuth } from '../../lib/auth.js';
-import { patchChecklistItem, reorderChecklistItemsInCard } from '../../lib/checklistItemPatch.js';
+import { reorderChecklistItemsInCard } from '../../lib/checklistItemPatch.js';
 import { formatChecklistTally, getChecklistProgress } from '../../lib/format.js';
 import { ChecklistItemDue } from '../ChecklistItemDue.js';
-import { ChecklistItemMarks, type ChecklistItemMarkState } from '../ChecklistItemMarks.js';
+import { ChecklistItemMarks } from '../ChecklistItemMarks.js';
 
 export function ChecklistsSection({
   card,
@@ -31,10 +25,20 @@ export function ChecklistsSection({
   const cardId = card.id;
 
   const [newChecklistTitle, setNewChecklistTitle] = useState('');
-  const [itemDrafts, setItemDrafts] = useState<Record<string, string>>({});
-  const [pendingItemMarks, setPendingItemMarks] = useState<Record<string, ChecklistItemMarkState>>(
-    {},
-  );
+  const {
+    itemDrafts,
+    setItemDrafts,
+    pendingItemMarks,
+    toggleItem,
+    updateItemDueMutation,
+    addChecklistItemMutation,
+    deleteItemMutation,
+  } = useChecklistMutations({
+    cardId,
+    invalidateCardData,
+    onError,
+    onClearError,
+  });
 
   const createChecklistMutation = useMutation({
     mutationFn: (checklistTitle: string) =>
@@ -54,112 +58,6 @@ export function ChecklistsSection({
       queryClient.setQueryData(['card', cardId], result.card);
       onClearError();
       void invalidateCardData();
-    },
-    onError,
-  });
-
-  const addChecklistItemMutation = useMutation({
-    mutationFn: ({ checklistId, text }: { checklistId: string; text: string }) =>
-      addChecklistItem(getAccessToken, cardId, checklistId, { text }),
-    onSuccess: (result, variables) => {
-      queryClient.setQueryData(['card', cardId], result.card);
-      setItemDrafts((prev) => ({ ...prev, [variables.checklistId]: '' }));
-      onClearError();
-      void invalidateCardData();
-    },
-    onError,
-  });
-
-  const toggleItemMutation = useMutation({
-    mutationFn: ({
-      checklistId,
-      itemId,
-      checked,
-      declined,
-    }: {
-      checklistId: string;
-      itemId: string;
-      checked: boolean;
-      declined: boolean;
-    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { checked, declined }),
-    onMutate: async ({ checklistId, itemId, checked, declined }) => {
-      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
-      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
-      if (previousCard) {
-        queryClient.setQueryData<Card>(
-          ['card', cardId],
-          patchChecklistItem(previousCard, checklistId, itemId, { checked, declined }),
-        );
-      }
-      return { previousCard };
-    },
-    onError: (err, variables, context) => {
-      if (context?.previousCard) {
-        queryClient.setQueryData(['card', cardId], context.previousCard);
-      }
-      setPendingItemMarks((prev) => {
-        const next = { ...prev };
-        delete next[variables.itemId];
-        return next;
-      });
-      onError(err);
-    },
-    onSuccess: (result, variables) => {
-      queryClient.setQueryData(['card', cardId], result.card);
-      setPendingItemMarks((prev) => {
-        const next = { ...prev };
-        delete next[variables.itemId];
-        return next;
-      });
-      onClearError();
-    },
-    onSettled: () => {
-      void invalidateCardData();
-    },
-  });
-
-  const updateItemDueMutation = useMutation({
-    mutationFn: ({
-      checklistId,
-      itemId,
-      due,
-    }: {
-      checklistId: string;
-      itemId: string;
-      due: string | null;
-    }) => updateChecklistItem(getAccessToken, cardId, checklistId, itemId, { due }),
-    onMutate: async ({ checklistId, itemId, due }) => {
-      await queryClient.cancelQueries({ queryKey: ['card', cardId] });
-      const previousCard = queryClient.getQueryData<Card>(['card', cardId]);
-      if (previousCard) {
-        queryClient.setQueryData<Card>(
-          ['card', cardId],
-          patchChecklistItem(previousCard, checklistId, itemId, { due }),
-        );
-      }
-      return { previousCard };
-    },
-    onError: (err, _variables, context) => {
-      if (context?.previousCard) {
-        queryClient.setQueryData(['card', cardId], context.previousCard);
-      }
-      onError(err);
-    },
-    onSuccess: (result) => {
-      queryClient.setQueryData(['card', cardId], result.card);
-      onClearError();
-    },
-    onSettled: () => {
-      void invalidateCardData();
-    },
-  });
-
-  const deleteItemMutation = useMutation({
-    mutationFn: ({ checklistId, itemId }: { checklistId: string; itemId: string }) =>
-      deleteChecklistItem(getAccessToken, cardId, checklistId, itemId),
-    onSuccess: async () => {
-      onClearError();
-      await invalidateCardData();
     },
     onError,
   });
@@ -248,8 +146,7 @@ export function ChecklistsSection({
                 const isChecked = item.checked;
                 const isDeclined = item.declined;
                 const applyMarks = (marks: { checked: boolean; declined: boolean }) => {
-                  setPendingItemMarks((prev) => ({ ...prev, [item.id]: marks }));
-                  toggleItemMutation.mutate({
+                  toggleItem({
                     checklistId: checklist.id,
                     itemId: item.id,
                     checked: marks.checked,
