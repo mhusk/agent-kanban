@@ -8,11 +8,19 @@ import {
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   compareTodoCardsByEffectivePriority,
+  createCardHandler,
   listCardsHandler,
   searchCardsHandler,
+  updateCardHandler,
 } from '../handlers/cards.js';
-import { listNotesHandler, searchNotesHandler } from '../handlers/notes.js';
+import {
+  createNoteHandler,
+  listNotesHandler,
+  searchNotesHandler,
+  updateNoteHandler,
+} from '../handlers/notes.js';
 import { workspaceSnapshotHandler, type SnapshotCardSummary } from '../handlers/priorities.js';
+import { AppError } from '../lib/errors.js';
 import {
   CARD_PUBLIC_STORED_FIELDS,
   COMPACT_LIST_CARD_FIELDS,
@@ -235,7 +243,7 @@ function createSpyFirestore(seed: {
       if (inFlightGets > stats.maxConcurrentGets) {
         stats.maxConcurrentGets = inFlightGets;
       }
-      await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
       try {
         if (this.colName === 'users') {
           stats.usersCollectionReads += 1;
@@ -339,6 +347,33 @@ function createSpyFirestore(seed: {
           data: () => (found ? projectFields(found.data, fieldMask) : undefined),
         };
       });
+    },
+    async runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+      const tx = {
+        async get(ref: { collectionName: string; id: string }) {
+          const docs = collections[ref.collectionName] ?? [];
+          const found = docs.find((d) => d.id === ref.id);
+          return {
+            id: ref.id,
+            exists: found !== undefined,
+            data: () => (found ? { ...found.data } : undefined),
+          };
+        },
+        set(ref: { collectionName: string; id: string }, data: Record<string, unknown>) {
+          if (!collections[ref.collectionName]) {
+            collections[ref.collectionName] = [];
+          }
+          const docs = collections[ref.collectionName]!;
+          const idx = docs.findIndex((d) => d.id === ref.id);
+          const stored = { id: ref.id, data: { ...data } };
+          if (idx >= 0) {
+            docs[idx] = stored;
+          } else {
+            docs.push(stored);
+          }
+        },
+      };
+      return fn(tx);
     },
   };
 
@@ -1337,5 +1372,291 @@ describe('MCP read latency optimizations', () => {
     expect(searchRes.notes.map((n) => n.id)).toEqual(['note-page-1']);
     expect(searchRes.hasMore).toBe(true);
     expect(searchRes.totalCount).toBe(2);
+  });
+
+  it('coalesces assigned and aware user lookups into 1 read (or 0 when omitted) across card and note write handlers', async () => {
+    const now = () => new Date('2026-05-10T16:00:00.000Z');
+
+    // createCardHandler with both assignedUserIds and awareUserIds -> 1 users read
+    const createCardSpy = createSpyFirestore({});
+    const createdCard = await createCardHandler(
+      alex,
+      {
+        title: 'Shared card',
+        assignedUserIds: ['alex', '@alex'],
+        awareUserIds: ['sam', 'user-sam'],
+      },
+      { db: createCardSpy.db, now, householdTimezone: 'America/New_York' },
+    );
+    expect(createCardSpy.stats.usersCollectionReads).toBe(1);
+    expect(createdCard.body.card.assignedUserIds).toEqual(['user-alex']);
+    expect(createdCard.body.card.awareUserIds).toEqual(['user-sam']);
+
+    // createCardHandler with omitted assignedUserIds and empty awareUserIds -> 0 users reads, default [auth.userId]
+    const createCardDefaultSpy = createSpyFirestore({});
+    const createdDefaultCard = await createCardHandler(
+      alex,
+      { title: 'Default owner card' },
+      { db: createCardDefaultSpy.db, now, householdTimezone: 'America/New_York' },
+    );
+    expect(createCardDefaultSpy.stats.usersCollectionReads).toBe(0);
+    expect(createdDefaultCard.body.card.assignedUserIds).toEqual(['user-alex']);
+    expect(createdDefaultCard.body.card.awareUserIds).toEqual([]);
+
+    // updateCardHandler with both assignedUserIds and awareUserIds -> 1 users read
+    const updateCardSpy = createSpyFirestore({
+      cards: [makeCardDoc({ id: 'card-upd-1' })],
+    });
+    const updatedCard = await updateCardHandler(
+      alex,
+      'card-upd-1',
+      {
+        assignedUserIds: ['sam', '@sam'],
+        awareUserIds: ['alex', 'user-alex'],
+      },
+      { db: updateCardSpy.db, now, householdTimezone: 'America/New_York' },
+    );
+    expect(updateCardSpy.stats.usersCollectionReads).toBe(1);
+    expect(updatedCard.card.assignedUserIds).toEqual(['user-sam']);
+    expect(updatedCard.card.awareUserIds).toEqual(['user-alex']);
+
+    // updateCardHandler with both user lists omitted -> 0 users reads
+    const updateCardNoUsersSpy = createSpyFirestore({
+      cards: [makeCardDoc({ id: 'card-upd-2' })],
+    });
+    await updateCardHandler(
+      alex,
+      'card-upd-2',
+      { title: 'Retitled without user change' },
+      { db: updateCardNoUsersSpy.db, now, householdTimezone: 'America/New_York' },
+    );
+    expect(updateCardNoUsersSpy.stats.usersCollectionReads).toBe(0);
+
+    // createNoteHandler with both assignedUserIds and awareUserIds -> 1 users read
+    const createNoteSpy = createSpyFirestore({});
+    const createdNote = await createNoteHandler(
+      alex,
+      {
+        title: 'Shared note',
+        body: 'Household notes',
+        assignedUserIds: ['alex', '@alex'],
+        awareUserIds: ['sam', 'user-sam'],
+      },
+      { db: createNoteSpy.db, now },
+    );
+    expect(createNoteSpy.stats.usersCollectionReads).toBe(1);
+    expect(createdNote.body.note.assignedUserIds).toEqual(['user-alex']);
+    expect(createdNote.body.note.awareUserIds).toEqual(['user-sam']);
+
+    // createNoteHandler with omitted assignedUserIds and empty awareUserIds -> 0 users reads, default [auth.userId]
+    const createNoteDefaultSpy = createSpyFirestore({});
+    const createdDefaultNote = await createNoteHandler(
+      alex,
+      { title: 'Default owner note', body: 'Body' },
+      { db: createNoteDefaultSpy.db, now },
+    );
+    expect(createNoteDefaultSpy.stats.usersCollectionReads).toBe(0);
+    expect(createdDefaultNote.body.note.assignedUserIds).toEqual(['user-alex']);
+    expect(createdDefaultNote.body.note.awareUserIds).toEqual([]);
+
+    // updateNoteHandler with both assignedUserIds and awareUserIds -> 1 users read
+    const updateNoteSpy = createSpyFirestore({
+      notes: [makeNoteDoc({ id: 'note-upd-1' })],
+    });
+    const updatedNote = await updateNoteHandler(
+      alex,
+      'note-upd-1',
+      {
+        assignedUserIds: ['sam', '@sam'],
+        awareUserIds: ['alex', 'user-alex'],
+      },
+      { db: updateNoteSpy.db, now },
+    );
+    expect(updateNoteSpy.stats.usersCollectionReads).toBe(1);
+    expect(updatedNote.note.assignedUserIds).toEqual(['user-sam']);
+    expect(updatedNote.note.awareUserIds).toEqual(['user-alex']);
+
+    // updateNoteHandler with both user lists omitted -> 0 users reads
+    const updateNoteNoUsersSpy = createSpyFirestore({
+      notes: [makeNoteDoc({ id: 'note-upd-2' })],
+    });
+    await updateNoteHandler(
+      alex,
+      'note-upd-2',
+      { title: 'Retitled note' },
+      { db: updateNoteNoUsersSpy.db, now },
+    );
+    expect(updateNoteNoUsersSpy.stats.usersCollectionReads).toBe(0);
+  });
+
+  it('batches assignedTo and awareOf into 1 users read concurrent with scanByUpdatedAt in list_notes', async () => {
+    const notes: StoredDoc[] = [
+      makeNoteDoc({
+        id: 'note-both',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: ['user-sam'],
+        visibleToUserIds: ['user-alex', 'user-sam'],
+        updatedAt: '2026-06-05T00:00:00.000Z',
+      }),
+      makeNoteDoc({
+        id: 'note-alex-only',
+        assignedUserIds: ['user-alex'],
+        awareUserIds: [],
+        visibleToUserIds: ['user-alex'],
+        updatedAt: '2026-06-04T00:00:00.000Z',
+      }),
+    ];
+
+    const filtered = createSpyFirestore({ notes });
+    const filteredRes = await listNotesHandler(
+      alex,
+      { assignedTo: 'alex', awareOf: '@sam' },
+      { db: filtered.db },
+    );
+    expect(filteredRes.notes.map((n) => n.id)).toEqual(['note-both']);
+    expect(filtered.stats.usersCollectionReads).toBe(1);
+    expect(filtered.stats.maxConcurrentGets).toBeGreaterThanOrEqual(2);
+
+    const unfiltered = createSpyFirestore({ notes });
+    const unfilteredRes = await listNotesHandler(alex, {}, { db: unfiltered.db });
+    expect(unfilteredRes.notes.map((n) => n.id)).toEqual(['note-both', 'note-alex-only']);
+    expect(unfiltered.stats.usersCollectionReads).toBe(0);
+  });
+
+  it('preserves 400 UNKNOWN_USER (assigned-then-aware order) and 400 VALIDATION_ERROR on empty visibility', async () => {
+    const now = () => new Date('2026-05-10T16:00:00.000Z');
+
+    const expectUnknownUser = async (promise: Promise<unknown>, identifier: string) => {
+      await expect(promise).rejects.toMatchObject({
+        statusCode: 400,
+        code: 'UNKNOWN_USER',
+        details: { identifier },
+      } satisfies Partial<AppError>);
+    };
+
+    const expectEmptyVisibility = async (promise: Promise<unknown>) => {
+      await expect(promise).rejects.toMatchObject({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+      } satisfies Partial<AppError>);
+    };
+
+    // Assigned-then-aware error ordering on unknown handles
+    const createCardUnknown = createSpyFirestore({});
+    await expectUnknownUser(
+      createCardHandler(
+        alex,
+        {
+          title: 'Bad users card',
+          assignedUserIds: ['missing-assigned'],
+          awareUserIds: ['missing-aware'],
+        },
+        { db: createCardUnknown.db, now, householdTimezone: 'America/New_York' },
+      ),
+      'missing-assigned',
+    );
+    expect(createCardUnknown.stats.usersCollectionReads).toBe(1);
+
+    const updateCardUnknown = createSpyFirestore({
+      cards: [makeCardDoc({ id: 'card-err-1' })],
+    });
+    await expectUnknownUser(
+      updateCardHandler(
+        alex,
+        'card-err-1',
+        { assignedUserIds: ['alex'], awareUserIds: ['missing-aware'] },
+        { db: updateCardUnknown.db, now, householdTimezone: 'America/New_York' },
+      ),
+      'missing-aware',
+    );
+    expect(updateCardUnknown.stats.usersCollectionReads).toBe(1);
+
+    const createNoteUnknown = createSpyFirestore({});
+    await expectUnknownUser(
+      createNoteHandler(
+        alex,
+        {
+          title: 'Bad users note',
+          body: 'Body',
+          assignedUserIds: ['missing-assigned'],
+          awareUserIds: ['missing-aware'],
+        },
+        { db: createNoteUnknown.db, now },
+      ),
+      'missing-assigned',
+    );
+    expect(createNoteUnknown.stats.usersCollectionReads).toBe(1);
+
+    const updateNoteUnknown = createSpyFirestore({
+      notes: [makeNoteDoc({ id: 'note-err-1' })],
+    });
+    await expectUnknownUser(
+      updateNoteHandler(
+        alex,
+        'note-err-1',
+        { assignedUserIds: ['alex'], awareUserIds: ['missing-aware'] },
+        { db: updateNoteUnknown.db, now },
+      ),
+      'missing-aware',
+    );
+    expect(updateNoteUnknown.stats.usersCollectionReads).toBe(1);
+
+    const listNotesUnknown = createSpyFirestore({});
+    await expectUnknownUser(
+      listNotesHandler(
+        alex,
+        { assignedTo: 'missing-assigned', awareOf: 'missing-aware' },
+        { db: listNotesUnknown.db },
+      ),
+      'missing-assigned',
+    );
+    expect(listNotesUnknown.stats.usersCollectionReads).toBe(1);
+
+    // Empty visibility fails with 400 VALIDATION_ERROR and performs 0 users reads
+    const createCardEmpty = createSpyFirestore({});
+    await expectEmptyVisibility(
+      createCardHandler(
+        alex,
+        { title: 'Invisible card', assignedUserIds: [], awareUserIds: [] },
+        { db: createCardEmpty.db, now, householdTimezone: 'America/New_York' },
+      ),
+    );
+    expect(createCardEmpty.stats.usersCollectionReads).toBe(0);
+
+    const updateCardEmpty = createSpyFirestore({
+      cards: [makeCardDoc({ id: 'card-empty-1' })],
+    });
+    await expectEmptyVisibility(
+      updateCardHandler(
+        alex,
+        'card-empty-1',
+        { assignedUserIds: [], awareUserIds: [] },
+        { db: updateCardEmpty.db, now, householdTimezone: 'America/New_York' },
+      ),
+    );
+    expect(updateCardEmpty.stats.usersCollectionReads).toBe(0);
+
+    const createNoteEmpty = createSpyFirestore({});
+    await expectEmptyVisibility(
+      createNoteHandler(
+        alex,
+        { title: 'Invisible note', body: 'Body', assignedUserIds: [], awareUserIds: [] },
+        { db: createNoteEmpty.db, now },
+      ),
+    );
+    expect(createNoteEmpty.stats.usersCollectionReads).toBe(0);
+
+    const updateNoteEmpty = createSpyFirestore({
+      notes: [makeNoteDoc({ id: 'note-empty-1' })],
+    });
+    await expectEmptyVisibility(
+      updateNoteHandler(
+        alex,
+        'note-empty-1',
+        { assignedUserIds: [], awareUserIds: [] },
+        { db: updateNoteEmpty.db, now },
+      ),
+    );
+    expect(updateNoteEmpty.stats.usersCollectionReads).toBe(0);
   });
 });

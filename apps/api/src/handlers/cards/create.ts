@@ -22,7 +22,7 @@ import { writeEventInTransaction } from '../../services/events.js';
 import { runIdempotentTransaction } from '../../services/idempotency.js';
 import { prepareCardNoteLinkWrites } from '../../services/noteLinks.js';
 import type { AuthContext } from '../../types/express.js';
-import { resolveUserIdentifiers } from '../users.js';
+import { resolveAssignedAndAwareUserIds } from '../users.js';
 import {
   buildCardUrl,
   dedupeStrings,
@@ -44,11 +44,13 @@ export async function createCardHandler(
   const input = parseWithSchema(CreateCardInputSchema, rawInput, 'Invalid card creation payload');
   const db = options.db ?? getDb();
   const now = (options.now ?? (() => new Date()))();
-  const resolvedAssignedUserIds =
-    input.assignedUserIds !== undefined
-      ? await resolveUserIdentifiers(input.assignedUserIds, db)
-      : [auth.userId];
-  const resolvedAwareUserIds = await resolveUserIdentifiers(input.awareUserIds, db);
+  const { assignedUserIds: resolvedAssigned, awareUserIds: resolvedAware } =
+    await resolveAssignedAndAwareUserIds(
+      { assignedUserIds: input.assignedUserIds, awareUserIds: input.awareUserIds },
+      db,
+    );
+  const resolvedAssignedUserIds = resolvedAssigned ?? [auth.userId];
+  const resolvedAwareUserIds = resolvedAware ?? [];
 
   return runIdempotentTransaction(db, {
     scope: 'cards.create',
