@@ -151,7 +151,7 @@ test.describe('M9.2 kanban drag and keyboard', () => {
     await createCardViaApi(token, {
       title: 'Snoozed Later',
       status: 'todo',
-      deferUntil: '2027-06-01T15:00:00.000Z',
+      deferUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       ...HOUSEHOLD,
     });
     await createCardViaApi(token, { title: 'Doing Anchor', status: 'doing', ...HOUSEHOLD });

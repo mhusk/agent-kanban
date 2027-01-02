@@ -312,12 +312,13 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
 
   it('lists recurring schedules and suppresses card.rescore_requested for MCP agent callers', async () => {
     const alexClient = await connectMcpClient(alexToken);
+    const deferredUntil = new Date(Date.now() + 60 * 86_400_000).toISOString();
     const created = await alexClient.callTool({
       name: 'create_card',
       arguments: {
         title: 'MCP snoozed fern',
         pinned: true,
-        nextActionAt: '2027-03-01T15:00:00.000Z',
+        nextActionAt: deferredUntil,
         nextActionReason: 'deferred',
         priorityScore: 70,
         priorityReason: 'Waiting on spring',
@@ -327,9 +328,9 @@ describe('Stateless Streamable HTTP /mcp & RFC 9728 OAuth metadata (Emulator)', 
     });
     const card = parseToolText<{ card: Card }>(created).card;
     expect(card.pinned).toBe(true);
-    expect(card.nextActionAt).toBe('2027-03-01T15:00:00.000Z');
+    expect(card.nextActionAt).toBe(deferredUntil);
     expect(card.nextActionReason).toBe('deferred');
-    expect(card.deferUntil).toBe('2027-03-01T15:00:00.000Z');
+    expect(card.deferUntil).toBe(deferredUntil);
 
     const hidden = await alexClient.callTool({
       name: 'list_cards',

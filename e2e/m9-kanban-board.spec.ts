@@ -115,7 +115,7 @@ test.describe('M9.1 desktop kanban board', () => {
     await createCardViaApi(token, {
       title: 'Board Snoozed',
       status: 'todo',
-      deferUntil: '2027-06-01T15:00:00.000Z',
+      deferUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
       assignedUserIds: ['user-alex'],
       awareUserIds: ['user-sam'],
     });

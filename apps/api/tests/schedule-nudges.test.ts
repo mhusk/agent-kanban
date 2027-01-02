@@ -16,6 +16,11 @@ const REGION = 'us-central1';
 const FUNCTIONS_HOST = process.env.FUNCTIONS_EMULATOR_HOST ?? '127.0.0.1:5001';
 const FIRESTORE_HOST = process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080';
 const BASE_URL = `http://${FUNCTIONS_HOST}/${PROJECT_ID}/${REGION}/api`;
+const MS_PER_DAY = 86_400_000;
+
+function futureIso(daysFromNow: number): string {
+  return new Date(Date.now() + daysFromNow * MS_PER_DAY).toISOString();
+}
 
 interface ApiErrorBody {
   error: {
@@ -175,7 +180,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'Snoozed until spring',
         pinned: true,
-        deferUntil: '2027-04-01T13:00:00.000Z',
+        deferUntil: futureIso(90),
         tags: ['snooze-check'],
         awareUserIds: ['user-sam'],
       },
@@ -287,7 +292,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'Daily inbox sweep',
         pinned: true,
-        deferUntil: '2027-01-01T00:00:00.000Z',
+        deferUntil: futureIso(30),
         due: '2026-12-02T00:00:00.000Z',
         recurrence: {
           type: 'interval_after_completion',
@@ -313,7 +318,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'One-off pinned chore',
         pinned: true,
-        deferUntil: '2027-02-01T00:00:00.000Z',
+        deferUntil: futureIso(60),
       },
     });
     const done = await apiRequest<{ card: Card; recurringReset: boolean }>(
@@ -332,7 +337,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'Pinned snoozed archive target',
         pinned: true,
-        deferUntil: '2027-05-01T12:00:00.000Z',
+        deferUntil: futureIso(120),
       },
     });
     const archived = await apiRequest<{ card: Card }>(
@@ -350,13 +355,14 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
   });
 
   it('separates deferred cards in the workspace snapshot and keeps pins through priority updates', async () => {
+    const snoozedUntil = futureIso(150);
     const snoozed = await apiRequest<{ card: Card }>('/api/cards', {
       method: 'POST',
       token: alexToken,
       body: {
         title: 'Snapshot snoozed card',
         pinned: true,
-        deferUntil: '2027-06-01T12:00:00.000Z',
+        deferUntil: snoozedUntil,
         awareUserIds: ['user-sam'],
       },
     });
@@ -388,7 +394,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       (card) => card.id === snoozed.data.card.id,
     );
     expect(deferredSnap?.pinned).toBe(true);
-    expect(deferredSnap?.deferUntil).toBe('2027-06-01T12:00:00.000Z');
+    expect(deferredSnap?.deferUntil).toBe(snoozedUntil);
     const openSnap = snapshot.data.cards.find((card) => card.id === pinnedOpen.data.card.id);
     expect(openSnap?.pinned).toBe(true);
 
@@ -418,7 +424,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       token: alexToken,
       body: {
         title: 'Stale snoozed backlog item',
-        deferUntil: '2027-07-01T12:00:00.000Z',
+        deferUntil: futureIso(180),
       },
     });
     expect(stale.status).toBe(201);
@@ -507,7 +513,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       token: alexToken,
       body: {
         title: 'Non-recurring snooze for schedule',
-        deferUntil: '2027-08-01T09:00:00.000Z',
+        deferUntil: futureIso(210),
         awareUserIds: ['user-sam'],
       },
     });
@@ -656,7 +662,7 @@ describe('Snooze, pinned sort, rescore, and recurring schedule (Emulator)', () =
       body: {
         title: 'Snoozed card',
         status: 'blocked',
-        nextActionAt: '2027-01-01T15:00:00.000Z',
+        nextActionAt: futureIso(30),
         nextActionReason: 'deferred',
       },
     });
